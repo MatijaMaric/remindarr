@@ -273,7 +273,12 @@ export default function TrackedPage() {
   }, [selectMode, sortedFilteredTitles, exitSelectMode]);
 
   return (
-    <div className="space-y-4">
+    // In select mode the fixed bulk bar overlays the bottom of the page; pad
+    // so the last rows can still be scrolled out from under it.
+    <div
+      data-testid="tracked-page"
+      className={`space-y-4 ${selectMode ? "pb-48 md:pb-28" : ""}`}
+    >
       <PageHeader
         kicker={t("tracked.kicker", { count: allTitles.length })}
         title={t("tracked.heading")}
@@ -954,8 +959,11 @@ function BulkActionBar({ selectedIds, onDone, onCancel }: BulkActionBarProps) {
 
   return (
     <>
-      <div className="fixed bottom-[calc(6rem+env(safe-area-inset-bottom,0px))] md:bottom-4 left-0 right-0 z-30 flex justify-center">
-        <div className="mx-4 mb-4 max-w-2xl w-full bg-card border border-border rounded-xl px-4 py-3 shadow-2xl">
+      <div
+        data-testid="bulk-action-bar"
+        className="fixed bottom-[calc(6rem+env(safe-area-inset-bottom,0px))] md:bottom-4 left-0 right-0 z-30 flex justify-center pointer-events-none"
+      >
+        <div className="mx-4 mb-4 max-w-2xl w-full bg-card border border-border rounded-xl px-4 py-3 shadow-2xl pointer-events-auto">
           <div className="flex items-center gap-3 flex-wrap">
             <span className="font-mono text-[11px] text-primary-text font-semibold shrink-0">
               {t("filter.selectedCount", { count })}

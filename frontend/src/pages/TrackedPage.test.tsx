@@ -949,6 +949,31 @@ describe("TrackedPage select mode", () => {
     );
   });
 
+  it("keeps rows under the bulk bar reachable in select mode", async () => {
+    const titles = [makeMovie("m1"), makeMovie("m2")];
+    apiMock.getTrackedTitles.mockImplementation(() =>
+      Promise.resolve({ titles, count: titles.length, profile_public: false }),
+    );
+
+    render(<TrackedPage />, { wrapper: Wrapper });
+    await screen.findByText("Movie m1");
+    const page = screen.getByTestId("tracked-page");
+    expect(page.className).not.toContain("pb-48");
+
+    fireEvent.click(screen.getByRole("button", { name: "Select" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select Movie m1" }));
+    await screen.findByText("1 selected");
+
+    // The full-width wrapper must not swallow clicks on rows behind it…
+    const bar = screen.getByTestId("bulk-action-bar");
+    expect(bar.className).toContain("pointer-events-none");
+    expect((bar.firstElementChild as HTMLElement).className).toContain(
+      "pointer-events-auto",
+    );
+    // …and the page is padded so the last rows can scroll out from under it.
+    expect(page.className).toContain("pb-48");
+  });
+
   it("exits select mode when Cancel is clicked", async () => {
     const titles = [makeMovie("m1")];
     apiMock.getTrackedTitles.mockImplementation(() =>
