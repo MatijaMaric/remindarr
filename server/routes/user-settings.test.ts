@@ -1,8 +1,17 @@
-import { describe, it, expect, beforeEach, afterAll, spyOn } from "bun:test";
+import {
+  describe,
+  it,
+  expect,
+  beforeEach,
+  afterEach,
+  afterAll,
+  spyOn,
+} from "bun:test";
 import { Hono } from "hono";
 import { setupTestDb, teardownTestDb } from "../test-utils/setup";
 import { createUser, upsertTitles, setHomepageLayout } from "../db/repository";
 import * as repository from "../db/repository";
+import * as tmdbClient from "../tmdb/client";
 import { makeParsedTitle, makeParsedOffer } from "../test-utils/fixtures";
 import userSettingsApp, {
   DEFAULT_HOMEPAGE_LAYOUT,
@@ -442,7 +451,21 @@ describe("GET /user/settings/subscriptions", () => {
 });
 
 describe("PUT /user/settings/subscriptions", () => {
+  let tmdbSpies: ReturnType<typeof spyOn>[] = [];
+
+  afterEach(() => {
+    for (const spy of tmdbSpies) spy.mockRestore();
+    tmdbSpies = [];
+  });
+
   beforeEach(async () => {
+    tmdbSpies = [
+      spyOn(tmdbClient, "getMovieWatchProviders").mockResolvedValue([
+        { id: 8, name: "Netflix (TMDB)", iconUrl: "nf.jpg" },
+        { id: 350, name: "Apple TV", iconUrl: "atv.jpg" },
+      ]),
+      spyOn(tmdbClient, "getTvWatchProviders").mockResolvedValue([]),
+    ];
     // Seed provider 8 (Netflix) so FK is satisfied
     await upsertTitles([
       makeParsedTitle({
@@ -469,6 +492,37 @@ describe("PUT /user/settings/subscriptions", () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.providerIds).toEqual([8]);
+  });
+
+  it("subscribes to a region provider not yet in the providers table", async () => {
+    // Regression: Apple TV (350) is listed by TMDB for the region but no synced
+    // offer has created its providers row, so the FK check used to reject it.
+    const app = makeAuthedApp();
+    const res = await app.request("/user/settings/subscriptions", {
+      method: "PUT",
+      headers: jsonHeaders(),
+      body: JSON.stringify({ providerIds: [8, 350] }),
+    });
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.providerIds.sort((a: number, b: number) => a - b)).toEqual([
+      8, 350,
+    ]);
+    const providers = await repository.getProviders();
+    expect(providers.find((p) => p.id === 350)?.name).toBe("Apple TV");
+    // Existing rows learned from offers are not overwritten.
+    expect(providers.find((p) => p.id === 8)?.name).toBe("Netflix");
+  });
+
+  it("returns 400 when region provider lookup fails for an unknown ID", async () => {
+    tmdbSpies[0].mockRejectedValueOnce(new Error("TMDB down"));
+    const app = makeAuthedApp();
+    const res = await app.request("/user/settings/subscriptions", {
+      method: "PUT",
+      headers: jsonHeaders(),
+      body: JSON.stringify({ providerIds: [350] }),
+    });
+    expect(res.status).toBe(400);
   });
 
   it("returns 400 for invalid (non-existent) providerId", async () => {

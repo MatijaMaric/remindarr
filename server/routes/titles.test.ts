@@ -375,6 +375,55 @@ describe("GET /titles/providers", () => {
     expect(body.country).toBe(CONFIG.COUNTRY);
   });
 
+  it("includes region providers that no synced offer has introduced yet", async () => {
+    // Regression: Apple TV launched in Croatia but no synced title carried a
+    // Croatian Apple TV offer, so it was missing from the providers table and
+    // could not be selected in Settings → Subscriptions.
+    for (const spy of spies) spy.mockRestore();
+    spies = [
+      spyOn(tmdbClient, "getMovieWatchProviders").mockResolvedValue([
+        { id: 8, name: "Netflix", iconUrl: "nf.jpg" },
+        { id: 350, name: "Apple TV", iconUrl: "atv.jpg" },
+      ]),
+      spyOn(tmdbClient, "getTvWatchProviders").mockResolvedValue([]),
+    ];
+    await upsertTitles([
+      makeParsedTitle({
+        offers: [makeParsedOffer({ providerId: 8, providerName: "Netflix" })],
+      }),
+    ]);
+
+    const res = await app.request("/titles/providers");
+    expect(res.status).toBe(200);
+    const body = await res.json();
+
+    expect(body.providers.map((p: { name: string }) => p.name)).toEqual([
+      "Apple TV",
+      "Netflix",
+    ]);
+    expect(body.providers[0]).toEqual({
+      id: 350,
+      name: "Apple TV",
+      technical_name: "apple_tv",
+      icon_url: "atv.jpg",
+    });
+    expect(body.regionProviderIds).toContain(350);
+  });
+
+  it("does not duplicate a region provider already in the DB", async () => {
+    await upsertTitles([
+      makeParsedTitle({
+        offers: [makeParsedOffer({ providerId: 8, providerName: "Netflix" })],
+      }),
+    ]);
+
+    const res = await app.request("/titles/providers");
+    const body = await res.json();
+    expect(
+      body.providers.filter((p: { id: number }) => p.id === 8),
+    ).toHaveLength(1);
+  });
+
   it("sets Cache-Control header", async () => {
     const res = await app.request("/titles/providers");
     expect(res.status).toBe(200);
