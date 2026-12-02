@@ -26,6 +26,7 @@ export {
   getTitlesByMonth,
   getTitlesByTmdbIds,
   getProviders,
+  insertProvidersIfAbsent,
   getGenres,
   getLanguages,
   invalidateFilterCaches,

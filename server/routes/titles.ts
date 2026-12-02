@@ -8,8 +8,7 @@ import {
   getSubscribedProviderIds,
   OWNED_PROVIDER_FILTER,
 } from "../db/repository";
-import { getMovieWatchProviders, getTvWatchProviders } from "../tmdb/client";
-import { canonicalProviderId } from "../streaming-availability/provider-map";
+import { getRegionProviders } from "../tmdb/region-providers";
 import { expandGenreGroup } from "../genres";
 import { CONFIG } from "../config";
 import type { AppEnv } from "../types";
@@ -105,20 +104,32 @@ app.get("/", zValidator("query", titlesQuerySchema), async (c) => {
 });
 
 app.get("/providers", async (c) => {
-  const [dbProviders, movieProviders, tvProviders] = await Promise.all([
+  const [dbProviders, regionProviders] = await Promise.all([
     getProviders(),
-    getMovieWatchProviders(),
-    getTvWatchProviders(),
+    getRegionProviders(),
   ]);
-  const regionIds = new Set(
-    [...movieProviders, ...tvProviders].map((p) => canonicalProviderId(p.id)),
-  );
+  const regionIds = new Set(regionProviders.map((p) => p.id));
+  // A service TMDB lists for this region may not be in the local table yet
+  // (no synced title carries its offer). Include it so users can subscribe;
+  // PUT /user/settings/subscriptions creates the row on demand.
+  const knownIds = new Set(dbProviders.map((p) => p.id));
+  const providers = [
+    ...dbProviders,
+    ...regionProviders
+      .filter((p) => !knownIds.has(p.id))
+      .map((p) => ({
+        id: p.id,
+        name: p.name,
+        technical_name: p.technicalName,
+        icon_url: p.iconUrl,
+      })),
+  ].sort((a, b) => a.name.localeCompare(b.name));
   c.header(
     "Cache-Control",
     "public, max-age=86400, stale-while-revalidate=604800",
   );
   return ok(c, {
-    providers: dbProviders,
+    providers,
     regionProviderIds: Array.from(regionIds),
     country: CONFIG.COUNTRY,
   });

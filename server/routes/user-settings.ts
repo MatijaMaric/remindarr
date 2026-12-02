@@ -14,6 +14,7 @@ import {
   getOnlyMineFilter,
   setOnlyMineFilter,
   filterValidProviderIds,
+  insertProvidersIfAbsent,
   getAdvisorySettings,
   setAdvisoryLevel,
   setAdvisoryAllowlisted,
@@ -21,6 +22,7 @@ import {
 import type { AppEnv } from "../types";
 import { ok, err } from "./response";
 import { zValidator } from "../lib/validator";
+import { getRegionProviders } from "../tmdb/region-providers";
 import Sentry from "../sentry";
 import { logger } from "../logger";
 
@@ -302,6 +304,31 @@ const updateOnlyMineSchema = z.object({
   onlyMine: z.boolean(),
 });
 
+/**
+ * Providers only reach the local `providers` table once a synced title carries
+ * one of their offers, so a service newly available in the region (listed by
+ * TMDB but not yet seen in any offer) would fail the FK check. Create rows for
+ * such IDs on demand. Returns false if any ID is not a region provider.
+ */
+async function addRegionProviders(ids: number[]): Promise<boolean> {
+  let regionProviders;
+  try {
+    regionProviders = await getRegionProviders();
+  } catch (e: unknown) {
+    log.warn("region provider lookup failed", {
+      error: e instanceof Error ? e.message : String(e),
+    });
+    return false;
+  }
+  const byId = new Map(regionProviders.map((p) => [p.id, p]));
+  const toInsert = ids.map((id) => byId.get(id));
+  if (toInsert.some((p) => p === undefined)) return false;
+  await insertProvidersIfAbsent(
+    toInsert.filter((p): p is NonNullable<typeof p> => p !== undefined),
+  );
+  return true;
+}
+
 app.get("/subscriptions", async (c) => {
   const user = c.get("user")!;
   const [providerIds, onlyMine] = await Promise.all([
@@ -319,8 +346,9 @@ app.put(
     const { providerIds } = c.req.valid("json");
 
     if (providerIds.length > 0) {
-      const valid = await filterValidProviderIds(providerIds);
-      if (valid.length !== providerIds.length) {
+      const valid = new Set(await filterValidProviderIds(providerIds));
+      const missing = providerIds.filter((id) => !valid.has(id));
+      if (missing.length > 0 && !(await addRegionProviders(missing))) {
         return c.json({ error: "One or more provider IDs are invalid" }, 400);
       }
     }
