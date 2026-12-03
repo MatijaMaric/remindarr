@@ -156,6 +156,7 @@ interface Env {
   ASSETS?: { fetch: typeof fetch };
   TMDB_API_KEY?: string;
   TMDB_COUNTRY?: string;
+  TMDB_FALLBACK_COUNTRIES?: string;
   TMDB_LANGUAGE?: string;
   LOG_LEVEL?: string;
   CORS_ORIGIN?: string;
