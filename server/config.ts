@@ -1,3 +1,10 @@
+function parseCountryList(value: string | undefined): string[] {
+  return (value || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
 export const CONFIG = {
   OUTBOUND_ALLOWED_ORIGINS: process.env.OUTBOUND_ALLOWED_ORIGINS || "",
   OUTBOUND_PRIVATE_ORIGINS: process.env.OUTBOUND_PRIVATE_ORIGINS || "",
@@ -7,10 +14,7 @@ export const CONFIG = {
     | "warn"
     | "error",
   COUNTRY: process.env.TMDB_COUNTRY || "HR",
-  FALLBACK_COUNTRIES: (process.env.TMDB_FALLBACK_COUNTRIES || "")
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean),
+  FALLBACK_COUNTRIES: parseCountryList(process.env.TMDB_FALLBACK_COUNTRIES),
   LANGUAGE: process.env.TMDB_LANGUAGE || "en",
   DEFAULT_DAYS_BACK: 30,
   PAGE_SIZE: 20,
@@ -133,6 +137,7 @@ export interface CfConfigEnv {
   OUTBOUND_PRIVATE_ORIGINS?: string;
   TMDB_API_KEY?: string;
   TMDB_COUNTRY?: string;
+  TMDB_FALLBACK_COUNTRIES?: string;
   TMDB_LANGUAGE?: string;
   LOG_LEVEL?: string;
   CORS_ORIGIN?: string;
@@ -173,6 +178,7 @@ export function cfEnvToConfigOverrides(
     OUTBOUND_PRIVATE_ORIGINS: env.OUTBOUND_PRIVATE_ORIGINS || "",
     TMDB_API_KEY: env.TMDB_API_KEY || "",
     COUNTRY: env.TMDB_COUNTRY || undefined,
+    FALLBACK_COUNTRIES: parseCountryList(env.TMDB_FALLBACK_COUNTRIES),
     LANGUAGE: env.TMDB_LANGUAGE || undefined,
     LOG_LEVEL:
       (env.LOG_LEVEL as "debug" | "info" | "warn" | "error") || undefined,
