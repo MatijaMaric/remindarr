@@ -22,13 +22,33 @@ function escapeIcal(str: string): string {
     .replace(/\n/g, "\\n");
 }
 
-function foldLine(line: string): string {
+function utf8Length(char: string): number {
+  const cp = char.codePointAt(0) ?? 0;
+  if (cp < 0x80) return 1;
+  if (cp < 0x800) return 2;
+  if (cp < 0x10000) return 3;
+  return 4;
+}
+
+/**
+ * Fold a content line at 75 octets (RFC 5545 §3.1). Counts UTF-8 bytes, not
+ * UTF-16 code units, and never splits a character (or surrogate pair).
+ */
+export function foldLine(line: string): string {
   const result: string[] = [];
-  while (line.length > 75) {
-    result.push(line.slice(0, 75));
-    line = " " + line.slice(75);
+  let current = "";
+  let bytes = 0;
+  for (const char of line) {
+    const size = utf8Length(char);
+    if (bytes + size > 75) {
+      result.push(current);
+      current = " ";
+      bytes = 1;
+    }
+    current += char;
+    bytes += size;
   }
-  result.push(line);
+  result.push(current);
   return result.join("\r\n");
 }
 
