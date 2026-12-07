@@ -307,10 +307,24 @@ const TitleCard = memo(function TitleCard({
             check
           />
         )}
-        {title.imdb_score && !showVisibilityToggle && !showRating && (
-          <span className="absolute top-2 right-2 bg-yellow-500 text-primary-foreground text-[11px] font-bold px-1.5 py-0.5 rounded-sm">
-            {title.imdb_score.toFixed(1)}
-          </span>
+        {/* Score and snoozed pills share the top-right corner, so stack them. */}
+        {((title.imdb_score && !showVisibilityToggle && !showRating) ||
+          (isSnoozed && (showNotificationPicker || showActionsMenu))) && (
+          <div
+            data-testid="poster-top-right"
+            className="absolute top-2 right-2 flex flex-col items-end gap-1"
+          >
+            {title.imdb_score && !showVisibilityToggle && !showRating && (
+              <span className="bg-yellow-500 text-primary-foreground text-[11px] font-bold px-1.5 py-0.5 rounded-sm">
+                {title.imdb_score.toFixed(1)}
+              </span>
+            )}
+            {isSnoozed && (showNotificationPicker || showActionsMenu) && (
+              <span className="bg-info/90 text-foreground text-[11px] font-bold px-1.5 py-0.5 rounded-sm">
+                {t("titleCard.snoozed")}
+              </span>
+            )}
+          </div>
         )}
         {showRating && (title.imdb_score ?? title.tmdb_score) && (
           <span className="absolute bottom-2 right-2 bg-scrim backdrop-blur-sm text-primary font-mono text-[11px] font-bold px-1.5 py-0.5 rounded-sm">
@@ -325,11 +339,6 @@ const TitleCard = memo(function TitleCard({
             onToggle={(isPublic) => onVisibilityToggle?.(title.id, isPublic)}
             variant="overlay"
           />
-        )}
-        {isSnoozed && (showNotificationPicker || showActionsMenu) && (
-          <span className="absolute top-2 right-2 bg-info/90 text-foreground text-[11px] font-bold px-1.5 py-0.5 rounded-sm">
-            {t("titleCard.snoozed")}
-          </span>
         )}
       </div>
 

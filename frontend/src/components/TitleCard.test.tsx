@@ -584,6 +584,24 @@ describe("TitleCard", () => {
     expect(screen.getByText("Snoozed")).toBeDefined();
   });
 
+  it("stacks the score and snoozed pills instead of overlapping them", () => {
+    const title = makeTitle({
+      is_tracked: true,
+      imdb_score: 8.5,
+      snooze_until: "2099-01-01T00:00:00Z",
+    });
+    render(<TitleCard title={title} showActionsMenu />, { wrapper: Wrapper });
+
+    const corner = screen.getByTestId("poster-top-right");
+    const score = screen.getByText("8.5");
+    const snoozed = screen.getByText("Snoozed");
+    expect(corner.contains(score)).toBe(true);
+    expect(corner.contains(snoozed)).toBe(true);
+    // Only the shared container is absolutely positioned.
+    expect(score.className).not.toContain("absolute");
+    expect(snoozed.className).not.toContain("absolute");
+  });
+
   it("does not show the actions menu for an untracked title", () => {
     render(<TitleCard title={makeTitle()} showActionsMenu />, {
       wrapper: Wrapper,
