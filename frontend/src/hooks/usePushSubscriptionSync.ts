@@ -36,9 +36,11 @@ function renewSubscription() {
   });
 }
 
-export function usePushSubscriptionSync() {
+// Signed-out guard: App remounts on every identity change, so a 401 here would
+// re-trigger this mount check forever and drain the per-IP write rate limit.
+export function usePushSubscriptionSync(signedIn: boolean) {
   useEffect(() => {
-    if (!isPushSupported()) return;
+    if (!signedIn || !isPushSupported()) return;
 
     // Mount-time health check — catches SW updates that happened while no tab was open
     renewSubscription().catch(() => {});
@@ -58,5 +60,5 @@ export function usePushSubscriptionSync() {
         handleControllerChange,
       );
     };
-  }, []);
+  }, [signedIn]);
 }

@@ -104,7 +104,7 @@ export default function App() {
   const { t } = useTranslation();
   const isReelsPage = location.pathname === "/reels";
   const isKioskPage = location.pathname.startsWith("/kiosk/");
-  usePushSubscriptionSync();
+  usePushSubscriptionSync(!!user);
 
   const { theme } = useTheme();
   // Density, accent, motion and contrast apply on every route, not only after

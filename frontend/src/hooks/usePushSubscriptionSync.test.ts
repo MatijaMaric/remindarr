@@ -99,7 +99,7 @@ afterEach(() => {
 
 describe("usePushSubscriptionSync", () => {
   it("does nothing on mount when notifier is enabled and subscription exists", async () => {
-    renderHook(() => usePushSubscriptionSync());
+    renderHook(() => usePushSubscriptionSync(true));
 
     await waitFor(() => {
       expect(apiMock.getNotifiers).toHaveBeenCalled();
@@ -114,7 +114,7 @@ describe("usePushSubscriptionSync", () => {
       notifiers: [{ ...mockNotifier, enabled: false }],
     });
 
-    renderHook(() => usePushSubscriptionSync());
+    renderHook(() => usePushSubscriptionSync(true));
 
     await waitFor(() => {
       expect(apiMock.updateNotifier).toHaveBeenCalledWith("n1", {
@@ -127,7 +127,7 @@ describe("usePushSubscriptionSync", () => {
   it("re-subscribes on mount when browser has no active subscription", async () => {
     mockGetExistingSubscription.mockResolvedValue(null);
 
-    renderHook(() => usePushSubscriptionSync());
+    renderHook(() => usePushSubscriptionSync(true));
 
     await waitFor(() => {
       expect(apiMock.updateNotifier).toHaveBeenCalledWith("n1", {
@@ -137,10 +137,21 @@ describe("usePushSubscriptionSync", () => {
     });
   });
 
+  // Regression: signed-out mount hit /api/notifiers → 401 → identity reset →
+  // App remount → mount again, a loop that drained the write rate limit.
+  it("does nothing while signed out, and listens for no SW changes", async () => {
+    renderHook(() => usePushSubscriptionSync(false));
+
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    expect(apiMock.getNotifiers).not.toHaveBeenCalled();
+    expect(controllerChangeListeners).toHaveLength(0);
+  });
+
   it("does nothing on mount when push is not supported", async () => {
     mockIsPushSupported.mockReturnValue(false);
 
-    renderHook(() => usePushSubscriptionSync());
+    renderHook(() => usePushSubscriptionSync(true));
 
     // Give effects time to run
     await new Promise((resolve) => setTimeout(resolve, 10));
@@ -151,7 +162,7 @@ describe("usePushSubscriptionSync", () => {
   it("does nothing on mount when permission is not granted", async () => {
     mockNotificationPermission("default");
 
-    renderHook(() => usePushSubscriptionSync());
+    renderHook(() => usePushSubscriptionSync(true));
 
     await new Promise((resolve) => setTimeout(resolve, 10));
 
@@ -161,7 +172,7 @@ describe("usePushSubscriptionSync", () => {
   it("does nothing on mount when no webpush notifier exists", async () => {
     apiMock.getNotifiers.mockResolvedValue({ notifiers: [] });
 
-    renderHook(() => usePushSubscriptionSync());
+    renderHook(() => usePushSubscriptionSync(true));
 
     await waitFor(() => {
       expect(apiMock.getNotifiers).toHaveBeenCalled();
@@ -173,7 +184,7 @@ describe("usePushSubscriptionSync", () => {
   it("re-subscribes when controllerchange fires", async () => {
     mockGetExistingSubscription.mockResolvedValue({ endpoint: "old" } as any);
 
-    renderHook(() => usePushSubscriptionSync());
+    renderHook(() => usePushSubscriptionSync(true));
 
     // Wait for mount check to complete (enabled notifier + existing sub = no-op)
     await waitFor(() => expect(apiMock.getNotifiers).toHaveBeenCalledTimes(1));
@@ -196,7 +207,7 @@ describe("usePushSubscriptionSync", () => {
 
   it("removes controllerchange listener on unmount", async () => {
     const sw = navigator.serviceWorker as any;
-    const { unmount } = renderHook(() => usePushSubscriptionSync());
+    const { unmount } = renderHook(() => usePushSubscriptionSync(true));
 
     unmount();
 
@@ -210,7 +221,7 @@ describe("usePushSubscriptionSync", () => {
     apiMock.getNotifiers.mockRejectedValue(new Error("Network error"));
 
     // Should not throw
-    expect(() => renderHook(() => usePushSubscriptionSync())).not.toThrow();
+    expect(() => renderHook(() => usePushSubscriptionSync(true))).not.toThrow();
 
     await new Promise((resolve) => setTimeout(resolve, 20));
   });
