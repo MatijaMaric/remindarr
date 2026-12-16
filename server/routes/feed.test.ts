@@ -14,7 +14,7 @@ import * as tracing from "../tracing";
 import { requireAuth } from "../middleware/auth";
 import { initCache } from "../cache";
 import { MemoryCache } from "../cache/memory";
-import feedApp from "./feed";
+import feedApp, { foldLine } from "./feed";
 import type { AppEnv } from "../types";
 
 function createMockAuth() {
@@ -529,5 +529,42 @@ describe("GET /feed/streaming.ics", () => {
     const secondRes = await app.request(`/feed/streaming.ics?token=${token}`);
     expect(secondRes.status).toBe(200);
     expect(await secondRes.text()).toBe(firstBody);
+  });
+});
+
+describe("foldLine", () => {
+  const octets = (s: string) => new TextEncoder().encode(s).length;
+
+  it("leaves lines of 75 octets or fewer untouched", () => {
+    const line = "SUMMARY:" + "a".repeat(67);
+    expect(foldLine(line)).toBe(line);
+  });
+
+  it("folds ASCII lines at 75 octets with a leading space on continuations", () => {
+    const line = "SUMMARY:" + "a".repeat(200);
+    const parts = foldLine(line).split("\r\n");
+    expect(parts.length).toBeGreaterThan(1);
+    for (const part of parts) expect(octets(part)).toBeLessThanOrEqual(75);
+    for (const part of parts.slice(1)) expect(part.startsWith(" ")).toBe(true);
+    expect(parts.map((p, i) => (i === 0 ? p : p.slice(1))).join("")).toBe(line);
+  });
+
+  it("counts multi-byte characters as UTF-8 octets", () => {
+    // 40 Japanese characters = 120 octets, well under 75 UTF-16 code units.
+    const line = "SUMMARY:" + "進".repeat(40);
+    const parts = foldLine(line).split("\r\n");
+    expect(parts.length).toBeGreaterThan(1);
+    for (const part of parts) expect(octets(part)).toBeLessThanOrEqual(75);
+  });
+
+  it("never splits a surrogate pair", () => {
+    const line = "SUMMARY:" + "a".repeat(66) + "🎬🎬🎬";
+    const parts = foldLine(line).split("\r\n");
+    for (const part of parts) {
+      expect(part).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
+      expect(part).not.toMatch(/(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/);
+      expect(octets(part)).toBeLessThanOrEqual(75);
+    }
+    expect(parts.map((p, i) => (i === 0 ? p : p.slice(1))).join("")).toBe(line);
   });
 });

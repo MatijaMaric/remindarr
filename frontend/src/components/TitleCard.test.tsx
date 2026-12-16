@@ -342,7 +342,7 @@ describe("TitleCard", () => {
     // Green overlay
     const overlay = screen.getByTestId("completed-overlay");
     expect(overlay).toBeDefined();
-    expect(overlay.className).toContain("bg-emerald-900/40");
+    expect(overlay.className).toContain("bg-success/40");
 
     // "Completed" badge text
     expect(screen.getByText("Completed")).toBeDefined();
@@ -400,7 +400,7 @@ describe("TitleCard", () => {
     });
 
     const progressTrack = container.querySelector(
-      ".bg-zinc-700",
+      ".bg-muted-hover",
     ) as HTMLElement;
     expect(progressTrack).not.toBeNull();
     expect(progressTrack.getAttribute("role")).toBe("progressbar");
@@ -408,7 +408,7 @@ describe("TitleCard", () => {
     expect(progressTrack.getAttribute("aria-valuemin")).toBe("0");
     expect(progressTrack.getAttribute("aria-valuemax")).toBe("12");
     const progressFill = progressTrack!.querySelector(
-      ".bg-amber-500",
+      ".bg-primary",
     ) as HTMLElement;
     expect(progressFill).not.toBeNull();
     // 6/12 = 50%
@@ -499,14 +499,14 @@ describe("TitleCard", () => {
     });
 
     const progressTrack = container.querySelector(
-      ".bg-zinc-700",
+      ".bg-muted-hover",
     ) as HTMLElement;
     expect(progressTrack).not.toBeNull();
     expect(progressTrack.getAttribute("role")).toBe("progressbar");
     expect(progressTrack.getAttribute("aria-valuenow")).toBe("3");
     expect(progressTrack.getAttribute("aria-valuemin")).toBe("0");
     expect(progressTrack.getAttribute("aria-valuemax")).toBe("10");
-    const progressFill = progressTrack!.querySelector(".bg-amber-500");
+    const progressFill = progressTrack!.querySelector(".bg-primary");
     expect(progressFill).not.toBeNull();
   });
 
@@ -546,7 +546,7 @@ describe("TitleCard", () => {
       wrapper: NoUserWrapper,
     });
 
-    const progressBar = container.querySelector(".bg-amber-500");
+    const progressBar = container.querySelector(".bg-primary");
     expect(progressBar).toBeNull();
   });
 
@@ -556,6 +556,57 @@ describe("TitleCard", () => {
 
     // Real TrackButton renders "In watchlist" when is_tracked=true
     expect(screen.getByRole("button", { name: "In watchlist" })).toBeDefined();
+  });
+
+  it("moves status, reminders and tags into a menu when showActionsMenu is set", () => {
+    const title = makeTitle({
+      is_tracked: true,
+      object_type: "SHOW",
+      show_status: "watching",
+      total_episodes: 10,
+      released_episodes_count: 10,
+      watched_episodes_count: 2,
+      snooze_until: "2099-01-01T00:00:00Z",
+    });
+    render(<TitleCard title={title} showProgressBar showActionsMenu />, {
+      wrapper: Wrapper,
+    });
+
+    expect(
+      screen.getByRole("button", { name: "More actions for Test Movie" }),
+    ).toBeDefined();
+    expect(screen.getByRole("button", { name: "In watchlist" })).toBeDefined();
+    // The pickers live in the menu, not on the card.
+    expect(screen.queryByRole("button", { name: "Auto" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /all episodes/i })).toBeNull();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    // The snoozed badge stays visible on the poster.
+    expect(screen.getByText("Snoozed")).toBeDefined();
+  });
+
+  it("stacks the score and snoozed pills instead of overlapping them", () => {
+    const title = makeTitle({
+      is_tracked: true,
+      imdb_score: 8.5,
+      snooze_until: "2099-01-01T00:00:00Z",
+    });
+    render(<TitleCard title={title} showActionsMenu />, { wrapper: Wrapper });
+
+    const corner = screen.getByTestId("poster-top-right");
+    const score = screen.getByText("8.5");
+    const snoozed = screen.getByText("Snoozed");
+    expect(corner.contains(score)).toBe(true);
+    expect(corner.contains(snoozed)).toBe(true);
+    // Only the shared container is absolutely positioned.
+    expect(score.className).not.toContain("absolute");
+    expect(snoozed.className).not.toContain("absolute");
+  });
+
+  it("does not show the actions menu for an untracked title", () => {
+    render(<TitleCard title={makeTitle()} showActionsMenu />, {
+      wrapper: Wrapper,
+    });
+    expect(screen.queryByRole("button", { name: /More actions/ })).toBeNull();
   });
 
   it("blurs the poster when the advisory overlay is requested", () => {

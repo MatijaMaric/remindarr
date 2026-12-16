@@ -61,20 +61,11 @@ test.describe("Settings — Account tab", () => {
     // Page heading visible
     await expect(sap.heading()).toBeVisible();
 
-    // Username field readable (read-only input)
-    await expect(page.locator('input[value="testuser"]').first()).toBeVisible();
-
-    // Auth provider field
-    await expect(page.locator('input[value="local"]').first()).toBeVisible();
-
-    // Role is the translated label (profile.user), not the raw role id.
-    await expect(page.getByRole("textbox", { name: "Role" })).toHaveValue(
-      "User",
+    // Identity line on the Profile card: username, sign-in method and the
+    // translated role label (profile.user), not the raw role id.
+    await expect(page.getByTestId("account-identity")).toHaveText(
+      "@testuser · local · User",
     );
-
-    // Breadcrumb — the amber-highlighted tab name in the breadcrumb area
-    await expect(page.getByText("/settings")).toBeVisible();
-    await expect(page.getByText("Account").first()).toBeVisible();
   });
 
   test("TC-02: Unauthenticated user redirected to /login", async ({ page }) => {
@@ -121,10 +112,10 @@ test.describe("Settings — Account tab", () => {
     await sap.gotoSettings();
     await sap.waitForVisible(sap.heading());
 
-    // Find the Display name input in the Edit profile card (the editable one,
-    // not the read-only one in the User identity card above it).
-    // Both sections label their input "Display name"; the editable one is second.
-    const displayNameInput = page.getByLabel(/display name/i).nth(1);
+    // #1435 folded the read-only profile card into this form, so there is a
+    // single Display name field (strict locator: fails if a duplicate returns).
+    const displayNameInput = sap.displayNameInput();
+    await expect(displayNameInput).toBeEditable();
     await displayNameInput.clear();
     await displayNameInput.fill("Updated Name");
 

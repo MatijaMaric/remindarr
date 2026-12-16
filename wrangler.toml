@@ -41,6 +41,9 @@ new_sqlite_classes = ["JobQueueDO"]
 # Non-secret config (override via wrangler.toml or dashboard)
 [vars]
 TMDB_COUNTRY = "HR"
+# TMDB/JustWatch has no HR data for some services (e.g. Apple TV), so titles
+# with no HR entry at all borrow Slovenia's offers.
+TMDB_FALLBACK_COUNTRIES = "SI"
 TMDB_LANGUAGE = "en"
 LOG_LEVEL = "info"
 BASE_URL = "https://remindarr.app"

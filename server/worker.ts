@@ -52,20 +52,17 @@ import {
   isOidcConfigured,
   getOidcConfig,
   getUserByWatchlistShareToken,
-  getTrackedTitles,
-  getYearInReview,
+  getSharedWatchlistTitles,
   deleteExpiredSessions,
+  pruneOldRows,
 } from "./db/repository";
-import {
-  buildOgTags,
-  wrappedOgDescription,
-  wrappedOgImage,
-} from "./lib/og-tags";
+import { buildOgTags, wrappedShareOgTags } from "./lib/og-tags";
 import { optionalAuth, requireAuth, requireAdmin } from "./middleware/auth";
 import {
   rateLimiter,
   SqlRateLimitStore,
   pruneRateLimits,
+  isSafeAuthRead,
 } from "./middleware/rate-limit";
 import syncRoutes from "./routes/sync";
 import titlesRoutes from "./routes/titles";
@@ -102,7 +99,6 @@ import shareRoutes from "./routes/share";
 import importRoutes from "./routes/import";
 import accountRoutes from "./routes/account";
 import { purgeDeletedAccounts } from "./db/repository/account-data";
-import upNextRoutes from "./routes/up-next";
 import moviesRoutes from "./routes/movies";
 import overlapRoutes from "./routes/overlap";
 import achievementsRoutes, {
@@ -113,7 +109,7 @@ import type { AppEnv } from "./types";
 import { logger, requestLogger, resetLogLevel } from "./logger";
 import { patchConfig, CONFIG, cfEnvToConfigOverrides } from "./config";
 import { classifyError } from "./lib/error-classifier";
-import { isFileLikePath } from "./lib/spa-fallback";
+import { isFileLikePath, isScannerProbePath } from "./lib/spa-fallback";
 import { errorsByCategory } from "./metrics";
 import Sentry from "./sentry";
 import {
@@ -160,6 +156,7 @@ interface Env {
   ASSETS?: { fetch: typeof fetch };
   TMDB_API_KEY?: string;
   TMDB_COUNTRY?: string;
+  TMDB_FALLBACK_COUNTRIES?: string;
   TMDB_LANGUAGE?: string;
   LOG_LEVEL?: string;
   CORS_ORIGIN?: string;
@@ -412,6 +409,7 @@ function createApp(env: Env) {
     rateLimiter({
       store: rateLimitStore,
       scope: "global",
+      failOpenReads: true,
       limit: CONFIG.GLOBAL_RATE_LIMIT_PER_MINUTE,
       windowMs: 60_000,
     }),
@@ -426,6 +424,7 @@ function createApp(env: Env) {
     rateLimiter({
       store: rateLimitStore,
       scope: "auth",
+      failOpenReads: isSafeAuthRead,
       limit: CONFIG.AUTH_RATE_LIMIT_PER_MINUTE,
       windowMs: 60_000,
     }),
@@ -496,6 +495,7 @@ function createApp(env: Env) {
   const ratingsRateLimiter = rateLimiter({
     store: rateLimitStore,
     scope: "ratings",
+    failOpenReads: true,
     limit: 60,
     windowMs: 60_000,
   });
@@ -506,6 +506,7 @@ function createApp(env: Env) {
   const episodeCommentsRateLimiter = rateLimiter({
     store: rateLimitStore,
     scope: "episode-comments",
+    failOpenReads: true,
     limit: 60,
     windowMs: 60_000,
   });
@@ -529,7 +530,16 @@ function createApp(env: Env) {
     limit: 20,
     windowMs: 60_000,
   });
-  app.use("/api/suggestions/*", suggestionsRateLimiter, requireAuth);
+  // Dismiss/undo get their own budget so a run of dismissals is not capped by
+  // the list limit above (#1407).
+  const dismissRateLimiter = rateLimiter({
+    store: rateLimitStore,
+    scope: "suggestion-dismiss",
+    failOpenReads: true,
+    limit: 60,
+    windowMs: 60_000,
+  });
+  app.use("/api/suggestions/dismiss/*", dismissRateLimiter, requireAuth);
   app.use("/api/suggestions", suggestionsRateLimiter, requireAuth);
   app.route("/api/suggestions", suggestionsRoutes);
 
@@ -543,6 +553,7 @@ function createApp(env: Env) {
   const writeRateLimiter = rateLimiter({
     store: rateLimitStore,
     scope: "writes",
+    failOpenReads: true,
     limit: 60,
     windowMs: 60_000,
   });
@@ -598,11 +609,6 @@ function createApp(env: Env) {
   // Movie tracking surfaces
   app.use("/api/movies/*", requireAuth);
   app.route("/api/movies", moviesRoutes);
-
-  // Up Next smart queue
-  app.use("/api/up-next/*", requireAuth);
-  app.use("/api/up-next", requireAuth);
-  app.route("/api/up-next", upNextRoutes);
 
   // Overlap / "what to watch together" (requires auth)
   app.use("/api/overlap/*", requireAuth);
@@ -696,7 +702,7 @@ function createApp(env: Env) {
     const user = await getUserByWatchlistShareToken(token);
     let ogTags = "";
     if (user) {
-      const titles = await getTrackedTitles(user.id);
+      const titles = await getSharedWatchlistTitles(user.id);
       const count = titles.length;
       const username = user.displayUsername ?? user.username;
       const firstPoster = titles[0]?.poster_url
@@ -740,21 +746,10 @@ function createApp(env: Env) {
 
   // OG meta tags for shared Year in Review — before the generic SPA fallback
   app.get("/share/wrapped/:token/:year", async (c) => {
-    const token = c.req.param("token");
-    const year = Number(c.req.param("year"));
-    let ogTags = "";
-    if (/^[a-f0-9]{32}$/.test(token) && Number.isInteger(year)) {
-      const user = await getUserByWatchlistShareToken(token);
-      if (user) {
-        const review = await getYearInReview(user.id, year);
-        const username = user.displayUsername ?? user.username;
-        ogTags = buildOgTags({
-          title: `${username}'s ${year} Wrapped — Remindarr`,
-          description: wrappedOgDescription(review),
-          image: wrappedOgImage(review),
-        });
-      }
-    }
+    const ogTags = await wrappedShareOgTags(
+      c.req.param("token"),
+      Number(c.req.param("year")),
+    );
     try {
       const assets = (c.env as unknown as Env).ASSETS;
       if (assets?.fetch) {
@@ -791,7 +786,8 @@ function createApp(env: Env) {
       return c.json({ error: "Not found" }, 404);
     }
     // File-like paths (scanner probes) are guaranteed 404s here — real assets
-    // never reach the worker. Skip the index.html fetch (saves a KV round-trip).
+    // never reach the worker. The default export already 404s these before
+    // Sentry/D1 (#1391); this stays as a backstop for direct handler calls.
     if (isFileLikePath(c.req.path)) {
       return c.text("Not Found", 404);
     }
@@ -958,6 +954,16 @@ export const handler = {
             // heavy cleanup (session expiry, old job pruning, one-time migrations).
             if (isDailyTick) {
               await pruneRateLimits();
+              // Bun runs this via the prune-notification-log job; Workers has no
+              // equivalent cron, so prune here (#1441). Isolated so a failure
+              // doesn't skip the cleanup below.
+              try {
+                await pruneOldRows();
+              } catch (err) {
+                logger.warn("pruneOldRows failed", {
+                  error: err instanceof Error ? err.message : String(err),
+                });
+              }
               // One-time migrations (idempotent — no-ops once done)
               await enqueueOnce("migrate-offers");
               await enqueueOnce("migrate-backdrops");
@@ -987,7 +993,7 @@ export const handler = {
   },
 };
 
-export default withSentry(
+const sentryHandler = withSentry(
   (env: Env) => ({
     dsn: env.SENTRY_DSN,
     release: env.SENTRY_RELEASE,
@@ -999,3 +1005,20 @@ export default withSentry(
   }),
   handler,
 );
+
+/**
+ * Scanner probes (/.env, /wp-login.php, ...) are guaranteed 404s. Answer them
+ * outside withSentry, before any D1/KV work or job drain (#1391). Sentry pipes
+ * text/plain responses without Content-Length through a TransformStream, the
+ * likely source of "Network connection lost." when a scanner hangs up; a null
+ * body is never streamed.
+ */
+export default {
+  ...sentryHandler,
+  fetch(request: Request, env: Env, ctx: ExecutionContext) {
+    if (isScannerProbePath(new URL(request.url).pathname)) {
+      return new Response(null, { status: 404 });
+    }
+    return sentryHandler.fetch(request, env, ctx);
+  },
+};

@@ -9,8 +9,8 @@ import {
 } from "lucide-react";
 import { useTranslation } from "react-i18next";
 import { useAuth } from "../context/AuthContext";
-import { useQuery } from "@tanstack/react-query";
-import * as api from "../api";
+import { useUnreadRecommendationCount } from "../hooks/useUnreadRecommendationCount";
+import UnreadBadge from "./UnreadBadge";
 
 const UNAUTHENTICATED_ROUTES = ["/login", "/signup"];
 
@@ -21,34 +21,36 @@ export default function BottomTabBar() {
   const { t } = useTranslation();
   const location = useLocation();
 
-  const { data: countData } = useQuery({
-    queryKey: ["notification-count"],
-    queryFn: ({ signal }) => api.getUnreadRecommendationCount(signal),
-    enabled: !!user,
-  });
-
-  const unreadCount = countData?.count ?? 0;
+  const unreadCount = useUnreadRecommendationCount();
+  // The aria-label replaces the link's content, so the count goes in it too.
+  const moreLabel =
+    unreadCount > 0
+      ? `${t("bottomNav.moreOptions")}, ${t("bottomNav.unreadRecommendations", { count: unreadCount })}`
+      : t("bottomNav.moreOptions");
 
   if (loading) return null;
   if (UNAUTHENTICATED_ROUTES.includes(location.pathname)) return null;
 
   const tabClass = (isActive: boolean) =>
     `flex min-w-0 flex-col items-center justify-center flex-1 gap-1 py-2 transition-colors ${
-      isActive ? "text-amber-400" : "text-zinc-400"
+      isActive ? "text-primary-text" : "text-muted-foreground"
     }`;
 
   return (
     <nav
       aria-label="Mobile navigation"
-      className="fixed left-3 right-3 bottom-[calc(18px+env(safe-area-inset-bottom,0px))] z-50 xl:hidden"
+      className="fixed left-3 right-3 bottom-[calc(18px+env(safe-area-inset-bottom,0px))] z-50 md:hidden"
     >
-      <div className="flex items-center bg-zinc-900 backdrop-blur-xl backdrop-saturate-150 border border-white/[0.08] rounded-3xl shadow-[0_10px_30px_rgba(0,0,0,0.6)] px-1.5">
+      <div className="flex items-center bg-card backdrop-blur-xl backdrop-saturate-150 border border-border rounded-xl shadow-[0_10px_30px_rgba(0,0,0,0.6)] px-1.5">
         {user ? (
           <>
+            {/* "/" opens Reels on phones (HomeRoute), so Home covers both. */}
             <NavLink
               to="/"
               end
-              className={({ isActive }) => tabClass(isActive)}
+              className={({ isActive }) =>
+                tabClass(isActive || location.pathname === "/reels")
+              }
             >
               <Home size={ICON_SIZE} aria-hidden="true" />
               <span className="max-w-full truncate text-xs font-semibold tracking-[0.02em]">
@@ -88,22 +90,15 @@ export default function BottomTabBar() {
 
             <NavLink
               to="/more"
-              aria-label={t("bottomNav.moreOptions")}
+              aria-label={moreLabel}
               className={({ isActive }) => tabClass(isActive)}
             >
               <div className="relative">
                 <MoreHorizontal size={ICON_SIZE} aria-hidden="true" />
-                {unreadCount > 0 && (
-                  <span
-                    data-testid="unread-badge"
-                    aria-label={t("bottomNav.unreadRecommendations", {
-                      count: unreadCount,
-                    })}
-                    className="absolute -top-1 -right-2 min-w-4 h-4 px-1 flex items-center justify-center rounded-full bg-amber-500 text-zinc-950 text-[9px] font-bold leading-none"
-                  >
-                    {unreadCount > 99 ? "99+" : unreadCount}
-                  </span>
-                )}
+                <UnreadBadge
+                  count={unreadCount}
+                  className="absolute -top-1 -right-2"
+                />
               </div>
               <span className="max-w-full truncate text-xs font-semibold tracking-[0.02em]">
                 {t("bottomNav.more")}

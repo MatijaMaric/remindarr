@@ -5,6 +5,7 @@ import {
   cleanup,
   fireEvent,
   waitFor,
+  within,
 } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -77,12 +78,38 @@ describe("App nav Sign In link", () => {
     expect(signInLink).toBeNull();
   });
 
+  it("hides Sign In link in the desktop nav on /signup, which links to sign-in itself", () => {
+    renderApp("/signup");
+    const nav = screen.getByRole("navigation", { name: "Main navigation" });
+    expect(nav.querySelector("a[href='/login']")).toBeNull();
+  });
+
   it("hides Sign In link in the desktop nav when user is logged in", () => {
     renderApp("/", loggedInAuth);
     const nav = screen.getByRole("navigation", { name: "Main navigation" });
     const signInLink = nav.querySelector("a[href='/login']");
     expect(signInLink).toBeNull();
   });
+});
+
+describe("App achievement routes", () => {
+  it.each(["/u/alice/achievements", "/u/alice/achievements/movies_10"])(
+    "sends a signed-out visitor on %s to the sign-in page",
+    async (path) => {
+      renderApp(path);
+      // Navigation runs in a transition, so the URL only changes once the
+      // lazy login page has loaded.
+      expect(
+        await screen.findByText(
+          /Sign in to Remindarr/i,
+          {},
+          { timeout: 15000 },
+        ),
+      ).toBeDefined();
+      expect(apiMock.getUserAchievements).not.toHaveBeenCalled();
+    },
+    20000,
+  );
 });
 
 describe("App search trigger", () => {
@@ -131,6 +158,26 @@ describe("App search trigger", () => {
         name: "Search titles or paste IMDB link",
       }),
     ).toBeNull();
+  });
+});
+
+describe("App nav Discovery link", () => {
+  it("shows the unread recommendations count", async () => {
+    apiMock.getUnreadRecommendationCount.mockImplementation(async () => ({
+      count: 4,
+    }));
+    renderApp("/login", loggedInAuth);
+    const nav = screen.getByRole("navigation", { name: "Main navigation" });
+    const link = await within(nav).findByRole("link", {
+      name: /^Discovery\W+4 unread recommendations$/,
+    });
+    expect(link.getAttribute("href")).toBe("/discovery");
+  });
+
+  it("shows no count when there is nothing unread", () => {
+    renderApp("/login", loggedInAuth);
+    const nav = screen.getByRole("navigation", { name: "Main navigation" });
+    expect(within(nav).getByRole("link", { name: "Discovery" })).toBeDefined();
   });
 });
 

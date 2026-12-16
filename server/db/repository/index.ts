@@ -26,6 +26,7 @@ export {
   getTitlesByMonth,
   getTitlesByTmdbIds,
   getProviders,
+  insertProvidersIfAbsent,
   getGenres,
   getLanguages,
   invalidateFilterCaches,
@@ -40,8 +41,6 @@ export {
   deleteEpisodesForTitle,
   getUnwatchedEpisodes,
   getUnwatchedEpisodesWithMeta,
-  getNextUnwatchedEpisode,
-  getNextUnwatchedEpisodesForTitles,
   getLastWatchedAtPerShow,
   getEpisodeAirDate,
   getEpisodeTitleId,
@@ -59,7 +58,6 @@ export {
   getEpisodeIdsBySE,
   getEpisodeIdsBySEForTitles,
 } from "./episodes";
-export type { NextUnwatchedEpisodeRow } from "./episodes";
 
 export {
   logWatch,
@@ -78,7 +76,7 @@ export {
   getTrackedTitleIds,
   getTrackedStatusForIds,
   getTrackedTitles,
-  getSmartShelves,
+  getSharedWatchlistTitles,
   getPublicTrackedTitles,
   getPublicTrackedTitleIds,
   getPublicTrackedCount,
@@ -146,7 +144,6 @@ export {
   setHomepageLayout,
   getAllUsers,
   getAdminUserCount,
-  getUserTrackedCount,
   banUser,
   unbanUser,
   deleteUser,
@@ -242,6 +239,7 @@ export {
   rateTitle,
   unrateTitle,
   getUserRating,
+  getUserRatingsForTitles,
   getTitleRatings,
   getFriendsRatings,
   rateEpisode,

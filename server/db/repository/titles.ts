@@ -281,9 +281,15 @@ const PROVIDER_INSERT_CHUNK = 20; // 4 columns per provider row
 const GENRE_INSERT_CHUNK = 45; // title_id + genre
 const SCORE_INSERT_CHUNK = 20; // 4 columns per score row
 
-async function insertProvidersIfAbsent(
+/**
+ * Insert provider rows that don't exist yet, leaving existing rows untouched
+ * (names/logos learned from synced offers stay authoritative). Also used to
+ * make a region provider subscribable before any synced title carries its
+ * offer. Chunked to stay under D1's bound-parameter cap.
+ */
+export async function insertProvidersIfAbsent(
   providerList: ParsedProvider[],
-  tx: DrizzleDb,
+  tx: DrizzleDb = getDb(),
 ): Promise<void> {
   for (let i = 0; i < providerList.length; i += PROVIDER_INSERT_CHUNK) {
     const chunk = providerList.slice(i, i + PROVIDER_INSERT_CHUNK);

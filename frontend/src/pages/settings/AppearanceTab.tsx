@@ -23,11 +23,11 @@ import { SCard, SSwitch, SRadioCard } from "../../components/settings/kit";
 import { useTheme } from "../../hooks/useTheme";
 import { applyAppearance } from "../../hooks/useAppearance";
 import { cn } from "@/lib/utils";
+import { SUPPORTED_LANGUAGES, setLanguage, currentLanguage } from "../../i18n";
 
 const DEFAULT_CROWDED_WEEK_THRESHOLD = 5;
 
 const SECTION_LABELS: Record<string, string> = {
-  up_next: "settings.homepage.sections.up_next",
   unwatched: "settings.homepage.sections.unwatched",
   movies_to_watch: "settings.homepage.sections.movies_to_watch",
   recommendations: "settings.homepage.sections.recommendations",
@@ -37,6 +37,8 @@ const SECTION_LABELS: Record<string, string> = {
   airing_soon: "settings.homepage.sections.airing_soon",
   friends_loved: "settings.homepage.sections.friends_loved",
   streak: "settings.homepage.sections.streak",
+  trending: "settings.homepage.sections.trending",
+  suggested: "suggestions.forYou",
 };
 
 function ThemeSection() {
@@ -48,6 +50,66 @@ function ThemeSection() {
       subtitle={t("settings.theme.subtitle")}
     >
       <ThemePicker />
+    </SCard>
+  );
+}
+
+function LanguageSection() {
+  const { t } = useTranslation();
+  const active = currentLanguage();
+
+  async function handleSelect(code: string) {
+    if (code === active) return;
+    await setLanguage(code);
+    // Remember the choice on the account too, so server-generated content
+    // can follow it. Best-effort: the UI switch already happened locally.
+    api.updateMyProfile({ locale: code }).catch(() => undefined);
+  }
+
+  return (
+    <SCard
+      title={t("profile.language")}
+      subtitle={t("settings.account.languageSubtitle")}
+    >
+      <div
+        role="group"
+        aria-label={t("profile.language")}
+        className="flex gap-1.5 flex-wrap"
+      >
+        {SUPPORTED_LANGUAGES.map((lang) => {
+          const selected = lang.code === active;
+          return (
+            <button
+              key={lang.code}
+              type="button"
+              lang={lang.code}
+              aria-pressed={selected}
+              onClick={() => void handleSelect(lang.code)}
+              className={cn(
+                "px-3.5 py-1.5 rounded-md text-[13px] font-semibold transition-colors cursor-pointer border flex items-center gap-1.5",
+                selected
+                  ? "bg-primary text-primary-foreground border-transparent"
+                  : "bg-muted text-foreground-secondary border-border hover:bg-muted-hover",
+              )}
+            >
+              <span
+                className={cn(
+                  "font-mono text-[11px]",
+                  selected
+                    ? "text-primary-foreground/60"
+                    : "text-muted-foreground",
+                )}
+              >
+                {lang.code}
+              </span>
+              {lang.label}
+            </button>
+          );
+        })}
+      </div>
+      <p className="text-xs text-muted-foreground mt-3">
+        {t("settings.account.languageHint")}
+      </p>
     </SCard>
   );
 }
@@ -134,18 +196,6 @@ function AppearanceControls({
             sub={t("settings.displayPrefs.highContrastDesc")}
             on={settings.highContrast === 1}
             onChange={(v) => save({ highContrast: v ? 1 : 0 })}
-          />
-          <SSwitch
-            label={t("settings.displayPrefs.hideSpoilers")}
-            sub={t("settings.displayPrefs.hideSpoilersDesc")}
-            on={settings.hideEpisodeSpoilers === 1}
-            onChange={(v) => save({ hideEpisodeSpoilers: v ? 1 : 0 })}
-          />
-          <SSwitch
-            label={t("settings.displayPrefs.autoplayTrailers")}
-            sub={t("settings.displayPrefs.autoplayTrailersDesc")}
-            on={settings.autoplayTrailers === 1}
-            onChange={(v) => save({ autoplayTrailers: v ? 1 : 0 })}
           />
         </div>
       </SCard>
@@ -234,27 +284,27 @@ function HomepageLayoutSection() {
               className={cn(
                 "flex items-center gap-3 px-3.5 py-3 rounded-[10px] cursor-grab active:cursor-grabbing select-none border transition-colors",
                 section.enabled
-                  ? "bg-zinc-800 border-transparent"
-                  : "bg-transparent border-white/[0.06] opacity-60",
+                  ? "bg-muted border-transparent"
+                  : "bg-transparent border-border opacity-60",
               )}
             >
               <GripVertical
                 size={16}
-                className="text-zinc-500 shrink-0"
+                className="text-muted-foreground shrink-0"
                 aria-hidden="true"
               />
               <span
                 aria-hidden="true"
-                className="w-6 h-6 rounded-md bg-zinc-700 text-amber-400 font-mono font-bold text-[10px] flex items-center justify-center"
+                className="w-6 h-6 rounded-sm bg-muted-hover text-primary-text font-mono font-bold text-[11px] flex items-center justify-center"
               >
                 {String(index + 1).padStart(2, "0")}
               </span>
-              <span className="flex-1 text-sm font-semibold text-zinc-100">
+              <span className="flex-1 text-sm font-semibold text-foreground">
                 {t(SECTION_LABELS[section.id] ?? section.id)}
               </span>
               <button
                 onClick={() => toggleEnabled(section.id)}
-                className="text-zinc-400 hover:text-zinc-100 transition-colors cursor-pointer p-1"
+                className="text-muted-foreground hover:text-foreground transition-colors cursor-pointer p-1"
                 aria-label={
                   section.enabled
                     ? t("settings.homepage.hideSection")
@@ -332,15 +382,16 @@ function CrowdedWeekSection() {
       >
         <div className="flex flex-col gap-4">
           <div className="flex items-center justify-between">
-            <span className="text-sm font-medium text-zinc-200">
+            <span className="text-sm font-medium text-foreground-secondary">
               {t("settings.crowdedWeek.enableLabel")}
             </span>
             <button
               onClick={handleToggle}
               aria-pressed={enabled}
+              aria-label={t("settings.crowdedWeek.enableLabel")}
               className={cn(
-                "relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-900",
-                enabled ? "bg-amber-500" : "bg-zinc-700",
+                "relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-card",
+                enabled ? "bg-primary" : "bg-muted-hover",
               )}
             >
               <span
@@ -357,7 +408,7 @@ function CrowdedWeekSection() {
             <div className="flex items-center justify-between">
               <label
                 htmlFor="crowded-week-threshold"
-                className="text-sm font-medium text-zinc-200"
+                className="text-sm font-medium text-foreground-secondary"
               >
                 {t("settings.crowdedWeek.thresholdLabel")}
               </label>
@@ -369,7 +420,7 @@ function CrowdedWeekSection() {
                 value={threshold}
                 onChange={handleThresholdChange}
                 onBlur={handleThresholdBlur}
-                className="w-20 rounded-md bg-zinc-800 border border-white/[0.08] text-white text-sm px-3 py-1.5 text-right focus:outline-none focus:ring-2 focus:ring-amber-400"
+                className="w-20 rounded-sm bg-muted border border-input text-foreground text-sm px-3 py-1.5 text-right focus:outline-none focus:ring-2 focus:ring-primary"
               />
             </div>
           )}
@@ -421,7 +472,7 @@ function AdvisorySection() {
             />
           ))}
         </div>
-        <p className="mt-3 text-xs text-zinc-500">
+        <p className="mt-3 text-xs text-muted-foreground">
           {t("settings.advisory.privacy")}
         </p>
         <SaveFeedback {...feedback} />
@@ -434,6 +485,7 @@ export default function AppearanceTab() {
   return (
     <>
       <ThemeSection />
+      <LanguageSection />
       <AppearanceSection />
       <AdvisorySection />
       <HomepageLayoutSection />

@@ -12,6 +12,7 @@ import {
   userAchievementEarns,
 } from "../db/schema";
 import { traceDbQuery } from "../tracing";
+import type { Achievement } from "./definitions";
 
 export type EvalResult = { progress: number; earned: boolean };
 
@@ -449,9 +450,14 @@ export async function evaluateDeepShowCompleted(
 }
 
 export type RepeatEvalResult = {
+  /** Best single period so far (episodes in the best month / weekend). */
   progress: number;
   newEarns: Array<{ earnedAt: string; context?: Record<string, unknown> }>;
 };
+
+function bestPeriod(rows: Array<{ cnt: number }>): number {
+  return rows.reduce((max, r) => Math.max(max, Number(r.cnt)), 0);
+}
 
 /**
  * monthly_count_repeatable: count episodes watched in each calendar month.
@@ -473,10 +479,11 @@ export async function evaluateMonthlyCountRepeatable(
       WHERE we.user_id = ${userId}
         AND we.watched_at IS NOT NULL
       GROUP BY month
-      HAVING cnt >= ${threshold}
     `);
 
-    if (monthRows.length === 0) return { progress: 0, newEarns: [] };
+    const progress = bestPeriod(monthRows);
+    const qualifying = monthRows.filter((r) => r.cnt >= threshold);
+    if (qualifying.length === 0) return { progress, newEarns: [] };
 
     // Get already-stamped months for this achievement
     const existingRows = await db.all<{ earned_at: string }>(sql`
@@ -487,21 +494,21 @@ export async function evaluateMonthlyCountRepeatable(
       existingRows.map((r) => r.earned_at.slice(0, 7)), // 'YYYY-MM'
     );
 
-    const newEarns = monthRows
+    const newEarns = qualifying
       .filter((r) => !stampedMonths.has(r.month))
       .map((r) => ({
         earnedAt: `${r.month}-01T00:00:00.000Z`,
         context: { month: r.month, count: r.cnt },
       }));
 
-    return { progress: monthRows.length, newEarns };
+    return { progress, newEarns };
   });
 }
 
 /**
  * weekend_warrior_repeatable: count episodes watched on Sat+Sun within the same
- * calendar weekend (ISO week). Returns all weekends that hit the threshold that
- * don't already have an audit row.
+ * week (SQLite %W, Monday-start, so Sat and Sun share a key). Returns all
+ * weekends that hit the threshold that don't already have an audit row.
  */
 export async function evaluateWeekendWarriorRepeatable(
   userId: string,
@@ -511,7 +518,6 @@ export async function evaluateWeekendWarriorRepeatable(
   return traceDbQuery("evaluateWeekendWarriorRepeatable", async () => {
     const db = getDb();
 
-    // Group episodes by ISO year-week, only counting Sat (6) and Sun (0)
     const weekRows = await db.all<{ week: string; cnt: number }>(sql`
       SELECT strftime('%Y-W%W', we.watched_at) AS week, COUNT(*) AS cnt
       FROM watched_episodes we
@@ -519,29 +525,155 @@ export async function evaluateWeekendWarriorRepeatable(
         AND we.watched_at IS NOT NULL
         AND CAST(strftime('%w', we.watched_at) AS INTEGER) IN (0, 6)
       GROUP BY week
-      HAVING cnt >= ${threshold}
     `);
 
-    if (weekRows.length === 0) return { progress: 0, newEarns: [] };
+    const progress = bestPeriod(weekRows);
+    const qualifying = weekRows.filter((r) => r.cnt >= threshold);
+    if (qualifying.length === 0) return { progress, newEarns: [] };
 
-    const existingRows = await db.all<{ earned_at: string }>(sql`
-      SELECT earned_at FROM user_achievement_earns
+    // Earn rows are stamped with the evaluation time, not the weekend, so the
+    // week key stored in context is the only reliable dedup key.
+    const existingRows = await db.all<{ context: string | null }>(sql`
+      SELECT context FROM user_achievement_earns
       WHERE user_id = ${userId} AND achievement_key = ${key}
     `);
-    const stampedWeeks = new Set(
-      existingRows.map((r) => {
-        const d = new Date(r.earned_at);
-        return `${d.getUTCFullYear()}-W${String(Math.ceil(d.getUTCDate() / 7)).padStart(2, "0")}`;
-      }),
-    );
+    const stampedWeeks = new Set<string>();
+    for (const r of existingRows) {
+      try {
+        const week = r.context ? JSON.parse(r.context)?.week : null;
+        if (typeof week === "string") stampedWeeks.add(week);
+      } catch {
+        // malformed context: cannot dedup against it
+      }
+    }
 
-    const newEarns = weekRows
+    const newEarns = qualifying
       .filter((r) => !stampedWeeks.has(r.week))
       .map((r) => ({
         earnedAt: new Date().toISOString(),
         context: { week: r.week, count: r.cnt },
       }));
 
-    return { progress: weekRows.length, newEarns };
+    return { progress, newEarns };
   });
+}
+
+export type AchievementEvaluation = {
+  progress: number;
+  earnedAt: string | null;
+  newEarns?: RepeatEvalResult["newEarns"];
+};
+
+export async function evaluateAchievement(
+  userId: string,
+  def: Achievement,
+  opts: { titleId?: string; backfill?: boolean } = {},
+): Promise<AchievementEvaluation | null> {
+  let result: EvalResult;
+  switch (def.kind) {
+    case "count_movies":
+      result = await evaluateCountMovies(userId, def.threshold);
+      break;
+    case "count_episodes":
+      result = await evaluateCountEpisodes(userId, def.threshold);
+      break;
+    case "streak_days":
+      result = await evaluateStreak(userId, def.threshold);
+      break;
+    case "genre_count":
+      result = await evaluateGenreCount(
+        userId,
+        def.threshold,
+        def.genre ?? "__any__",
+      );
+      break;
+    case "completionist":
+      result = await evaluateCompletionist(userId, def.threshold, opts.titleId);
+      break;
+    case "speed_binge_season": {
+      const threshold = def.threshold;
+      const windowHours = def.windowHours ?? 24;
+      if (opts.titleId) {
+        result = await evaluateSpeedBingeSeason(
+          userId,
+          threshold,
+          windowHours,
+          opts.titleId,
+        );
+        break;
+      }
+      if (!opts.backfill) return null;
+      const candidateRows = await getDb().all<{ title_id: string }>(sql`
+        SELECT e.title_id
+        FROM watched_episodes we
+        JOIN episodes e ON e.id = we.episode_id
+        WHERE we.user_id = ${userId}
+          AND we.watched_at IS NOT NULL
+        GROUP BY e.title_id
+        HAVING COUNT(*) >= ${threshold}
+      `);
+
+      let maxProgress = 0;
+      let anyEarned = false;
+
+      for (const c of candidateRows) {
+        const r = await evaluateSpeedBingeSeason(
+          userId,
+          threshold,
+          windowHours,
+          c.title_id,
+        );
+        if (r.earned) anyEarned = true;
+        maxProgress = Math.max(maxProgress, r.progress);
+      }
+
+      result = { progress: maxProgress, earned: anyEarned };
+      break;
+    }
+    case "social_first_follow":
+      result = await evaluateSocialFirstFollow(userId);
+      break;
+    case "social_first_recommendation":
+      result = await evaluateSocialFirstRecommendation(userId);
+      break;
+    case "decade_count":
+      result = await evaluateDecadeCount(userId, def.threshold);
+      break;
+    case "language_count":
+      result = await evaluateLanguageCount(userId, def.threshold);
+      break;
+    case "long_film":
+      result = await evaluateLongFilm(userId);
+      break;
+    case "miniseries_completed":
+      result = await evaluateMiniseriesCompleted(userId, def.threshold);
+      break;
+    case "deep_show_completed":
+      result = await evaluateDeepShowCompleted(userId, def.threshold);
+      break;
+    case "monthly_count_repeatable":
+    case "weekend_warrior_repeatable": {
+      const { progress, newEarns } = await (def.kind ===
+      "monthly_count_repeatable"
+        ? evaluateMonthlyCountRepeatable(userId, def.threshold, def.key)
+        : evaluateWeekendWarriorRepeatable(userId, def.threshold, def.key));
+      const earnedAt =
+        newEarns.length > 0
+          ? newEarns.reduce(
+              (min, earn) => (earn.earnedAt < min ? earn.earnedAt : min),
+              newEarns[0].earnedAt,
+            )
+          : null;
+      return { progress, earnedAt, newEarns };
+    }
+    default: {
+      const unhandled: never = def.kind;
+      throw new Error(`Unhandled achievement kind: ${unhandled}`);
+    }
+  }
+
+  return {
+    progress: result.progress,
+    earnedAt: result.earned ? new Date().toISOString() : null,
+  };
 }

@@ -159,7 +159,7 @@ test("header, compact rows and selection actions fit at phone, tablet and deskto
     await page.keyboard.press("Space");
     await expect(checkbox).toBeChecked();
     await page.keyboard.press("Escape");
-    if (width < 1280) {
+    if (width < 768) {
       await review.assertFits(
         page.getByRole("link", { name: "More navigation options" }),
       );
@@ -169,7 +169,7 @@ test("header, compact rows and selection actions fit at phone, tablet and deskto
       await review.assertFits(
         page.getByRole("button", { name: /Sign out|Log out/i }),
       );
-      // /more redirects to /reels once the viewport is no longer mobile, which
+      // /more redirects to / once the viewport is no longer mobile, which
       // would race the next iteration's goto after the resize.
       await page.goBack();
       await expect(page).toHaveURL(/\/tracked$/);
@@ -297,9 +297,14 @@ test("mobile agenda keeps multiple shows and episodes compact and actionable", a
 }) => {
   const review = new ReviewPage(page);
   await review.open("/calendar?view=agenda");
-  const episode = page.getByRole("link", { name: /S01E02.*Episode Two/ });
+  // One card per show per day: the show's first unwatched episode plus a count.
+  const episode = page.getByRole("link", {
+    name: "S01E01 · Pilot",
+    exact: true,
+  });
   await expect(episode).toBeVisible();
   await review.assertFits(episode);
+  await expect(page.getByText("2 Episodes", { exact: true })).toBeVisible();
   await expect(
     page.getByRole("link", { name: "Another Show", exact: true }),
   ).toBeVisible();
@@ -307,7 +312,7 @@ test("mobile agenda keeps multiple shows and episodes compact and actionable", a
     name: "Mark as watched",
     exact: true,
   });
-  await expect(watched).toHaveCount(3);
+  await expect(watched).toHaveCount(2);
   expect((await watched.first().boundingBox())!.height).toBeGreaterThanOrEqual(
     40,
   );
@@ -511,13 +516,13 @@ test("toasts never cover the mobile navigation or the desktop corner", async ({
     const nav = page.getByRole("navigation", { name: "Mobile navigation" });
     // Polling waits out the slide-in animation.
     const limit =
-      width < 1280 ? (await nav.boundingBox())!.y : page.viewportSize()!.height;
+      width < 768 ? (await nav.boundingBox())!.y : page.viewportSize()!.height;
     await expect
       .poll(async () => bottomOf(await toast.first().boundingBox()), {
         message: `${width}px`,
       })
       .toBeLessThanOrEqual(limit);
-    if (width >= 1280) await expect(nav).toBeHidden();
+    if (width >= 768) await expect(nav).toBeHidden();
   }
 });
 

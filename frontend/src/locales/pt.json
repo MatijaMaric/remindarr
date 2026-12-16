@@ -24,10 +24,10 @@
       "ban": "Banir usuário",
       "unban": "Remover banimento",
       "delete": "Excluir usuário",
-      "banTitle": "Banir usuário",
+      "banTitle": "Banir {{username}}",
       "banReasonPlaceholder": "Motivo (opcional)",
       "banConfirm": "Banir usuário",
-      "deleteTitle": "Excluir usuário",
+      "deleteTitle": "Excluir {{username}}",
       "deleteConfirm": "Esta ação é permanente e não pode ser desfeita.",
       "deleteConfirmButton": "Excluir permanentemente",
       "prevPage": "Página anterior",
@@ -51,7 +51,21 @@
       "newPassword": "Nova palavra-passe (mínimo 8 caracteres)",
       "resetPasswordConfirm": "Definir palavra-passe",
       "resetPasswordDone": "Palavra-passe reposta. O utilizador terminou sessão em todo o lado.",
-      "resetPasswordFailed": "Não foi possível repor a palavra-passe"
+      "resetPasswordFailed": "Não foi possível repor a palavra-passe",
+      "roleAdmin": "Admin",
+      "roleUser": "Usuário",
+      "banned": "Banido",
+      "banReason": "Motivo: {{reason}}",
+      "promoteTitle": "Tornar {{username}} administrador?",
+      "promoteHelp": "Administradores podem gerenciar usuários e as configurações do servidor.",
+      "demoteTitle": "Remover os direitos de administrador de {{username}}?",
+      "demoteHelp": "A conta e os dados são mantidos, mas o acesso às configurações de administração é removido.",
+      "promoted": "{{username}} agora é administrador",
+      "demoted": "{{username}} não é mais administrador",
+      "roleFailed": "Não foi possível alterar a função",
+      "banFailed": "Não foi possível banir o usuário",
+      "unbanFailed": "Não foi possível remover o banimento",
+      "deleteFailed": "Não foi possível excluir o usuário"
     }
   },
   "legal": {
@@ -76,24 +90,30 @@
     "settings": "Configurações",
     "discovery": "Descobrir",
     "stats": "Estatísticas",
-    "wrapped": "Retrospectiva do ano",
-    "search": "Buscar"
+    "wrapped": "Retrospectiva do ano"
   },
   "bottomNav": {
     "home": "Início",
-    "watch": "Início",
-    "upcoming": "Em breve",
     "browse": "Explorar",
     "calendar": "Calendário",
     "tracked": "Acompanhando",
-    "discovery": "Descobrir",
     "more": "Mais",
     "moreOptions": "Mais opções de navegação",
-    "profile": "Perfil",
     "signIn": "Entrar",
     "unreadRecommendations_one": "{{count}} recomendação não lida",
     "unreadRecommendations_many": "{{count}} recomendações não lidas",
     "unreadRecommendations_other": "{{count}} recomendações não lidas"
+  },
+  "more": {
+    "discover": "Descobrir",
+    "account": "Conta",
+    "session": "Sessão",
+    "dashboard": "Painel",
+    "dashboardSub": "A seguir e lançamentos",
+    "reelsSub": "Episódios e filmes em tela cheia",
+    "discoverySub": "Recomendações e sugestões para você",
+    "statsSub": "Seu histórico de visualização",
+    "wrappedSub": "Sua retrospectiva anual"
   },
   "shortcuts": {
     "title": "Atalhos de teclado",
@@ -112,17 +132,13 @@
     "traktHint": "Exporte sua watchlist em trakt.tv: vá em Settings e depois Data Export.",
     "tvtimeHint": "De um ZIP exportado do TV Time, envie movies_history.csv ou tracking-prod-records-series.csv.",
     "dropHint": "Arraste e solte um arquivo CSV aqui ou clique para escolher um arquivo",
-    "importing": "Importando...",
-    "chooseFile": "Escolher arquivo CSV"
+    "importing": "Importando..."
   },
   "home": {
     "welcomeTitle": "Boas-vindas ao Remindarr",
     "welcomeMessage": "Entre para ver seus próximos episódios.",
     "upNext": {
-      "title": "A seguir",
-      "empty": "Nada na fila: acompanhe uma série para começar",
-      "inProgress": "Em andamento",
-      "newEpisodes": "Episódios novos"
+      "title": "A seguir"
     },
     "unwatched": "Não assistidos",
     "reels": "Reels",
@@ -134,23 +150,14 @@
     "episodesRemaining_many": "Faltam {{count}} episódios",
     "episodesRemaining_other": "Faltam {{count}} episódios",
     "today": "Hoje",
-    "noEpisodes": "Nenhum episódio futuro das séries que você acompanha.",
-    "noEpisodesToday": "Nenhum episódio vai ao ar hoje.",
     "comingUp": "Em breve",
     "recommendedForYou": "Recomendado para você",
     "seeAll": "Ver tudo",
     "airingSoon": {
-      "title": "No ar em breve",
-      "empty": "Nenhum episódio futuro das séries que você acompanha"
-    },
-    "shelves": {
-      "kicker": "Minhas listas",
-      "continueWatching": "Continuar assistindo",
-      "startWatching": "Começar a assistir"
+      "title": "No ar em breve"
     },
     "kickers": {
       "browse": "Explorar",
-      "upNext": "A seguir",
       "fromFriends": "Dos seus amigos",
       "airingTonight": "Hoje à noite",
       "thisWeek": "Esta semana",
@@ -164,12 +171,10 @@
     "calendar": "Calendário",
     "errors": {
       "watchedStatus": "Não foi possível atualizar o status de assistido. Tente novamente",
-      "markEpisodes": "Não foi possível marcar os episódios como assistidos. Tente novamente",
-      "markEpisode": "Não foi possível marcar o episódio como assistido. Tente novamente"
+      "markEpisodes": "Não foi possível marcar os episódios como assistidos. Tente novamente"
     }
   },
   "tracked": {
-    "title": "Títulos acompanhados ({{count}})",
     "empty": "Você ainda não acompanha nenhum título. Busque títulos e clique em \"Adicionar à minha lista\" para vê-los aqui.",
     "sortBy": "Ordenar títulos por",
     "filterTabs": "Filtrar por status",
@@ -188,19 +193,8 @@
     "kicker_one": "Sua biblioteca · {{count}} título",
     "kicker_many": "Sua biblioteca · {{count}} títulos",
     "kicker_other": "Sua biblioteca · {{count}} títulos",
-    "stats": {
-      "watching": "Assistindo agora",
-      "watchingSub": "de {{count}} acompanhados",
-      "completedSub": "séries e filmes",
-      "avgScore": "Nota média",
-      "avgScoreSub": "de {{count}} avaliados",
-      "noRatings": "ainda sem notas",
-      "total": "Total acompanhado",
-      "totalSub": "títulos na biblioteca"
-    },
     "tabs": {
-      "all": "Todos",
-      "planning": "Planejados"
+      "all": "Todos"
     },
     "view": {
       "select": "Selecionar",
@@ -218,7 +212,6 @@
       "show": "Série",
       "status": "Status",
       "progress": "Progresso",
-      "next": "Próximo",
       "rating": "Nota",
       "actions": "Ações"
     },
@@ -229,9 +222,9 @@
       "selectAll": "Selecionar todos os títulos",
       "select": "Selecionar {{title}}",
       "eta": "Previsão: {{eta}}",
+      "nextAir": "Próximo: {{date}}",
       "show": "Série",
-      "movie": "Filme",
-      "open": "Abrir"
+      "movie": "Filme"
     },
     "bulk": {
       "updated_one": "{{count}} título atualizado",
@@ -296,9 +289,6 @@
     "title": "Explorar",
     "kicker": {
       "search": "Busca",
-      "searchResults_one": "Busca · {{count}} resultado",
-      "searchResults_many": "Busca · {{count}} resultados",
-      "searchResults_other": "Busca · {{count}} resultados",
       "catalog": "Catálogo · descubra títulos",
       "catalogCount_one": "Catálogo · {{formatted}} título",
       "catalogCount_many": "Catálogo · {{formatted}} títulos",
@@ -306,15 +296,12 @@
     },
     "hideFilters": "Ocultar filtros",
     "showFilters": "Mostrar filtros",
-    "clearAllFilters": "Limpar todos os filtros",
-    "removeFilter": "Remover o filtro {{name}}",
-    "removeLanguageFilter": "Remover o filtro de idioma {{name}}",
-    "removeYearFilter": "Remover o filtro de anos",
-    "removeRatingFilter": "Remover o filtro de nota mínima"
+    "clearAllFilters": "Limpar todos os filtros"
   },
   "signup": {
     "title": "Criar uma conta",
     "username": "Nome de usuário",
+    "usernameHint": "Letras, números, pontos, hífens e sublinhados",
     "email": "E-mail",
     "displayName": "Nome de exibição",
     "password": "Senha",
@@ -337,7 +324,7 @@
     "signIn": "Entrar",
     "noAccount": "Não tem uma conta?",
     "signUp": "Cadastre-se",
-    "loginFailed": "Falha ao entrar: {{error}}",
+    "loginFailed": "Falha ao entrar. Tente novamente.",
     "signInWithPasskey": "Entrar com chave de acesso",
     "passkeyFailed": "Falha ao entrar com a chave de acesso",
     "recoveryTitle": "Esqueceu-se da palavra-passe?",
@@ -345,9 +332,7 @@
   },
   "profile": {
     "title": "Perfil",
-    "username": "Nome de usuário",
     "displayName": "Nome de exibição",
-    "role": "Função",
     "admin": "Administrador",
     "user": "Usuário",
     "changePassword": "Alterar senha",
@@ -393,7 +378,6 @@
     "renamingPasskey": "Renomeando...",
     "noPasskeys": "Nenhuma chave de acesso registrada. Adicione uma para entrar sem senha.",
     "passkeyUnnamed": "Chave sem nome",
-    "editProfile": "Editar perfil",
     "bio": "Bio",
     "bioPlaceholder": "Uma breve bio sobre você...",
     "country": "País",
@@ -405,11 +389,8 @@
     "movies": "Filmes",
     "shows": "Séries",
     "people": "Pessoas",
-    "allGenres": "Todos os gêneros",
-    "allPlatforms": "Todas as plataformas",
     "allLanguages": "Todos os idiomas",
     "hideTracked": "Ocultar acompanhados",
-    "clearFilters": "Limpar filtros",
     "search": "Buscar...",
     "yearFrom": "A partir do ano",
     "yearTo": "Até o ano",
@@ -443,7 +424,8 @@
   },
   "releases": {
     "loading": "Carregando...",
-    "empty": "Nenhum lançamento encontrado."
+    "empty": "Nenhum lançamento encontrado.",
+    "loadMore": "Carregar mais"
   },
   "track": {
     "track": "Adicionar à minha lista",
@@ -488,7 +470,6 @@
     "markAllWatchedOptions": "Opções de marcar tudo como assistido",
     "watchedError": "Não foi possível atualizar o status de assistido",
     "moreActions": "Mais ações",
-    "viewDetails": "Ver detalhes",
     "markWatchedOnAirDate": "Marcar como assistido na data de exibição",
     "backdateAction": "Retroagir para as datas de exibição",
     "backdateAllAction": "Retroagir para as datas de exibição",
@@ -509,6 +490,7 @@
     "nextEpisode": "Próximo episódio, {{code}}",
     "episode": "Episódio {{number}}",
     "notFound": "Episódio não encontrado",
+    "loadFailed": "Não foi possível carregar este episódio.",
     "votes_one": "{{count}} voto",
     "votes_many": "{{count}} votos",
     "votes_other": "{{count}} votos",
@@ -542,6 +524,8 @@
   },
   "season": {
     "notFound": "Temporada não encontrada",
+    "loadFailed": "Não foi possível carregar esta temporada.",
+    "statusLoadFailed": "Não foi possível carregar o seu progresso.",
     "episodes": "Episódios",
     "episodeCount_one": "{{count}} episódio",
     "episodeCount_many": "{{count}} episódios",
@@ -559,13 +543,9 @@
     "hideWatched": "Ocultar assistidos",
     "showWatched": "Mostrar assistidos",
     "gridView": "Visualização em grade",
-    "weekView": "Visualização semanal",
     "agendaView": "Visualização de agenda",
     "close": "Fechar",
     "goToDay": "Ir para {{date}}",
-    "densityCompact": "Compacta",
-    "densityComfortable": "Confortável",
-    "densitySpacious": "Espaçosa",
     "loadError": "Não foi possível carregar o calendário. Tente novamente.",
     "stats": {
       "episodes_one": "{{count}} episódio",
@@ -573,39 +553,46 @@
       "episodes_other": "{{count}} episódios",
       "titles_one": "{{count}} título",
       "titles_many": "{{count}} títulos",
-      "titles_other": "{{count}} títulos",
-      "total_one": "{{count}} no total",
-      "total_many": "{{count}} no total",
-      "total_other": "{{count}} no total"
+      "titles_other": "{{count}} títulos"
     },
     "episodes": "Episódios",
     "releases": "Lançamentos",
     "noReleasesOnDay": "Nenhum lançamento acompanhado neste dia",
     "previousMonth": "Mês anterior",
     "nextMonth": "Próximo mês",
-    "month": "Mês",
-    "agenda": "Agenda",
-    "legend": {
-      "tracked": "Acompanhado · no ar",
-      "followed": "Seguido · episódio novo",
-      "premiere": "Estreia"
-    },
-    "episodesThisMonth_one": "{{count}} episódio este mês",
-    "episodesThisMonth_many": "{{count}} episódios este mês",
-    "episodesThisMonth_other": "{{count}} episódios este mês",
-    "previousWeek": "Semana anterior",
-    "nextWeek": "Próxima semana",
-    "thisWeek": "Esta semana"
+    "loadMonth": "Mostrar {{month}}",
+    "movie": "Filme",
+    "show": "Série"
   },
   "landing": {
     "tagline": "Acompanhe os filmes e séries que você ama",
     "subtitle": "Receba avisos de novos episódios, registre o que você assistiu e descubra o que está nos streamings.",
     "signIn": "Entrar",
     "signUp": "Criar conta",
-    "popularNow": "Em alta agora",
     "discoverMore": "Descobrir mais"
   },
+  "overlap": {
+    "privateWatchlist": "A comparação das listas não está disponível.",
+    "error": "Ocorreu um erro ao carregar a comparação.",
+    "privateWatchlistHint": "Para comparar as listas, ambas devem ser públicas e vocês precisam seguir um ao outro.",
+    "backToProfile": "Voltar ao perfil",
+    "heading": "O que assistir juntos",
+    "withFriend": "com @{{friend}}",
+    "inCommon": "em comum",
+    "yourOnly": "só na sua lista",
+    "friendOnly": "só na lista de {{friend}}",
+    "sharedProviders": "serviços de streaming em comum",
+    "bothSubscribedTo": "Ambos têm assinatura de",
+    "filterAll": "Todos",
+    "filterMovies": "Só filmes",
+    "filterWatchable": "Disponíveis agora",
+    "filterByGenre": "Por gênero",
+    "noCommon": "Você e @{{friend}} ainda não têm títulos em comum. Experimente recomendar algo!",
+    "noMatchingFilter": "Nenhum título corresponde ao filtro atual.",
+    "viewProfile": "Ver o perfil de @{{friend}}"
+  },
   "userProfile": {
+    "watchTogether": "Assistir juntos",
     "memberSince": "Membro desde {{date}}",
     "memberSinceKicker": "Membro · desde {{date}}",
     "editSettings": "Configurações",
@@ -643,7 +630,6 @@
       "watchTimeShows": "Tempo em séries",
       "topGenres": "Gêneros favoritos",
       "friendsCount": "Amigos · {{count}}",
-      "seeAll": "Ver tudo",
       "followedPeople": "Pessoas seguidas",
       "followedSince": "seguindo desde {{date}}",
       "activity12m": "Atividade de 12 meses",
@@ -662,7 +648,9 @@
         "completed": "Concluída",
         "onHold": "Pausada",
         "planToWatch": "Quero assistir",
-        "dropped": "Abandonada"
+        "dropped": "Abandonada",
+        "notStarted": "Não iniciado",
+        "unreleased": "Não lançado"
       },
       "activity": {
         "title": "Atividade recente",
@@ -770,11 +758,7 @@
       "reduceMotion": "Reduzir movimento",
       "reduceMotionDesc": "Desativa transições e o efeito parallax do cabeçalho.",
       "highContrast": "Texto de alto contraste",
-      "highContrastDesc": "Usa cores de texto mais claras para facilitar a leitura.",
-      "hideSpoilers": "Ocultar spoilers de episódios",
-      "hideSpoilersDesc": "Desfoca descrições e títulos de episódios não assistidos.",
-      "autoplayTrailers": "Reproduzir trailers automaticamente",
-      "autoplayTrailersDesc": "Reproduz os trailers no cabeçalho automaticamente."
+      "highContrastDesc": "Usa cores de texto mais claras para facilitar a leitura."
     },
     "advisory": {
       "title": "Aviso de conteúdo",
@@ -808,8 +792,7 @@
       "showSection": "Mostrar seção",
       "hideSection": "Ocultar seção",
       "sections": {
-        "up_next": "A seguir",
-        "unwatched": "Episódios não assistidos",
+        "unwatched": "A seguir",
         "movies_to_watch": "Filmes para assistir",
         "recommendations": "Recomendado para você",
         "today": "Episódios de hoje",
@@ -817,7 +800,8 @@
         "upcoming_movies": "Próximos filmes",
         "airing_soon": "No ar em breve",
         "friends_loved": "Favoritos dos amigos nesta semana",
-        "streak": "Sequência diária"
+        "streak": "Sequência diária",
+        "trending": "Em alta"
       }
     },
     "crowdedWeek": {
@@ -844,13 +828,11 @@
     "titleVisible": "Visível no perfil",
     "titleHidden": "Oculto no perfil",
     "noTrackedTitles": "Nenhum título acompanhado para gerenciar.",
-    "perTitleVisibility": "Escolha quais títulos mostrar:",
+    "perTitleVisibility": "Mostre ou oculte todos os seus títulos acompanhados de uma vez:",
     "showTitle": "Mostrar no perfil",
     "hideTitle": "Ocultar no perfil",
     "account": {
       "editProfileSubtitle": "Seu nome de exibição, bio e país aparecem no seu perfil público.",
-      "profileSubtitle": "A identidade da sua conta. O nome de usuário é usado nos perfis públicos e na atividade dos amigos.",
-      "authProvider": "Provedor de login",
       "passwordSubtitle": "Use pelo menos 6 caracteres. Recomendamos uma frase-senha longa.",
       "passwordChangeFailed": "Falha ao alterar a senha",
       "strengthLabel": "força: {{strength}}",
@@ -868,7 +850,7 @@
       "visibilityUpdateFailed": "Não foi possível atualizar a visibilidade",
       "perTitleOverrides": "Exceções por título",
       "socialTitle": "Social",
-      "socialSubtitle": "Convide amigos para a sua instância do Remindarr. Eles receberão um link de cadastro limitado.",
+      "socialSubtitle": "Convide amigos para a sua instância do Remindarr. Quando abrirem o seu link, vocês passam a se seguir.",
       "socialHint": "Gerencie os códigos de convite na página Convidar",
       "passkeyNameLabel": "Nome da chave",
       "data": {
@@ -910,8 +892,6 @@
         "private": "Só eu"
       }
     },
-    "breadcrumb": "Trilha de navegação",
-    "buildInfo": "Remindarr · auto-hospedado",
     "sections": "Seções",
     "sectionsLabel": "Seções das configurações",
     "saving": "A guardar...",
@@ -943,11 +923,10 @@
   "discovery": {
     "title": "Descobrir",
     "empty": "Ainda não há recomendações. Siga outras pessoas para ver as recomendações delas!",
+    "emptyCta": "Encontre e acompanhe títulos e avalie alguns para melhorar as recomendações.",
     "movie": "Filme",
-    "tv": "Série",
     "track": "Acompanhar",
     "dismiss": "Descartar",
-    "tracked": "\"{{title}}\" foi adicionado à sua lista",
     "trackFailed": "Não foi possível acompanhar o título",
     "dismissFailed": "Não foi possível descartar a recomendação",
     "loadFailed": "Não foi possível carregar as recomendações",
@@ -964,10 +943,8 @@
     "friendCount_many": "{{count}} amigos",
     "friendCount_other": "{{count}} amigos",
     "direct": "Direta",
-    "noPoster": "N/D",
     "kicker": "Com base no que você assiste e em quem você segue",
     "forYou": "Para você",
-    "activity": "Atividade",
     "sessionCounts": "{{tracked}} acompanhados · {{dismissed}} descartados",
     "moreForYou": {
       "kicker": "Mais para você",
@@ -978,10 +955,9 @@
       "kicker": "Das pessoas que você segue",
       "title": "Seus amigos recomendam"
     },
-    "hiddenCount_one": "{{count}} oculto: já acompanhado ou descartado",
-    "hiddenCount_many": "{{count}} ocultos: já acompanhados ou descartados",
-    "hiddenCount_other": "{{count}} ocultos: já acompanhados ou descartados",
-    "allHandled": "Todas as sugestões foram acompanhadas ou descartadas.",
+    "hiddenCount_one": "{{count}} oculto: já acompanhado, assistido ou descartado",
+    "hiddenCount_many": "{{count}} ocultos: já acompanhados, assistidos ou descartados",
+    "hiddenCount_other": "{{count}} ocultos: já acompanhados, assistidos ou descartados",
     "hero": {
       "kicker": "Nossa melhor escolha para você",
       "tvSeries": "Série",
@@ -992,9 +968,7 @@
       "recCount_one": "{{count}} recomendação",
       "recCount_many": "{{count}} recomendações",
       "recCount_other": "{{count}} recomendações",
-      "noFriendRecs": "Nenhum amigo seu recomendou isto ainda.",
       "viewDetails": "Ver detalhes",
-      "undoDismiss": "Desfazer descarte",
       "notInterested": "Não tenho interesse"
     }
   },
@@ -1010,16 +984,21 @@
     "redeeming": "Resgatando convite...",
     "redeemSuccess": "Agora você e @{{name}} seguem um ao outro!",
     "statusPending": "Pendente",
-    "statusUsed": "Usado por @{{username}}",
+    "statusUsed": "Usado por <profile>@{{username}}</profile>",
     "statusExpired": "Expirado",
     "created_at": "Criado",
     "expires_at": "Expira",
-    "usedBy": "Usado por",
     "shareTitle": "Venha para o Remindarr",
     "shareText": "Use meu link de convite para entrar no Remindarr!",
-    "settingsLink": "Convidar amigos"
+    "settingsLink": "Convidar amigos",
+    "statusUsedDeleted": "Usado por uma conta excluída",
+    "used_at": "Usado",
+    "remove": "Remover",
+    "removing": "Removendo...",
+    "removed": "Convite removido"
   },
   "common": {
+    "close": "Fechar",
     "scrollLeft": "Rolar para a esquerda",
     "scrollRight": "Rolar para a direita",
     "loading": "Carregando...",
@@ -1042,7 +1021,10 @@
       "daysAgo_one": "há {{count}} dia",
       "daysAgo_many": "há {{count}} dias",
       "daysAgo_other": "há {{count}} dias"
-    }
+    },
+    "share": "Compartilhar",
+    "linkCopied": "Link copiado para a área de transferência",
+    "linkCopyFailed": "Não foi possível copiar o link"
   },
   "feed": {
     "title": "Feed de calendário",
@@ -1123,15 +1105,27 @@
     "movies": "Filmes",
     "episodes": "Episódios",
     "topGenres": "Gêneros favoritos",
-    "topProviders": "Serviços favoritos",
+    "streamingOn": "Disponível em",
+    "streamingOnHint": "Títulos que você assistiu, pelo serviço onde estão hoje",
     "topShows": "Séries favoritas",
+    "episodeCount_one": "{{count}} episódio",
+    "episodeCount_many": "{{count}} episódios",
+    "episodeCount_other": "{{count}} episódios",
     "longestBinge": "Maior maratona",
     "bingeMeta": "{{days}} dias · {{episodes}} episódios",
     "mostRewatched": "Mais reassistido",
-    "plays": "{{count}} reproduções",
+    "rewatches_one": "Reassistido uma vez",
+    "rewatches_many": "Reassistido {{count}} vezes",
+    "rewatches_other": "Reassistido {{count}} vezes",
     "firstWatch": "Primeiro da lista",
     "lastWatch": "Último da lista",
     "share": "Compartilhar",
+    "shareScope": "Este link mostra apenas sua retrospectiva de {{year}}. Links da lista continuam separados.",
+    "linkCopied": "Link copiado. Ele mostra apenas sua retrospectiva de {{year}}.",
+    "copyFailed": "Não foi possível copiar o link",
+    "revoke": "Revogar link",
+    "revoked": "Link revogado",
+    "revokeFailed": "Não foi possível revogar o link. Tente novamente.",
     "yearLabel": "Ano"
   },
   "pacing": {
@@ -1164,24 +1158,15 @@
     "snoozed": "Adiado"
   },
   "stats": {
-    "title": "Estatísticas",
     "loadError": "Não foi possível carregar as estatísticas. Tente novamente.",
     "moviesWatched": "Filmes assistidos",
     "episodesWatched": "Episódios assistidos",
     "showsTracked": "Séries acompanhadas",
     "moviesTracked": "Filmes acompanhados",
     "watchTime": "Tempo assistido",
-    "total": "total",
+    "watchTimeSplit": "Séries {{shows}} · Filmes {{movies}}",
     "watchlistEta": "Previsão da lista",
     "atCurrentPace": "no seu ritmo atual",
-    "tvWatchTime": "Tempo em séries",
-    "movieWatchTime": "Tempo em filmes",
-    "episodeCount_one": "{{count}} episódio",
-    "episodeCount_many": "{{count}} episódios",
-    "episodeCount_other": "{{count}} episódios",
-    "movieCount_one": "{{count}} filme",
-    "movieCount_many": "{{count}} filmes",
-    "movieCount_other": "{{count}} filmes",
     "monthlyActivity": "Atividade mensal",
     "episodes": "Episódios",
     "movies": "Filmes",
@@ -1236,5 +1221,15 @@
     "available": "A biblioteca e o calendário guardados ficam disponíveis até 24 horas. Adições e remoções são guardadas neste dispositivo; alterações de episódios exigem ligação.",
     "unavailable": "Volte a ligar-se para verificar a conta. Os dados guardados estão indisponíveis ou expiraram.",
     "syncError": "A sincronização falhou. As alterações continuam na fila; tente novamente com ligação."
+  },
+  "pickForMe": {
+    "title": "Escolhe por mim",
+    "type": "Tipo",
+    "any": "Qualquer",
+    "runtime": "Duração",
+    "available": "Disponível nas minhas subscrições",
+    "pick": "Escolher",
+    "another": "Outro",
+    "error": "Não foi possível escolher um título."
   }
 }

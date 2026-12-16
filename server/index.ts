@@ -11,16 +11,15 @@ import {
   getUserCount,
   createUser,
   getUserByWatchlistShareToken,
-  getTrackedTitles,
-  getYearInReview,
+  getSharedWatchlistTitles,
 } from "./db/repository";
-import {
-  buildOgTags,
-  wrappedOgDescription,
-  wrappedOgImage,
-} from "./lib/og-tags";
+import { buildOgTags, wrappedShareOgTags } from "./lib/og-tags";
 import { optionalAuth, requireAuth, requireAdmin } from "./middleware/auth";
-import { rateLimiter, MemoryRateLimitStore } from "./middleware/rate-limit";
+import {
+  rateLimiter,
+  MemoryRateLimitStore,
+  isSafeAuthRead,
+} from "./middleware/rate-limit";
 import syncRoutes from "./routes/sync";
 import titlesRoutes from "./routes/titles";
 import searchRoutes from "./routes/search";
@@ -54,7 +53,6 @@ import statsRoutes from "./routes/stats";
 import userSettingsRoutes from "./routes/user-settings";
 import feedRoutes from "./routes/feed";
 import kioskRoutes from "./routes/kiosk";
-import upNextRoutes from "./routes/up-next";
 import moviesRoutes from "./routes/movies";
 import shareRoutes from "./routes/share";
 import overlapRoutes from "./routes/overlap";
@@ -266,6 +264,7 @@ app.use(
   rateLimiter({
     store: rateLimitStore,
     scope: "global",
+    failOpenReads: true,
     limit: CONFIG.GLOBAL_RATE_LIMIT_PER_MINUTE,
     windowMs: 60_000,
   }),
@@ -285,6 +284,7 @@ app.use(
   rateLimiter({
     store: rateLimitStore,
     scope: "auth",
+    failOpenReads: isSafeAuthRead,
     limit: CONFIG.AUTH_RATE_LIMIT_PER_MINUTE,
     windowMs: 60_000,
   }),
@@ -352,6 +352,7 @@ app.route("/api/social", socialRoutes);
 const writeRateLimiter = rateLimiter({
   store: rateLimitStore,
   scope: "writes",
+  failOpenReads: true,
   limit: 60,
   windowMs: 60_000,
 });
@@ -383,7 +384,16 @@ const suggestionsRateLimiter = rateLimiter({
   limit: 20,
   windowMs: 60_000,
 });
-app.use("/api/suggestions/*", suggestionsRateLimiter, requireAuth);
+// Dismiss/undo get their own budget so a run of dismissals is not capped by
+// the list limit above (#1407).
+const dismissRateLimiter = rateLimiter({
+  store: rateLimitStore,
+  scope: "suggestion-dismiss",
+  failOpenReads: true,
+  limit: 60,
+  windowMs: 60_000,
+});
+app.use("/api/suggestions/dismiss/*", dismissRateLimiter, requireAuth);
 app.use("/api/suggestions", suggestionsRateLimiter, requireAuth);
 app.route("/api/suggestions", suggestionsRoutes);
 
@@ -442,11 +452,6 @@ app.route("/api/account", accountRoutes);
 app.use("/api/stats/*", requireAuth);
 app.use("/api/stats", requireAuth);
 app.route("/api/stats", statsRoutes);
-
-// Up Next smart queue
-app.use("/api/up-next/*", requireAuth);
-app.use("/api/up-next", requireAuth);
-app.route("/api/up-next", upNextRoutes);
 
 // Overlap / "what to watch together" (requires auth)
 app.use("/api/overlap/*", requireAuth);
@@ -530,7 +535,7 @@ app.get("/share/watchlist/:token", async (c) => {
   const user = await getUserByWatchlistShareToken(token);
   let ogTags = "";
   if (user) {
-    const titles = await getTrackedTitles(user.id);
+    const titles = await getSharedWatchlistTitles(user.id);
     const count = titles.length;
     const username = user.displayUsername ?? user.username;
     const firstPoster = titles[0]?.poster_url
@@ -562,21 +567,10 @@ app.get("/share/watchlist/:token", async (c) => {
 
 // OG meta tags for shared Year in Review — must be before the SPA static fallback
 app.get("/share/wrapped/:token/:year", async (c) => {
-  const token = c.req.param("token");
-  const year = Number(c.req.param("year"));
-  let ogTags = "";
-  if (/^[a-f0-9]{32}$/.test(token) && Number.isInteger(year)) {
-    const user = await getUserByWatchlistShareToken(token);
-    if (user) {
-      const review = await getYearInReview(user.id, year);
-      const username = user.displayUsername ?? user.username;
-      ogTags = buildOgTags({
-        title: `${username}'s ${year} Wrapped — Remindarr`,
-        description: wrappedOgDescription(review),
-        image: wrappedOgImage(review),
-      });
-    }
-  }
+  const ogTags = await wrappedShareOgTags(
+    c.req.param("token"),
+    Number(c.req.param("year")),
+  );
   try {
     const indexHtml = await Bun.file("./frontend/dist/index.html").text();
     const injected = ogTags

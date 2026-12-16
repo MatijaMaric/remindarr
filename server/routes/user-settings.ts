@@ -14,6 +14,7 @@ import {
   getOnlyMineFilter,
   setOnlyMineFilter,
   filterValidProviderIds,
+  insertProvidersIfAbsent,
   getAdvisorySettings,
   setAdvisoryLevel,
   setAdvisoryAllowlisted,
@@ -21,6 +22,7 @@ import {
 import type { AppEnv } from "../types";
 import { ok, err } from "./response";
 import { zValidator } from "../lib/validator";
+import { getRegionProviders } from "../tmdb/region-providers";
 import Sentry from "../sentry";
 import { logger } from "../logger";
 
@@ -30,7 +32,6 @@ const log = logger.child({ module: "user-settings" });
 export const HOMEPAGE_SECTION_IDS = [
   "trending",
   "streak",
-  "up_next",
   "unwatched",
   "movies_to_watch",
   "recommendations",
@@ -39,6 +40,7 @@ export const HOMEPAGE_SECTION_IDS = [
   "upcoming_movies",
   "airing_soon",
   "friends_loved",
+  "suggested",
 ] as const;
 export type HomepageSectionId = (typeof HOMEPAGE_SECTION_IDS)[number];
 
@@ -49,8 +51,6 @@ export interface HomepageSection {
 
 export const DEFAULT_HOMEPAGE_LAYOUT: HomepageSection[] = [
   { id: "streak", enabled: true },
-  { id: "trending", enabled: true },
-  { id: "up_next", enabled: true },
   { id: "unwatched", enabled: true },
   { id: "movies_to_watch", enabled: true },
   { id: "recommendations", enabled: true },
@@ -59,6 +59,8 @@ export const DEFAULT_HOMEPAGE_LAYOUT: HomepageSection[] = [
   { id: "upcoming_movies", enabled: true },
   { id: "airing_soon", enabled: false },
   { id: "friends_loved", enabled: true },
+  { id: "trending", enabled: true },
+  { id: "suggested", enabled: true },
 ];
 
 // Derives from HOMEPAGE_SECTION_IDS so adding a new section is a one-line change above.
@@ -67,10 +69,19 @@ const homepageSectionSchema = z.object({
   enabled: z.boolean().default(true),
 });
 
+// Section ids that no longer exist. A cached client may still send them, so
+// they are dropped instead of failing the whole save with a 400.
+const RETIRED_SECTION_IDS = new Set<unknown>(["up_next"]);
+
 const updateHomepageLayoutSchema = z.object({
-  homepage_layout: z
-    .array(homepageSectionSchema)
-    .superRefine((sections, ctx) => {
+  homepage_layout: z.preprocess(
+    (value) =>
+      Array.isArray(value)
+        ? value.filter(
+            (s: { id?: unknown } | null) => !RETIRED_SECTION_IDS.has(s?.id),
+          )
+        : value,
+    z.array(homepageSectionSchema).superRefine((sections, ctx) => {
       const seen = new Set<string>();
       for (let i = 0; i < sections.length; i++) {
         const id = sections[i].id;
@@ -84,6 +95,7 @@ const updateHomepageLayoutSchema = z.object({
         seen.add(id);
       }
     }),
+  ),
 });
 
 function parseLayout(raw: string | null): HomepageSection[] {
@@ -292,6 +304,31 @@ const updateOnlyMineSchema = z.object({
   onlyMine: z.boolean(),
 });
 
+/**
+ * Providers only reach the local `providers` table once a synced title carries
+ * one of their offers, so a service newly available in the region (listed by
+ * TMDB but not yet seen in any offer) would fail the FK check. Create rows for
+ * such IDs on demand. Returns false if any ID is not a region provider.
+ */
+async function addRegionProviders(ids: number[]): Promise<boolean> {
+  let regionProviders;
+  try {
+    regionProviders = await getRegionProviders();
+  } catch (e: unknown) {
+    log.warn("region provider lookup failed", {
+      error: e instanceof Error ? e.message : String(e),
+    });
+    return false;
+  }
+  const byId = new Map(regionProviders.map((p) => [p.id, p]));
+  const toInsert = ids.map((id) => byId.get(id));
+  if (toInsert.some((p) => p === undefined)) return false;
+  await insertProvidersIfAbsent(
+    toInsert.filter((p): p is NonNullable<typeof p> => p !== undefined),
+  );
+  return true;
+}
+
 app.get("/subscriptions", async (c) => {
   const user = c.get("user")!;
   const [providerIds, onlyMine] = await Promise.all([
@@ -309,8 +346,9 @@ app.put(
     const { providerIds } = c.req.valid("json");
 
     if (providerIds.length > 0) {
-      const valid = await filterValidProviderIds(providerIds);
-      if (valid.length !== providerIds.length) {
+      const valid = new Set(await filterValidProviderIds(providerIds));
+      const missing = providerIds.filter((id) => !valid.has(id));
+      if (missing.length > 0 && !(await addRegionProviders(missing))) {
         return c.json({ error: "One or more provider IDs are invalid" }, 400);
       }
     }

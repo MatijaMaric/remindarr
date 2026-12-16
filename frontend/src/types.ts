@@ -77,6 +77,8 @@ export interface Title {
   offers: Offer[];
   /** Formats the current user owns; only present on title detail. */
   owned_formats?: OwnedFormat[];
+  /** Whether the current user pinned this title; only present on title detail. */
+  is_pinned?: boolean;
   tracked_at?: string;
   notes?: string;
   tags?: string[];
@@ -412,33 +414,28 @@ export interface EpisodeDetailsResponse {
 
 // ─── Person Types ────────────────────────────────────────────────────────────
 
-export interface PersonCastCredit {
+interface PersonCreditBase {
   id: number;
   media_type: "movie" | "tv";
   title?: string;
   name?: string;
-  character: string;
   release_date?: string;
   first_air_date?: string;
   poster_path: string | null;
-  vote_average: number;
   vote_count: number;
   popularity: number;
+  /** TV credits only: episodes the person appears in / worked on. */
+  episode_count?: number;
+  /** True when the title is in the signed-in viewer's library. */
+  in_library?: boolean;
 }
 
-export interface PersonCrewCredit {
-  id: number;
-  media_type: "movie" | "tv";
-  title?: string;
-  name?: string;
+export interface PersonCastCredit extends PersonCreditBase {
+  character: string;
+}
+
+export interface PersonCrewCredit extends PersonCreditBase {
   job: string;
-  department: string;
-  release_date?: string;
-  first_air_date?: string;
-  poster_path: string | null;
-  vote_average: number;
-  vote_count: number;
-  popularity: number;
 }
 
 export interface PersonDetailsResponse {
@@ -451,15 +448,12 @@ export interface PersonDetailsResponse {
     place_of_birth: string | null;
     known_for_department: string;
     profile_path: string | null;
-    also_known_as: string[];
-    popularity: number;
     combined_credits: {
       cast: PersonCastCredit[];
       crew: PersonCrewCredit[];
     };
     external_ids?: ExternalIds;
   };
-  /** Absent on the TMDB-unreachable fallback. */
   is_following?: boolean;
 }
 
@@ -510,8 +504,6 @@ export interface YearInReview {
   movies_watched: number;
   episodes_watched: number;
   watch_time_minutes: number;
-  watch_time_minutes_movies: number;
-  watch_time_minutes_shows: number;
   watch_time_unknown_episodes?: number;
   top_genres: { genre: string; count: number }[];
   top_providers: { provider_id: number; name: string; count: number }[];
@@ -522,13 +514,14 @@ export interface YearInReview {
         episodes: number;
       })
     | null;
-  most_rewatched: (YearInReviewTitleRef & { plays: number }) | null;
+  most_rewatched: (YearInReviewTitleRef & { rewatches: number }) | null;
   first_watch: (YearInReviewTitleRef & { watched_at: string }) | null;
   last_watch: (YearInReviewTitleRef & { watched_at: string }) | null;
   years: number[];
 }
 
-export interface SharedYearInReview extends YearInReview {
+/** The public share omits `years` so a one-year link reveals only that year. */
+export interface SharedYearInReview extends Omit<YearInReview, "years"> {
   username: string;
 }
 
@@ -580,7 +573,6 @@ export interface AdminUser {
   ban_expires: number | null;
   created_at: string | null;
   updated_at: string | null;
-  tracked_count?: number;
 }
 
 export interface AdminUsersResponse {
@@ -642,17 +634,6 @@ export interface ProfileMonthlyActivity {
   episodes_watched: number;
 }
 
-export interface ProfileShowsByStatus {
-  watching: number;
-  caught_up: number;
-  completed: number;
-  not_started: number;
-  unreleased: number;
-  on_hold: number;
-  dropped: number;
-  plan_to_watch: number;
-}
-
 export interface ProfileFriend {
   id: string;
   username: string;
@@ -679,11 +660,9 @@ export interface PinnedTitle {
 
 export interface UserProfileResponse {
   user: UserProfileUser;
-  stats: UserProfileStats;
   overview: UserProfileOverview;
   genres: ProfileGenreCount[];
   monthly: ProfileMonthlyActivity[];
-  shows_by_status: ProfileShowsByStatus;
   friends: ProfileFriend[];
   movies: Title[];
   shows: Title[];
@@ -873,7 +852,7 @@ export interface InvitationItem {
   created_at: string;
   expires_at: string;
   used_at: string | null;
-  used_by: UserSummary | null;
+  used_by: { id: string; username: string } | null;
 }
 
 export interface UserSettings {
@@ -943,7 +922,6 @@ export interface TrendingSnapshot {
 
 export type HomepageSectionId =
   | "trending"
-  | "up_next"
   | "unwatched"
   | "recommendations"
   | "today"
@@ -952,7 +930,8 @@ export type HomepageSectionId =
   | "friends_loved"
   | "streak"
   | "movies_to_watch"
-  | "upcoming_movies";
+  | "upcoming_movies"
+  | "suggested";
 
 export interface HomepageSection {
   id: HomepageSectionId;
@@ -961,8 +940,6 @@ export interface HomepageSection {
 
 export const DEFAULT_HOMEPAGE_LAYOUT: HomepageSection[] = [
   { id: "streak", enabled: true },
-  { id: "trending", enabled: true },
-  { id: "up_next", enabled: true },
   { id: "unwatched", enabled: true },
   { id: "movies_to_watch", enabled: true },
   { id: "recommendations", enabled: true },
@@ -971,6 +948,8 @@ export const DEFAULT_HOMEPAGE_LAYOUT: HomepageSection[] = [
   { id: "upcoming_movies", enabled: true },
   { id: "airing_soon", enabled: false },
   { id: "friends_loved", enabled: true },
+  { id: "trending", enabled: true },
+  { id: "suggested", enabled: true },
 ];
 
 export interface FriendsLovedItem {
@@ -1116,19 +1095,8 @@ export interface UserAchievement extends AchievementDef {
   progress: number;
   earned: boolean;
   earnedAt: string | null;
-  // PR1 additions
   earnedCount: number;
   lastEarnedAt: string | null;
-  nextRung: {
-    key: string;
-    threshold: number;
-    rungIndex: number;
-    points: number;
-  } | null;
-  rarity: {
-    pct: number;
-    bucket: "common" | "rare" | "epic" | "legendary";
-  } | null;
 }
 
 export interface LeaderboardEntry {

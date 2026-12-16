@@ -1,7 +1,6 @@
 import { invalidateLibrary } from "../lib/invalidateLibrary";
 import { Menu } from "@base-ui/react/menu";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Card } from "../components/ui/card";
 import { Link, useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -10,17 +9,15 @@ import type { Title } from "../types";
 import TitleList from "../components/TitleList";
 import { TitleGridSkeleton } from "../components/SkeletonComponents";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { groupShowsByStatus } from "../lib/groupShows";
+import { groupShowsByStatus, STATUS_ORDER } from "../lib/groupShows";
 import { getEffectiveStatus, statusLabelKey } from "../lib/titleStatus";
 import { useGridNavigation } from "../hooks/useGridNavigation";
 import { useScrollRestoration } from "../hooks/useScrollRestoration";
 import { useIsMobile } from "../hooks/useIsMobile";
 import { PageHeader, Pill } from "../components/design";
+import PickForMeDialog from "../components/PickForMeDialog";
 import BackdateWatchedButton from "../components/BackdateWatchedButton";
-import StatusPicker from "../components/StatusPicker";
-import TagList from "../components/TagList";
-import NotificationModePicker from "../components/NotificationModePicker";
-import { Popover } from "@base-ui/react/popover";
+import TrackedActionsMenu from "../components/TrackedActionsMenu";
 import { StatsView, formatEta } from "./StatsPage";
 import {
   AlertDialog,
@@ -34,76 +31,25 @@ import {
 // reference and React.memo can short-circuit re-renders.
 const EMPTY_TITLES: Title[] = [];
 
-function TrackedStatsBand({ titles }: { titles: Title[] }) {
-  const { t } = useTranslation();
-  const watching = titles.filter(
-    (t) => getEffectiveStatus(t) === "watching",
-  ).length;
-  const completed = titles.filter(
-    (t) => getEffectiveStatus(t) === "completed",
-  ).length;
-  const scored = titles.filter((t) => t.imdb_score || t.tmdb_score);
-  const avgScore =
-    scored.length > 0
-      ? (
-          scored.reduce(
-            (sum, t) => sum + (t.imdb_score ?? t.tmdb_score ?? 0),
-            0,
-          ) / scored.length
-        ).toFixed(1)
-      : null;
-  const stats = [
-    {
-      label: t("tracked.stats.watching"),
-      value: String(watching),
-      sub: t("tracked.stats.watchingSub", { count: titles.length }),
-    },
-    {
-      label: t("status.completed"),
-      value: String(completed),
-      sub: t("tracked.stats.completedSub"),
-    },
-    {
-      label: t("tracked.stats.avgScore"),
-      value: avgScore ? `★ ${avgScore}` : "—",
-      sub:
-        scored.length > 0
-          ? t("tracked.stats.avgScoreSub", { count: scored.length })
-          : t("tracked.stats.noRatings"),
-    },
-    {
-      label: t("tracked.stats.total"),
-      value: String(titles.length),
-      sub: t("tracked.stats.totalSub"),
-    },
-  ];
-  return (
-    <div className="hidden sm:grid grid-cols-4 gap-3 mb-6">
-      {stats.map((s) => (
-        <Card key={s.label} padding="none" className="p-3 lg:p-[18px] min-w-0">
-          <div className="text-xs text-zinc-400 font-medium mb-2">
-            {s.label}
-          </div>
-          <div className="flex flex-wrap items-baseline gap-2">
-            <div className="text-[30px] sm:text-[36px] font-extrabold tracking-[-0.03em] leading-none">
-              {s.value}
-            </div>
-            <div className="font-mono text-[11px] text-zinc-400">{s.sub}</div>
-          </div>
-        </Card>
-      ))}
-    </div>
-  );
+type TrackedStatus = (typeof STATUS_ORDER)[number];
+
+/**
+ * Status used for Tracked tabs and rows. Titles without a user or computed
+ * status (movies nobody has marked) count as not started, or completed when
+ * the movie was watched before statuses existed.
+ */
+function trackedStatus(title: Title): TrackedStatus {
+  const status = getEffectiveStatus(title);
+  if (status && (STATUS_ORDER as readonly string[]).includes(status))
+    return status as TrackedStatus;
+  return title.is_watched ? "completed" : "not_started";
 }
 
-const STATUS_TABS = [
-  { key: "all", labelKey: "tracked.tabs.all" },
-  { key: "watching", labelKey: "status.watching" },
-  { key: "completed", labelKey: "status.completed" },
-  { key: "on_hold", labelKey: "status.onHold" },
-  { key: "plan_to_watch", labelKey: "tracked.tabs.planning" },
-  { key: "dropped", labelKey: "status.dropped" },
-] as const;
+/** ETA label, or null when nothing aired is left to watch. */
+function remainingEta(title: Title): string | null {
+  if (title.eta_days == null || !(title.remaining_minutes ?? 0)) return null;
+  return formatEta(title.eta_days);
+}
 
 type SortKey = "last_aired" | "title" | "rating" | "progress";
 
@@ -160,9 +106,9 @@ export default function TrackedPage() {
   const selectButtonRef = useRef<HTMLButtonElement>(null);
 
   const [searchParams, setSearchParams] = useSearchParams();
-  const statusFilter =
-    STATUS_TABS.find((tab) => tab.key === searchParams.get("status"))?.key ??
-    "all";
+  const requestedStatus = searchParams.get("status");
+  const statusFilter: TrackedStatus | "all" =
+    STATUS_ORDER.find((status) => status === requestedStatus) ?? "all";
   const search = searchParams.get("q") ?? "";
   const tag = searchParams.get("tag") ?? "";
   const provider = searchParams.get("provider") ?? "";
@@ -189,7 +135,9 @@ export default function TrackedPage() {
       { replace: true },
     );
   }
-  const hasFilters = !!(search || tag || provider || statusFilter !== "all");
+  // The status tabs sit outside the filter panel, so only the panel's own
+  // fields open it.
+  const hasPanelFilters = !!(search || tag || provider);
   const requestedView = searchParams.get("view");
   const view =
     requestedView === "grid" || requestedView === "stats"
@@ -257,9 +205,26 @@ export default function TrackedPage() {
     };
   }, [matchingTitles, sort]);
 
+  const statusCounts = useMemo(() => {
+    const counts = new Map<TrackedStatus, number>();
+    for (const title of matchingTitles) {
+      const status = trackedStatus(title);
+      counts.set(status, (counts.get(status) ?? 0) + 1);
+    }
+    return counts;
+  }, [matchingTitles]);
+  // Only statuses the library has get a tab; the selected one stays so its
+  // panel still has a label after its last title changes status.
+  const statusTabs = [
+    "all" as const,
+    ...STATUS_ORDER.filter(
+      (status) => statusCounts.has(status) || status === statusFilter,
+    ),
+  ];
+
   const filteredTitles = useMemo(() => {
     if (statusFilter === "all") return matchingTitles;
-    return matchingTitles.filter((t) => getEffectiveStatus(t) === statusFilter);
+    return matchingTitles.filter((t) => trackedStatus(t) === statusFilter);
   }, [matchingTitles, statusFilter]);
 
   const sortedFilteredTitles = useMemo(
@@ -308,13 +273,23 @@ export default function TrackedPage() {
   }, [selectMode, sortedFilteredTitles, exitSelectMode]);
 
   return (
-    <div className="space-y-4">
+    // In select mode the fixed bulk bar overlays the bottom of the page; pad
+    // so the last rows can still be scrolled out from under it.
+    <div
+      data-testid="tracked-page"
+      className={`space-y-4 ${selectMode ? "pb-48 md:pb-28" : ""}`}
+    >
       <PageHeader
         kicker={t("tracked.kicker", { count: allTitles.length })}
         title={t("tracked.heading")}
         right={
           <div className="flex items-center gap-2 flex-wrap justify-end">
-            <BackdateWatchedButton scope="all" variant="ghost" />
+            <PickForMeDialog />
+            {/* Bulk-rewrites watch dates for the monthly chart, so it lives
+                with the stats rather than in every view. */}
+            {view === "stats" && (
+              <BackdateWatchedButton scope="all" variant="ghost" />
+            )}
             {view === "list" && (
               <Pill
                 ref={selectButtonRef}
@@ -337,12 +312,10 @@ export default function TrackedPage() {
         }
       />
 
-      {!loading && <TrackedStatsBand titles={allTitles} />}
-
       {view !== "stats" && allTitles.length > 0 && (
         <details
-          className="rounded-lg border border-white/[0.08] p-2"
-          open={hasFilters || undefined}
+          className="rounded-md border border-border p-2"
+          open={hasPanelFilters || undefined}
         >
           <summary className="cursor-pointer min-h-8 text-sm font-medium">
             {t("tracked.filters.heading")}
@@ -354,13 +327,13 @@ export default function TrackedPage() {
               placeholder={t("tracked.filters.search")}
               value={search}
               onChange={(event) => setFilter("q", event.target.value)}
-              className="min-w-0 min-h-10 rounded bg-zinc-800 px-3 text-sm"
+              className="min-w-0 min-h-10 rounded-sm bg-muted px-3 text-sm"
             />
             <select
               aria-label={t("tracked.filters.tag")}
               value={tag}
               onChange={(event) => setFilter("tag", event.target.value)}
-              className="min-w-0 min-h-10 rounded bg-zinc-800 px-3 text-sm"
+              className="min-w-0 min-h-10 rounded-sm bg-muted px-3 text-sm"
             >
               <option value="">{t("tracked.filters.allTags")}</option>
               {tags.map((value) => (
@@ -373,7 +346,7 @@ export default function TrackedPage() {
               aria-label={t("tracked.filters.provider")}
               value={provider}
               onChange={(event) => setFilter("provider", event.target.value)}
-              className="min-w-0 min-h-10 rounded bg-zinc-800 px-3 text-sm"
+              className="min-w-0 min-h-10 rounded-sm bg-muted px-3 text-sm"
             >
               <option value="">{t("tracked.filters.allProviders")}</option>
               {providers.map(([id, name]) => (
@@ -383,11 +356,11 @@ export default function TrackedPage() {
               ))}
             </select>
           </div>
-          {hasFilters && (
+          {hasPanelFilters && (
             <button
               type="button"
               onClick={resetFilters}
-              className="min-h-10 text-sm text-amber-400"
+              className="min-h-10 text-sm text-primary-text"
             >
               {t("tracked.filters.reset")}
             </button>
@@ -396,39 +369,37 @@ export default function TrackedPage() {
       )}
 
       {view !== "stats" && (
-        <div className="flex flex-col sm:flex-row sm:items-center gap-2 border-b border-white/[0.06] mb-4">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2 border-b border-border mb-4">
           <div
             role="tablist"
             aria-label={t("tracked.filterTabs")}
             className="flex items-center gap-0 overflow-x-auto scrollbar-none -mx-1 px-1 sm:mx-0 sm:px-0 sm:flex-1"
           >
-            {STATUS_TABS.map((tab) => {
+            {statusTabs.map((tab) => {
               const count =
-                tab.key === "all"
+                tab === "all"
                   ? matchingTitles.length
-                  : matchingTitles.filter(
-                      (t) => getEffectiveStatus(t) === tab.key,
-                    ).length;
-              const isActive = statusFilter === tab.key;
+                  : (statusCounts.get(tab) ?? 0);
+              const isActive = statusFilter === tab;
+              const labelKey =
+                tab === "all" ? "tracked.tabs.all" : statusLabelKey(tab);
               return (
                 <button
-                  key={tab.key}
+                  key={tab}
                   type="button"
                   role="tab"
-                  id={`tracked-status-tab-${tab.key}`}
+                  id={`tracked-status-tab-${tab}`}
                   aria-selected={isActive}
                   aria-controls="tracked-status-panel"
-                  onClick={() =>
-                    setFilter("status", tab.key === "all" ? "" : tab.key)
-                  }
+                  onClick={() => setFilter("status", tab === "all" ? "" : tab)}
                   className={`shrink-0 whitespace-nowrap px-4 py-2.5 text-sm font-medium transition-colors border-b-2 -mb-px ${
                     isActive
-                      ? "text-zinc-100 border-amber-400 font-semibold"
-                      : "text-zinc-400 border-transparent hover:text-zinc-100"
+                      ? "text-foreground border-primary font-semibold"
+                      : "text-muted-foreground border-transparent hover:text-foreground"
                   }`}
                 >
-                  {t(tab.labelKey)}
-                  <span className="ml-2 font-mono text-[11px] text-zinc-400">
+                  {labelKey ? t(labelKey) : tab}
+                  <span className="ml-2 font-mono text-[11px] text-muted-foreground">
                     {count}
                   </span>
                 </button>
@@ -439,7 +410,7 @@ export default function TrackedPage() {
             value={sort}
             onChange={(e) => setFilter("sort", e.target.value)}
             aria-label={t("tracked.sortBy")}
-            className="self-end sm:self-auto font-mono text-[11px] bg-white/[0.04] border border-white/[0.06] text-zinc-400 rounded-md px-3 py-1.5 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 focus-visible:ring-offset-2 focus-visible:ring-offset-zinc-900 mb-2 sm:mb-0.5 shrink-0"
+            className="self-end sm:self-auto font-mono text-[11px] bg-fill-subtle border border-border text-muted-foreground rounded-sm px-3 py-1.5 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card mb-2 sm:mb-0.5 shrink-0"
           >
             <option value="last_aired">{t("tracked.sort.lastAired")}</option>
             <option value="title">{t("tracked.sort.title")}</option>
@@ -460,7 +431,7 @@ export default function TrackedPage() {
           {loading ? (
             <TitleGridSkeleton />
           ) : isError ? (
-            <p className="text-zinc-400 text-sm py-12 text-center">
+            <p className="text-muted-foreground text-sm py-12 text-center">
               {t("common.error")}
             </p>
           ) : filteredTitles.length === 0 && allTitles.length > 0 ? (
@@ -469,7 +440,7 @@ export default function TrackedPage() {
               <button
                 type="button"
                 onClick={resetFilters}
-                className="min-h-11 text-amber-400"
+                className="min-h-11 text-primary-text"
               >
                 {t("tracked.filters.reset")}
               </button>
@@ -494,15 +465,13 @@ export default function TrackedPage() {
               onTrackToggle={refetch}
               hideTypeBadge
               showProgressBar
-              showStatusPicker
-              showNotificationPicker
-              showTags
+              showActionsMenu
             />
           ) : (
             <div className="space-y-6">
               {showGroups.map((group) => (
                 <div key={group.key}>
-                  <h3 className="text-sm font-semibold text-zinc-400 mb-3">
+                  <h3 className="text-sm font-semibold text-muted-foreground mb-3">
                     {t(group.labelKey)} ({group.titles.length})
                   </h3>
                   <TitleList
@@ -510,23 +479,19 @@ export default function TrackedPage() {
                     onTrackToggle={refetch}
                     hideTypeBadge
                     showProgressBar
-                    showStatusPicker
-                    showNotificationPicker
-                    showTags
+                    showActionsMenu
                   />
                 </div>
               ))}
               {movies.length > 0 && (
                 <div>
-                  <h3 className="text-sm font-semibold text-zinc-400 mb-3">
+                  <h3 className="text-sm font-semibold text-muted-foreground mb-3">
                     {t("tracked.sections.movies")} ({movies.length})
                   </h3>
                   <TitleList
                     titles={movies}
                     onTrackToggle={refetch}
-                    showStatusPicker
-                    showNotificationPicker
-                    showTags
+                    showActionsMenu
                   />
                 </div>
               )}
@@ -550,105 +515,16 @@ export default function TrackedPage() {
   );
 }
 
-const STATUS_COLORS: Record<string, string> = {
+const STATUS_COLORS: Record<TrackedStatus, string> = {
   watching: "#fbbf24",
+  caught_up: "oklch(0.7 0.1 185)",
+  not_started: "#71717a",
+  unreleased: "#71717a",
   completed: "oklch(0.7 0.14 140)",
   on_hold: "oklch(0.7 0.12 60)",
   plan_to_watch: "oklch(0.72 0.1 240)",
   dropped: "oklch(0.65 0.12 0)",
 };
-
-function RowActionsMenu({
-  title,
-  onRefetch,
-}: {
-  title: Title;
-  onRefetch: () => void;
-}) {
-  const { t } = useTranslation();
-  return (
-    <Popover.Root>
-      <Popover.Trigger
-        aria-label={t("tracked.row.moreActions", { title: title.title })}
-        className="min-w-11 min-h-11 rounded text-zinc-300 hover:bg-zinc-800"
-      >
-        ···
-      </Popover.Trigger>
-      <Popover.Portal>
-        <Popover.Positioner
-          side="bottom"
-          align="end"
-          sideOffset={4}
-          className="z-50"
-        >
-          <Popover.Popup className="w-64 max-w-[calc(100vw-2rem)] rounded-lg bg-zinc-900 border border-white/[0.08] shadow-xl p-3 space-y-3">
-            <Popover.Title className="font-semibold text-sm break-words">
-              {title.title}
-            </Popover.Title>
-            <div className="space-y-1">
-              <p className="text-xs text-zinc-400">
-                {t("tracked.columns.status")}
-              </p>
-              <StatusPicker
-                titleId={title.id}
-                objectType={title.object_type}
-                currentStatus={title.user_status}
-                onStatusChange={onRefetch}
-              />
-            </div>
-            <div className="space-y-1">
-              <p className="text-xs text-zinc-400">
-                {t("notifications.label")}
-              </p>
-              <NotificationModePicker
-                titleId={title.id}
-                currentMode={title.notification_mode ?? null}
-                snoozeUntil={title.snooze_until}
-                remindOnRelease={title.remind_on_release}
-                releaseDate={title.release_date}
-                onModeChange={onRefetch}
-                onSnoozed={onRefetch}
-                onRemindOnReleaseChange={onRefetch}
-              />
-            </div>
-            <TagList
-              titleId={title.id}
-              tags={title.tags ?? []}
-              onTagsChange={onRefetch}
-            />
-            {title.tmdb_url && (
-              <a
-                href={title.tmdb_url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="block text-sm min-h-10"
-              >
-                {t("tracked.row.openTmdb")} ↗
-              </a>
-            )}
-            <button
-              type="button"
-              className="text-sm text-red-400 min-h-10"
-              onClick={async () => {
-                try {
-                  await api.untrackTitle(title.id);
-                  onRefetch();
-                } catch {
-                  toast.error(t("common.error"));
-                }
-              }}
-            >
-              {t("tracked.row.untrack")}
-            </button>
-            <Popover.Close className="block min-h-10 text-sm">
-              {t("common.close")}
-            </Popover.Close>
-          </Popover.Popup>
-        </Popover.Positioner>
-      </Popover.Portal>
-    </Popover.Root>
-  );
-}
 
 interface TrackedTableProps {
   titles: Title[];
@@ -658,6 +534,8 @@ interface TrackedTableProps {
   onSelectionChange?: (ids: Set<string>) => void;
 }
 
+const COLUMNS_DESKTOP = "38px minmax(0,1fr) 130px 140px 75px 44px";
+
 function TrackedTable({
   titles,
   onRefetch,
@@ -666,11 +544,16 @@ function TrackedTable({
   onSelectionChange,
 }: TrackedTableProps) {
   const { t } = useTranslation();
-  const isMobile = useIsMobile("(max-width: 1279px)");
-  const statusText = (key: string | null) => {
+  const isMobile = useIsMobile("(max-width: 767px)");
+  const statusText = (key: TrackedStatus) => {
     const labelKey = statusLabelKey(key);
-    return labelKey ? t(labelKey) : (key ?? "—");
+    return labelKey ? t(labelKey) : key;
   };
+  const shortDate = (iso: string) =>
+    new Date(iso).toLocaleDateString(undefined, {
+      month: "short",
+      day: "numeric",
+    });
   const allSelected =
     titles.length > 0 && titles.every((title) => selectedIds.has(title.id));
   const someSelected = titles.some((title) => selectedIds.has(title.id));
@@ -689,7 +572,7 @@ function TrackedTable({
             : new Set(),
         )
       }
-      className="w-4 h-4 accent-amber-400 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-400"
+      className="w-4 h-4 accent-primary cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
     />
   );
 
@@ -708,22 +591,29 @@ function TrackedTable({
     return (
       <div className="flex flex-col gap-2">
         {selectMode && (
-          <label className="flex items-center gap-3 px-3 py-2 text-sm text-zinc-300 cursor-pointer">
+          <label className="flex items-center gap-3 px-3 py-2 text-sm text-foreground-secondary cursor-pointer">
             {selectAll}
             {t("tracked.row.selectAll")}
           </label>
         )}
         {titles.map((title) => {
-          const statusKey = getEffectiveStatus(title);
-          const statusColor = statusKey
-            ? (STATUS_COLORS[statusKey] ?? STATUS_COLORS["plan_to_watch"])
-            : "#71717a";
-          const statusLabel = statusText(statusKey);
+          const statusKey = trackedStatus(title);
+          const statusColor = STATUS_COLORS[statusKey];
           const watched = title.watched_episodes_count ?? 0;
           const total =
             title.total_episodes ?? title.released_episodes_count ?? 0;
           const pct = total > 0 ? Math.round((watched / total) * 100) : 0;
           const isSelected = selectedIds.has(title.id);
+          const eta = remainingEta(title);
+          const meta = [
+            title.offers[0]?.provider_name,
+            statusText(statusKey),
+            title.next_episode_air_date && statusKey !== "completed"
+              ? shortDate(title.next_episode_air_date)
+              : null,
+          ]
+            .filter(Boolean)
+            .join(" · ");
 
           const rowContent = (
             <>
@@ -734,11 +624,11 @@ function TrackedTable({
                     aria-label={t("tracked.row.select", { title: title.title })}
                     checked={isSelected}
                     onChange={() => toggleId(title.id)}
-                    className="w-4 h-4 accent-amber-400 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-400"
+                    className="w-4 h-4 accent-primary cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
                   />
                 </div>
               )}
-              <div className="w-[48px] h-[68px] rounded-lg overflow-hidden shrink-0 bg-zinc-800">
+              <div className="w-[48px] h-[68px] rounded-md overflow-hidden shrink-0 bg-muted">
                 {title.poster_url && (
                   <img
                     src={title.poster_url}
@@ -758,29 +648,25 @@ function TrackedTable({
                     {title.title}
                   </span>
                 </div>
-                <div className="font-mono text-[10px] text-zinc-400 mb-1.5">
-                  {title.offers[0]?.provider_name ?? ""}
-                  {statusKey ? ` · ${statusLabel}` : ""}
-                  {title.next_episode_air_date && statusKey !== "completed"
-                    ? ` · ${new Date(title.next_episode_air_date).toLocaleDateString(undefined, { month: "short", day: "numeric" })}`
-                    : ""}
+                <div className="font-mono text-[11px] text-muted-foreground mb-1.5">
+                  {meta}
                 </div>
                 {total > 0 && (
                   <div className="flex items-center gap-2">
-                    <div className="flex-1 h-[3px] bg-white/[0.08] rounded-full overflow-hidden">
+                    <div className="flex-1 h-[3px] bg-accent rounded-full overflow-hidden">
                       <div
                         className="h-full rounded-full"
                         style={{ width: `${pct}%`, background: statusColor }}
                       />
                     </div>
-                    <span className="font-mono text-[10px] text-zinc-400 shrink-0">
+                    <span className="font-mono text-[11px] text-muted-foreground shrink-0">
                       {watched}/{total}
                     </span>
                   </div>
                 )}
-                {title.eta_days != null && (
-                  <span className="font-mono text-[10px] text-zinc-400">
-                    {t("tracked.row.eta", { eta: formatEta(title.eta_days) })}
+                {eta && (
+                  <span className="font-mono text-[11px] text-muted-foreground">
+                    {t("tracked.row.eta", { eta })}
                   </span>
                 )}
               </div>
@@ -791,7 +677,7 @@ function TrackedTable({
             return (
               <label
                 key={title.id}
-                className={`flex gap-3 items-center rounded-xl p-2.5 w-full text-left transition-colors ${isSelected ? "bg-amber-500/10 border border-amber-500/30" : "bg-zinc-900 border border-white/[0.05]"}`}
+                className={`flex gap-3 items-center rounded-lg p-2.5 w-full text-left transition-colors ${isSelected ? "bg-primary-soft border border-primary-border" : "bg-card border border-border"}`}
               >
                 {rowContent}
               </label>
@@ -801,7 +687,7 @@ function TrackedTable({
           return (
             <div
               key={title.id}
-              className="flex items-center gap-1 bg-zinc-900 border border-white/[0.05] rounded-xl p-2.5"
+              className="flex items-center gap-1 bg-card border border-border rounded-lg p-2.5"
             >
               <Link
                 to={`/title/${title.id}`}
@@ -810,7 +696,7 @@ function TrackedTable({
               >
                 {rowContent}
               </Link>
-              <RowActionsMenu title={title} onRefetch={onRefetch} />
+              <TrackedActionsMenu title={title} onChange={onRefetch} />
             </div>
           );
         })}
@@ -819,59 +705,49 @@ function TrackedTable({
   }
 
   const Row = selectMode ? "label" : "div";
+  const columns = selectMode ? `32px ${COLUMNS_DESKTOP}` : COLUMNS_DESKTOP;
   return (
     <div>
       {/* Column header */}
       <div
-        className="grid gap-4 px-4 py-2.5 text-xs text-zinc-400"
-        style={{
-          gridTemplateColumns: selectMode
-            ? "32px 38px minmax(0,1fr) 110px 140px 100px 75px 105px"
-            : "38px minmax(0,1fr) 110px 140px 100px 75px 105px",
-        }}
+        className="grid gap-4 px-4 py-2.5 text-xs text-muted-foreground"
+        style={{ gridTemplateColumns: columns }}
       >
         {selectMode && <div>{selectAll}</div>}
         <div />
         <div>{t("tracked.columns.show")}</div>
         <div>{t("tracked.columns.status")}</div>
         <div>{t("tracked.columns.progress")}</div>
-        <div>{t("tracked.columns.next")}</div>
         <div>{t("tracked.columns.rating")}</div>
-        <div className="text-right">{t("tracked.columns.actions")}</div>
+        <div className="sr-only">{t("tracked.columns.actions")}</div>
       </div>
       {/* Rows */}
-      <div className="rounded-xl border border-white/[0.06] divide-y divide-white/[0.04]">
+      <div className="rounded-lg border border-border divide-y divide-border">
         {titles.map((title) => {
-          const statusKey = getEffectiveStatus(title);
-          const statusColor = statusKey
-            ? (STATUS_COLORS[statusKey] ?? STATUS_COLORS["plan_to_watch"])
-            : "#71717a";
-          const statusLabel = statusText(statusKey);
+          const statusKey = trackedStatus(title);
+          const statusColor = STATUS_COLORS[statusKey];
           const watched = title.watched_episodes_count ?? 0;
           const total =
             title.total_episodes ?? title.released_episodes_count ?? 0;
           const pct = total > 0 ? Math.round((watched / total) * 100) : 0;
           const score = title.imdb_score ?? title.tmdb_score;
-          const nextDate = title.next_episode_air_date
-            ? new Date(title.next_episode_air_date).toLocaleDateString(
-                undefined,
-                {
-                  month: "short",
-                  day: "numeric",
-                },
-              )
-            : null;
+          const eta = remainingEta(title);
           const isSelected = selectedIds.has(title.id);
+          const meta = [
+            title.release_year,
+            title.object_type === "SHOW"
+              ? t("tracked.row.show")
+              : t("tracked.row.movie"),
+            title.offers[0]?.provider_name,
+          ]
+            .filter(Boolean)
+            .join(" · ");
 
           return (
             <Row
               key={title.id}
-              className={`grid gap-4 px-4 py-3 items-center transition-colors ${selectMode ? (isSelected ? "bg-amber-500/10 cursor-pointer" : "bg-zinc-900 hover:bg-zinc-800/60 cursor-pointer") : "bg-zinc-900 hover:bg-zinc-800/60"}`}
-              style={{
-                gridTemplateColumns: selectMode
-                  ? "32px 38px minmax(0,1fr) 110px 140px 100px 75px 105px"
-                  : "38px minmax(0,1fr) 110px 140px 100px 75px 105px",
-              }}
+              className={`grid gap-4 px-4 py-3 items-center transition-colors ${selectMode ? (isSelected ? "bg-primary-soft cursor-pointer" : "bg-card hover:bg-muted/60 cursor-pointer") : "bg-card hover:bg-muted/60"}`}
+              style={{ gridTemplateColumns: columns }}
             >
               {/* Checkbox column */}
               {selectMode && (
@@ -881,12 +757,12 @@ function TrackedTable({
                     aria-label={t("tracked.row.select", { title: title.title })}
                     checked={isSelected}
                     onChange={() => toggleId(title.id)}
-                    className="w-4 h-4 accent-amber-400 cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-400"
+                    className="w-4 h-4 accent-primary cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
                   />
                 </div>
               )}
               {/* Poster thumbnail */}
-              <div className="w-[38px] h-[56px] rounded overflow-hidden shrink-0 bg-zinc-800">
+              <div className="w-[38px] h-[56px] rounded-sm overflow-hidden shrink-0 bg-muted">
                 {title.poster_url && (
                   <img
                     src={title.poster_url}
@@ -905,62 +781,62 @@ function TrackedTable({
                 ) : (
                   <Link
                     to={`/title/${title.id}`}
-                    className="text-sm font-semibold hover:text-amber-300 transition-colors line-clamp-1"
+                    className="text-sm font-semibold hover:text-primary-text transition-colors line-clamp-1"
                   >
                     {title.title}
                   </Link>
                 )}
-                <div className="font-mono text-[11px] text-zinc-400 mt-0.5">
-                  {title.release_year}
-                  {" · "}
-                  {title.object_type === "SHOW"
-                    ? t("tracked.row.show")
-                    : t("tracked.row.movie")}
-                  {title.offers[0] && ` · ${title.offers[0].provider_name}`}
+                <div className="font-mono text-[11px] text-muted-foreground mt-0.5">
+                  {meta}
                 </div>
               </div>
-              {/* Status */}
-              <div className="flex items-center gap-1.5">
-                <span
-                  className="w-2 h-2 rounded-full shrink-0"
-                  style={{ background: statusColor }}
-                />
-                <span
-                  className="text-[12px] font-semibold"
-                  style={{ color: statusColor }}
-                >
-                  {statusLabel}
-                </span>
+              {/* Status, with the next air date under it */}
+              <div>
+                <div className="flex items-center gap-1.5">
+                  <span
+                    className="w-2 h-2 rounded-full shrink-0"
+                    style={{ background: statusColor }}
+                  />
+                  <span
+                    className="text-[12px] font-semibold"
+                    style={{ color: statusColor }}
+                  >
+                    {statusText(statusKey)}
+                  </span>
+                </div>
+                {title.next_episode_air_date && (
+                  <div className="font-mono text-[11px] text-muted-foreground mt-0.5">
+                    {t("tracked.row.nextAir", {
+                      date: shortDate(title.next_episode_air_date),
+                    })}
+                  </div>
+                )}
               </div>
               {/* Progress */}
               {total > 0 ? (
                 <div>
                   <div className="flex items-center gap-2 mb-1">
-                    <div className="flex-1 h-1 rounded-full bg-white/[0.08] overflow-hidden">
+                    <div className="flex-1 h-1 rounded-full bg-accent overflow-hidden">
                       <div
                         className="h-full rounded-full"
                         style={{ width: `${pct}%`, background: statusColor }}
                       />
                     </div>
-                    <span className="font-mono text-[11px] text-zinc-400 shrink-0">
+                    <span className="font-mono text-[11px] text-muted-foreground shrink-0">
                       {watched}/{total}
                     </span>
                   </div>
-                  {title.eta_days != null && (
-                    <span className="font-mono text-[10px] text-zinc-400">
-                      {t("tracked.row.eta", {
-                        eta: formatEta(title.eta_days),
-                      })}
+                  {eta && (
+                    <span className="font-mono text-[11px] text-muted-foreground">
+                      {t("tracked.row.eta", { eta })}
                     </span>
                   )}
                 </div>
               ) : (
-                <div className="font-mono text-[11px] text-zinc-400">—</div>
+                <div className="font-mono text-[11px] text-muted-foreground">
+                  —
+                </div>
               )}
-              {/* Next air date */}
-              <div className="font-mono text-[12px] text-zinc-300">
-                {nextDate ?? "—"}
-              </div>
               {/* Rating */}
               <div
                 className="font-mono text-[13px] font-semibold"
@@ -969,17 +845,9 @@ function TrackedTable({
                 {score ? `★ ${score.toFixed(1)}` : "—"}
               </div>
               {/* Actions */}
-              <div className="flex gap-1 justify-end">
+              <div className="flex justify-end">
                 {!selectMode && (
-                  <>
-                    <Link
-                      to={`/title/${title.id}`}
-                      className="px-2.5 py-1 text-[11px] font-medium bg-white/[0.06] border border-white/[0.08] rounded text-zinc-300 hover:text-white transition-colors"
-                    >
-                      {t("tracked.row.open")}
-                    </Link>
-                    <RowActionsMenu title={title} onRefetch={onRefetch} />
-                  </>
+                  <TrackedActionsMenu title={title} onChange={onRefetch} />
                 )}
               </div>
             </Row>
@@ -989,7 +857,6 @@ function TrackedTable({
     </div>
   );
 }
-
 // ─── Bulk Action Bar ──────────────────────────────────────────────────────────
 
 const BULK_STATUS_OPTIONS = [
@@ -1071,16 +938,16 @@ function BulkActionBar({ selectedIds, onDone, onCancel }: BulkActionBarProps) {
 
   if (count === 0) {
     return (
-      <div className="fixed bottom-[calc(6rem+env(safe-area-inset-bottom,0px))] xl:bottom-4 left-0 right-0 z-30 flex justify-center pointer-events-none">
-        <div className="mx-4 mb-4 max-w-xl w-full bg-zinc-900 border border-white/[0.08] rounded-2xl px-4 py-3 shadow-2xl pointer-events-auto">
+      <div className="fixed bottom-[calc(6rem+env(safe-area-inset-bottom,0px))] md:bottom-4 left-0 right-0 z-30 flex justify-center pointer-events-none">
+        <div className="mx-4 mb-4 max-w-xl w-full bg-card border border-border rounded-xl px-4 py-3 shadow-2xl pointer-events-auto">
           <div className="flex items-center justify-between">
-            <span className="text-sm text-zinc-400">
+            <span className="text-sm text-muted-foreground">
               {t("tracked.bulk.hint")}
             </span>
             <button
               type="button"
               onClick={onCancel}
-              className="text-xs text-zinc-500 hover:text-white transition-colors cursor-pointer"
+              className="text-xs text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
             >
               {t("common.cancel")}
             </button>
@@ -1092,10 +959,13 @@ function BulkActionBar({ selectedIds, onDone, onCancel }: BulkActionBarProps) {
 
   return (
     <>
-      <div className="fixed bottom-[calc(6rem+env(safe-area-inset-bottom,0px))] xl:bottom-4 left-0 right-0 z-30 flex justify-center">
-        <div className="mx-4 mb-4 max-w-2xl w-full bg-zinc-900 border border-white/[0.1] rounded-2xl px-4 py-3 shadow-2xl">
+      <div
+        data-testid="bulk-action-bar"
+        className="fixed bottom-[calc(6rem+env(safe-area-inset-bottom,0px))] md:bottom-4 left-0 right-0 z-30 flex justify-center pointer-events-none"
+      >
+        <div className="mx-4 mb-4 max-w-2xl w-full bg-card border border-border rounded-xl px-4 py-3 shadow-2xl pointer-events-auto">
           <div className="flex items-center gap-3 flex-wrap">
-            <span className="font-mono text-[11px] text-amber-400 font-semibold shrink-0">
+            <span className="font-mono text-[11px] text-primary-text font-semibold shrink-0">
               {t("filter.selectedCount", { count })}
             </span>
 
@@ -1106,7 +976,7 @@ function BulkActionBar({ selectedIds, onDone, onCancel }: BulkActionBarProps) {
               onClick={() =>
                 count > 10 ? setConfirmUntrack(true) : void handleUntrack()
               }
-              className="px-3 py-1.5 text-xs font-medium rounded-lg bg-red-600/20 border border-red-500/30 text-red-400 hover:bg-red-600/30 transition-colors cursor-pointer disabled:opacity-50"
+              className="px-3 py-1.5 text-xs font-medium rounded-md bg-destructive-soft border border-destructive/30 text-destructive hover:bg-destructive-soft/80 transition-colors cursor-pointer disabled:opacity-50"
             >
               {t("tracked.row.untrack")}
             </button>
@@ -1122,7 +992,7 @@ function BulkActionBar({ selectedIds, onDone, onCancel }: BulkActionBarProps) {
                 aria-expanded={statusOpen}
                 aria-disabled={loading}
                 aria-busy={loading}
-                className="px-3 py-1.5 text-xs font-medium rounded-lg bg-white/[0.06] border border-white/[0.08] text-zinc-300 hover:text-white transition-colors cursor-pointer aria-disabled:opacity-50"
+                className="px-3 py-1.5 text-xs font-medium rounded-md bg-accent border border-border text-foreground-secondary hover:text-foreground transition-colors cursor-pointer aria-disabled:opacity-50"
               >
                 {t("tracked.bulk.setStatus")} ▾
               </Menu.Trigger>
@@ -1133,12 +1003,12 @@ function BulkActionBar({ selectedIds, onDone, onCancel }: BulkActionBarProps) {
                   sideOffset={8}
                   className="z-50"
                 >
-                  <Menu.Popup className="min-w-[160px] bg-zinc-800 border border-white/[0.08] rounded-xl shadow-2xl py-1">
+                  <Menu.Popup className="min-w-[160px] bg-muted border border-border rounded-lg shadow-2xl py-1">
                     {BULK_STATUS_OPTIONS.map((opt) => (
                       <Menu.Item
                         key={opt.value}
                         onClick={() => void handleSetStatus(opt.value)}
-                        className="w-full text-left px-3 py-2 text-xs text-zinc-300 outline-none data-[highlighted]:bg-white/[0.06] transition-colors cursor-pointer"
+                        className="w-full text-left px-3 py-2 text-xs text-foreground-secondary outline-none data-[highlighted]:bg-accent transition-colors cursor-pointer"
                       >
                         {t(opt.labelKey)}
                       </Menu.Item>
@@ -1154,7 +1024,7 @@ function BulkActionBar({ selectedIds, onDone, onCancel }: BulkActionBarProps) {
                 type="button"
                 disabled={loading}
                 onClick={() => setTagOpen((v) => !v)}
-                className="px-3 py-1.5 text-xs font-medium rounded-lg bg-white/[0.06] border border-white/[0.08] text-zinc-300 hover:text-white transition-colors cursor-pointer disabled:opacity-50"
+                className="px-3 py-1.5 text-xs font-medium rounded-md bg-accent border border-border text-foreground-secondary hover:text-foreground transition-colors cursor-pointer disabled:opacity-50"
               >
                 {t("tracked.bulk.addTag")}
               </button>
@@ -1164,7 +1034,7 @@ function BulkActionBar({ selectedIds, onDone, onCancel }: BulkActionBarProps) {
                     className="fixed inset-0 z-10"
                     onClick={() => setTagOpen(false)}
                   />
-                  <div className="absolute bottom-full mb-2 left-0 z-20 w-[220px] bg-zinc-800 border border-white/[0.08] rounded-xl shadow-2xl p-3">
+                  <div className="absolute bottom-full mb-2 left-0 z-20 w-[220px] bg-muted border border-border rounded-lg shadow-2xl p-3">
                     <div className="flex gap-2">
                       <input
                         autoFocus
@@ -1177,12 +1047,12 @@ function BulkActionBar({ selectedIds, onDone, onCancel }: BulkActionBarProps) {
                         }}
                         placeholder={t("tracked.bulk.tagPlaceholder")}
                         maxLength={30}
-                        className="flex-1 bg-zinc-900 border border-white/[0.08] rounded-md px-2 py-1.5 text-xs text-zinc-200 placeholder-zinc-600 outline-none focus-visible:ring-1 focus-visible:ring-amber-400"
+                        className="flex-1 bg-card border border-border rounded-sm px-2 py-1.5 text-xs text-foreground-secondary placeholder-foreground-disabled outline-none focus-visible:ring-1 focus-visible:ring-primary"
                       />
                       <button
                         type="button"
                         onClick={() => void handleAddTag()}
-                        className="px-2.5 py-1.5 text-xs font-medium bg-amber-500 text-zinc-900 rounded-md hover:bg-amber-400 transition-colors cursor-pointer"
+                        className="px-2.5 py-1.5 text-xs font-medium bg-primary text-primary-foreground rounded-sm hover:bg-primary/90 transition-colors cursor-pointer"
                       >
                         {t("tracked.bulk.add")}
                       </button>
@@ -1197,7 +1067,7 @@ function BulkActionBar({ selectedIds, onDone, onCancel }: BulkActionBarProps) {
               type="button"
               disabled={loading}
               onClick={() => void handleMuteNotifications()}
-              className="px-3 py-1.5 text-xs font-medium rounded-lg bg-white/[0.06] border border-white/[0.08] text-zinc-300 hover:text-white transition-colors cursor-pointer disabled:opacity-50"
+              className="px-3 py-1.5 text-xs font-medium rounded-md bg-accent border border-border text-foreground-secondary hover:text-foreground transition-colors cursor-pointer disabled:opacity-50"
             >
               {t("tracked.bulk.mute")}
             </button>
@@ -1207,7 +1077,7 @@ function BulkActionBar({ selectedIds, onDone, onCancel }: BulkActionBarProps) {
             <button
               type="button"
               onClick={onCancel}
-              className="text-xs text-zinc-500 hover:text-white transition-colors cursor-pointer shrink-0"
+              className="text-xs text-muted-foreground hover:text-foreground transition-colors cursor-pointer shrink-0"
             >
               {t("common.cancel")}
             </button>
@@ -1225,12 +1095,12 @@ function BulkActionBar({ selectedIds, onDone, onCancel }: BulkActionBarProps) {
             {t("tracked.bulk.confirmDescription", { count })}
           </AlertDialogDescription>
           <div className="mt-4 flex justify-end gap-2">
-            <AlertDialogClose className="inline-flex items-center justify-center rounded-md px-3 py-1.5 text-xs font-medium bg-zinc-800 text-zinc-400 hover:bg-zinc-700 cursor-pointer transition-colors">
+            <AlertDialogClose className="inline-flex items-center justify-center rounded-sm px-3 py-1.5 text-xs font-medium bg-muted text-muted-foreground hover:bg-muted-hover cursor-pointer transition-colors">
               {t("common.cancel")}
             </AlertDialogClose>
             <button
               onClick={() => void handleUntrack()}
-              className="inline-flex items-center justify-center rounded-md px-3 py-1.5 text-xs font-medium bg-red-600 text-white hover:bg-red-700 cursor-pointer transition-colors"
+              className="inline-flex items-center justify-center rounded-sm px-3 py-1.5 text-xs font-medium bg-destructive-soft text-destructive hover:bg-destructive/20 cursor-pointer transition-colors"
             >
               {t("tracked.bulk.untrackAll")}
             </button>

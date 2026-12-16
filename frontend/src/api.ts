@@ -15,7 +15,6 @@ import type {
   AdminSettings,
   AdminSettingsUpdateRequest,
   AdminSettingsUpdateResponse,
-  AdminUser,
   AdminUsersResponse,
   UserProfileResponse,
   ActivityFeedResponse,
@@ -40,7 +39,6 @@ import type {
   ContentAdvisorySettings,
   UserSubscriptions,
   SuggestionsAggregateResponse,
-  AchievementDef,
   UserAchievement,
   LeaderboardEntry,
   StreakData,
@@ -84,6 +82,29 @@ async function doFetch(url: string, options: RequestInit): Promise<Response> {
     );
   }
   return res;
+}
+
+export async function pickTrackedTitle(
+  params: {
+    type?: "MOVIE" | "SHOW";
+    maxRuntime?: number;
+    availableOnly?: boolean;
+    exclude?: string[];
+  },
+  signal?: AbortSignal,
+): Promise<Title | null> {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value !== undefined) query.set(key, String(value));
+  }
+  const identity = identityRequest(signal);
+  const res = await doFetch(`/track/pick?${query}`, {
+    signal: identity.signal,
+  });
+  const data: { title: Title } | null =
+    res.status === 204 ? null : await res.json();
+  identity.check();
+  return data?.title ?? null;
 }
 
 async function fetchJson<T>(url: string, options?: RequestInit): Promise<T> {
@@ -272,13 +293,6 @@ export async function getTrackedTitles(signal?: AbortSignal): Promise<{
   profile_visibility: string;
 }> {
   return fetchJson("/track", { signal });
-}
-
-export async function getShelves(signal?: AbortSignal): Promise<{
-  continue_watching: Title[];
-  start_watching: Title[];
-}> {
-  return fetchJson("/track/shelves", { signal });
 }
 
 async function downloadFile(path: string, fallbackName: string) {
@@ -559,8 +573,10 @@ export async function syncEpisodes(): Promise<{
 
 export async function getUpcomingEpisodes(
   signal?: AbortSignal,
+  perTitle?: number,
 ): Promise<{ today: Episode[]; upcoming: Episode[]; unwatched: Episode[] }> {
-  return fetchJson("/episodes/upcoming", { signal });
+  const qs = perTitle ? `?per_title=${perTitle}` : "";
+  return fetchJson(`/episodes/upcoming${qs}`, { signal });
 }
 
 export async function getSeasonEpisodeStatus(
@@ -568,7 +584,13 @@ export async function getSeasonEpisodeStatus(
   season: number,
   signal?: AbortSignal,
 ): Promise<{
-  episodes: Array<{ episode_number: number; id: number; is_watched: boolean }>;
+  episodes: Array<{
+    episode_number: number;
+    id: number;
+    name?: string | null;
+    air_date?: string | null;
+    is_watched: boolean;
+  }>;
 }> {
   return fetchJson(
     `/episodes/status/${encodeURIComponent(titleId)}/${season}`,
@@ -810,10 +832,6 @@ export async function getAdminLogs(
 
 export async function flushCache(): Promise<{ flushed: boolean }> {
   return fetchJson("/admin/maintenance/flush-cache", { method: "POST" });
-}
-
-export async function runAllJobs(): Promise<{ queued: string[] }> {
-  return fetchJson("/admin/maintenance/run-jobs", { method: "POST" });
 }
 
 export async function triggerBackup(): Promise<{ queued: boolean }> {
@@ -1482,13 +1500,6 @@ export async function getAdminUsers(
   return fetchJson(`/admin/users${qs ? `?${qs}` : ""}`, { signal });
 }
 
-export async function getAdminUser(
-  userId: string,
-  signal?: AbortSignal,
-): Promise<{ user: AdminUser }> {
-  return fetchJson(`/admin/users/${encodeURIComponent(userId)}`, { signal });
-}
-
 export async function setAdminUserRole(
   userId: string,
   role: "admin" | "user",
@@ -1556,19 +1567,6 @@ export async function regenerateFeedToken(): Promise<{ token: string }> {
 
 export type KioskFidelity = "rich" | "lite" | "epaper";
 
-export interface KioskAiringSlot {
-  id: number;
-  title_id: string;
-  show_title: string;
-  poster_url: string | null;
-  backdrop_url: string | null;
-  season_number: number;
-  episode_number: number;
-  ep_title: string | null;
-  air_date: string | null;
-  provider: string | null;
-}
-
 export interface KioskRelease {
   id: number;
   title_id: string;
@@ -1580,7 +1578,8 @@ export interface KioskRelease {
   ep_title: string | null;
   air_date: string | null;
   provider: string | null;
-  kind: "series" | "episode";
+  kind: "premiere" | "episode";
+  is_watched: boolean;
 }
 
 export interface KioskQueueItem {
@@ -1605,9 +1604,12 @@ export interface KioskMeta {
 
 export interface KioskData {
   meta: KioskMeta;
-  airing_now: KioskAiringSlot | null;
+  /** Episodes dated today (date-only; there is no air time). */
   releasing_today: KioskRelease[];
+  /** Next unwatched episode per show, at most 8, shows in releasing_today excluded. */
   unwatched_queue: KioskQueueItem[];
+  /** Shows in the queue before the 8-row cap. */
+  queue_total: number;
 }
 
 export async function getKioskData(
@@ -1651,10 +1653,19 @@ export async function revokeWatchlistShareToken(): Promise<void> {
   await doFetch("/share/token", { method: "DELETE" });
 }
 
+/** Public share view: only what the page renders (#1412). */
+export interface SharedWatchlistTitle {
+  id: string;
+  object_type: string;
+  title: string;
+  release_year: number | null;
+  poster_url: string | null;
+}
+
 export async function getSharedWatchlist(
   token: string,
   signal?: AbortSignal,
-): Promise<{ username: string; titles: Title[] }> {
+): Promise<{ username: string; titles: SharedWatchlistTitle[] }> {
   return fetchJson(`/share/watchlist/${encodeURIComponent(token)}`, { signal });
 }
 
@@ -1712,32 +1723,6 @@ export async function bulkTrackAction(payload: {
     method: "POST",
     body: JSON.stringify(payload),
   });
-}
-
-// ─── Up Next ───────────────────────────────────────────────────────────────
-
-export interface UpNextItem {
-  kind: "in_progress" | "newly_aired" | "recommendation";
-  titleId: number;
-  title: string;
-  posterUrl: string | null;
-  nextEpisodeId?: number;
-  nextEpisodeTitle?: string;
-  nextEpisodeSeason?: number;
-  nextEpisodeNumber?: number;
-  nextEpisodeAirDate?: string;
-  unwatchedCount?: number;
-  recommendedBy?: string;
-  recommendationId?: number;
-}
-
-export async function getUpNext(
-  limit = 12,
-  signal?: AbortSignal,
-): Promise<{ items: UpNextItem[] }> {
-  const qs = new URLSearchParams();
-  qs.set("limit", String(limit));
-  return fetchJson(`/up-next?${qs}`, { signal });
 }
 
 // ─── Overlap / "Watch Together" ───────────────────────────────────────────────
@@ -1859,16 +1844,6 @@ export async function undismissSuggestion(
 
 // ─── Achievements ─────────────────────────────────────────────────────────────
 
-export async function getAchievementsRegistry(
-  signal?: AbortSignal,
-): Promise<AchievementDef[]> {
-  const data = await fetchJson<{ achievements: AchievementDef[] }>(
-    "/achievements",
-    { signal },
-  );
-  return data.achievements;
-}
-
 export async function getMyAchievements(
   signal?: AbortSignal,
 ): Promise<UserAchievement[]> {
@@ -1892,6 +1867,11 @@ export async function getUserAchievements(
 }
 
 export interface AchievementDetail extends UserAchievement {
+  /** Only for one-shots, and only once enough users have earned it. */
+  rarity: {
+    pct: number;
+    bucket: "common" | "rare" | "epic" | "legendary";
+  } | null;
   ladder: {
     rungs: Array<{
       key: string;

@@ -117,10 +117,10 @@ describe("BottomTabBar", () => {
     expect(container.innerHTML).toBe("");
   });
 
-  it("has xl:hidden class for compact phone and tablet navigation", () => {
+  it("has md:hidden class so only phones get the tab bar", () => {
     const { container } = render(<BottomTabBar />, { wrapper: Wrapper });
     const nav = container.querySelector("nav");
-    expect(nav?.className).toContain("xl:hidden");
+    expect(nav?.className).toContain("md:hidden");
   });
 
   it("links to correct routes when authenticated", () => {
@@ -135,6 +135,27 @@ describe("BottomTabBar", () => {
     expect(hrefs).toContain("/calendar");
     expect(hrefs).toContain("/tracked");
     expect(hrefs).toContain("/more");
+  });
+
+  it("highlights Home on the dashboard and on Reels, its mobile default", () => {
+    for (const [path, active] of [
+      ["/", true],
+      ["/reels", true],
+      ["/browse", false],
+    ] as const) {
+      render(
+        <QueryClientProvider client={newTestClient()}>
+          <MemoryRouter initialEntries={[path]}>
+            <AuthContext value={mockAuthValue as any}>
+              <BottomTabBar />
+            </AuthContext>
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+      const home = screen.getByRole("link", { name: "Home" });
+      expect(home.className.includes("text-primary-text")).toBe(active);
+      cleanup();
+    }
   });
 
   it("links to correct routes when not authenticated", () => {
@@ -169,5 +190,15 @@ describe("BottomTabBar", () => {
     });
     expect(moreLink).toBeDefined();
     expect(moreLink.getAttribute("href")).toBe("/more");
+  });
+
+  it("puts the unread count in the More link's accessible name", async () => {
+    getCountSpy.mockResolvedValue({ count: 2 } as never);
+    render(<BottomTabBar />, { wrapper: Wrapper });
+    const moreLink = await screen.findByRole("link", {
+      name: "More navigation options, 2 unread recommendations",
+    });
+    expect(moreLink.getAttribute("href")).toBe("/more");
+    expect(screen.getByTestId("unread-badge").textContent).toBe("2");
   });
 });

@@ -1,8 +1,17 @@
-import { describe, it, expect, beforeEach, afterAll, spyOn } from "bun:test";
+import {
+  describe,
+  it,
+  expect,
+  beforeEach,
+  afterEach,
+  afterAll,
+  spyOn,
+} from "bun:test";
 import { Hono } from "hono";
 import { setupTestDb, teardownTestDb } from "../test-utils/setup";
 import { createUser, upsertTitles, setHomepageLayout } from "../db/repository";
 import * as repository from "../db/repository";
+import * as tmdbClient from "../tmdb/client";
 import { makeParsedTitle, makeParsedOffer } from "../test-utils/fixtures";
 import userSettingsApp, {
   DEFAULT_HOMEPAGE_LAYOUT,
@@ -273,6 +282,8 @@ describe("homepage-layout — new section IDs (regression #803)", () => {
     expect(ids).toContain("upcoming_movies");
     expect(ids).toContain("streak");
     expect(ids).toContain("friends_loved");
+    expect(ids).toContain("suggested");
+    expect(ids).not.toContain("up_next");
     expect(ids).toHaveLength(11);
   });
 
@@ -316,7 +327,9 @@ describe("homepage-layout — new section IDs (regression #803)", () => {
     ).toBe(false);
   });
 
-  it("PUT accepts movies_to_watch and upcoming_movies — does not 400", async () => {
+  // up_next was retired. A cached client may still send it: the save must
+  // succeed and the retired id must be dropped, not stored.
+  it("PUT accepts movies_to_watch and upcoming_movies and drops retired up_next — does not 400", async () => {
     const app = makeAuthedApp();
     const res = await app.request("/user/settings/homepage-layout", {
       method: "PUT",
@@ -334,6 +347,8 @@ describe("homepage-layout — new section IDs (regression #803)", () => {
     const ids = body.homepage_layout.map((s: { id: string }) => s.id);
     expect(ids).toContain("movies_to_watch");
     expect(ids).toContain("upcoming_movies");
+    expect(ids).not.toContain("up_next");
+    expect(await repository.getHomepageLayout(userId)).not.toContain("up_next");
   });
 
   it("PUT with all 10 sections returns 200 and round-trips them", async () => {
@@ -436,7 +451,21 @@ describe("GET /user/settings/subscriptions", () => {
 });
 
 describe("PUT /user/settings/subscriptions", () => {
+  let tmdbSpies: ReturnType<typeof spyOn>[] = [];
+
+  afterEach(() => {
+    for (const spy of tmdbSpies) spy.mockRestore();
+    tmdbSpies = [];
+  });
+
   beforeEach(async () => {
+    tmdbSpies = [
+      spyOn(tmdbClient, "getMovieWatchProviders").mockResolvedValue([
+        { id: 8, name: "Netflix (TMDB)", iconUrl: "nf.jpg" },
+        { id: 350, name: "Apple TV", iconUrl: "atv.jpg" },
+      ]),
+      spyOn(tmdbClient, "getTvWatchProviders").mockResolvedValue([]),
+    ];
     // Seed provider 8 (Netflix) so FK is satisfied
     await upsertTitles([
       makeParsedTitle({
@@ -463,6 +492,37 @@ describe("PUT /user/settings/subscriptions", () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.providerIds).toEqual([8]);
+  });
+
+  it("subscribes to a region provider not yet in the providers table", async () => {
+    // Regression: Apple TV (350) is listed by TMDB for the region but no synced
+    // offer has created its providers row, so the FK check used to reject it.
+    const app = makeAuthedApp();
+    const res = await app.request("/user/settings/subscriptions", {
+      method: "PUT",
+      headers: jsonHeaders(),
+      body: JSON.stringify({ providerIds: [8, 350] }),
+    });
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.providerIds.sort((a: number, b: number) => a - b)).toEqual([
+      8, 350,
+    ]);
+    const providers = await repository.getProviders();
+    expect(providers.find((p) => p.id === 350)?.name).toBe("Apple TV");
+    // Existing rows learned from offers are not overwritten.
+    expect(providers.find((p) => p.id === 8)?.name).toBe("Netflix");
+  });
+
+  it("returns 400 when region provider lookup fails for an unknown ID", async () => {
+    tmdbSpies[0].mockRejectedValueOnce(new Error("TMDB down"));
+    const app = makeAuthedApp();
+    const res = await app.request("/user/settings/subscriptions", {
+      method: "PUT",
+      headers: jsonHeaders(),
+      body: JSON.stringify({ providerIds: [350] }),
+    });
+    expect(res.status).toBe(400);
   });
 
   it("returns 400 for invalid (non-existent) providerId", async () => {

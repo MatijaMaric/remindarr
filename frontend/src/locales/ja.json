@@ -24,10 +24,10 @@
       "ban": "ユーザーを停止",
       "unban": "停止を解除",
       "delete": "ユーザーを削除",
-      "banTitle": "ユーザーを停止",
+      "banTitle": "{{username}} を停止",
       "banReasonPlaceholder": "理由（任意）",
       "banConfirm": "ユーザーを停止",
-      "deleteTitle": "ユーザーを削除",
+      "deleteTitle": "{{username}} を削除",
       "deleteConfirm": "この操作は取り消せません。",
       "deleteConfirmButton": "完全に削除",
       "prevPage": "前のページ",
@@ -51,7 +51,21 @@
       "newPassword": "新しいパスワード（8 文字以上）",
       "resetPasswordConfirm": "パスワードを設定",
       "resetPasswordDone": "パスワードをリセットしました。ユーザーはすべての端末でサインアウトされました。",
-      "resetPasswordFailed": "パスワードをリセットできませんでした"
+      "resetPasswordFailed": "パスワードをリセットできませんでした",
+      "roleAdmin": "管理者",
+      "roleUser": "ユーザー",
+      "banned": "停止中",
+      "banReason": "理由: {{reason}}",
+      "promoteTitle": "{{username}} を管理者にしますか？",
+      "promoteHelp": "管理者はユーザーとサーバー設定を管理できます。",
+      "demoteTitle": "{{username}} の管理者権限を外しますか？",
+      "demoteHelp": "アカウントとデータはそのまま残り、管理設定にアクセスできなくなります。",
+      "promoted": "{{username}} を管理者にしました",
+      "demoted": "{{username}} の管理者権限を外しました",
+      "roleFailed": "権限を変更できませんでした",
+      "banFailed": "ユーザーを停止できませんでした",
+      "unbanFailed": "停止を解除できませんでした",
+      "deleteFailed": "ユーザーを削除できませんでした"
     }
   },
   "legal": {
@@ -76,22 +90,28 @@
     "settings": "設定",
     "discovery": "おすすめ",
     "stats": "統計",
-    "wrapped": "年間まとめ",
-    "search": "検索"
+    "wrapped": "年間まとめ"
   },
   "bottomNav": {
     "home": "ホーム",
-    "watch": "ホーム",
-    "upcoming": "近日公開",
     "browse": "探す",
     "calendar": "カレンダー",
     "tracked": "ウォッチリスト",
-    "discovery": "おすすめ",
     "more": "その他",
     "moreOptions": "その他のナビゲーション",
-    "profile": "プロフィール",
     "signIn": "ログイン",
     "unreadRecommendations_other": "未読のおすすめ {{count}} 件"
+  },
+  "more": {
+    "discover": "見つける",
+    "account": "アカウント",
+    "session": "セッション",
+    "dashboard": "ダッシュボード",
+    "dashboardSub": "次に見る・新着",
+    "reelsSub": "エピソードと映画をフルスクリーンで",
+    "discoverySub": "あなたへのおすすめと提案",
+    "statsSub": "視聴履歴",
+    "wrappedSub": "あなたの1年を振り返る"
   },
   "shortcuts": {
     "title": "キーボードショートカット",
@@ -110,17 +130,13 @@
     "traktHint": "trakt.tv の Settings → Data Export からウォッチリストをエクスポートしてください。",
     "tvtimeHint": "TV Time のエクスポート ZIP から movies_history.csv または tracking-prod-records-series.csv をアップロードしてください。",
     "dropHint": "CSV ファイルをここにドラッグ＆ドロップするか、クリックして選択",
-    "importing": "インポート中...",
-    "chooseFile": "CSV ファイルを選択"
+    "importing": "インポート中..."
   },
   "home": {
     "welcomeTitle": "Remindarr へようこそ",
     "welcomeMessage": "ログインすると次に放送されるエピソードを確認できます。",
     "upNext": {
-      "title": "次に見る",
-      "empty": "まだ何もありません。番組を追加して始めましょう",
-      "inProgress": "視聴中",
-      "newEpisodes": "新着エピソード"
+      "title": "次に見る"
     },
     "unwatched": "未視聴",
     "reels": "リール",
@@ -130,23 +146,14 @@
     "season": "シーズン {{number}}",
     "episodesRemaining_other": "残り {{count}} エピソード",
     "today": "今日",
-    "noEpisodes": "ウォッチリストの番組に今後のエピソードはありません。",
-    "noEpisodesToday": "今日放送されるエピソードはありません。",
     "comingUp": "近日公開",
     "recommendedForYou": "あなたへのおすすめ",
     "seeAll": "すべて表示",
     "airingSoon": {
-      "title": "まもなく放送",
-      "empty": "ウォッチリストの番組に今後のエピソードはありません"
-    },
-    "shelves": {
-      "kicker": "マイリスト",
-      "continueWatching": "続きを見る",
-      "startWatching": "見始める"
+      "title": "まもなく放送"
     },
     "kickers": {
       "browse": "探す",
-      "upNext": "次に見る",
       "fromFriends": "友達から",
       "airingTonight": "今夜の放送",
       "thisWeek": "今週",
@@ -160,12 +167,10 @@
     "calendar": "カレンダー",
     "errors": {
       "watchedStatus": "視聴状態を更新できませんでした。もう一度お試しください",
-      "markEpisodes": "エピソードを視聴済みにできませんでした。もう一度お試しください",
-      "markEpisode": "エピソードを視聴済みにできませんでした。もう一度お試しください"
+      "markEpisodes": "エピソードを視聴済みにできませんでした。もう一度お試しください"
     }
   },
   "tracked": {
-    "title": "ウォッチリストの作品（{{count}}）",
     "empty": "ウォッチリストはまだ空です。作品を検索して「ウォッチリストに追加」をクリックすると、ここに表示されます。",
     "sortBy": "作品の並び替え",
     "filterTabs": "ステータスで絞り込み",
@@ -182,19 +187,8 @@
     },
     "heading": "ウォッチリスト",
     "kicker_other": "ライブラリ · {{count}} 作品",
-    "stats": {
-      "watching": "視聴中",
-      "watchingSub": "{{count}} 作品中",
-      "completedSub": "番組と映画",
-      "avgScore": "平均スコア",
-      "avgScoreSub": "{{count}} 作品の評価",
-      "noRatings": "まだ評価なし",
-      "total": "登録作品数",
-      "totalSub": "ライブラリの作品"
-    },
     "tabs": {
-      "all": "すべて",
-      "planning": "見たい"
+      "all": "すべて"
     },
     "view": {
       "select": "選択",
@@ -212,7 +206,6 @@
       "show": "番組",
       "status": "ステータス",
       "progress": "進捗",
-      "next": "次回",
       "rating": "評価",
       "actions": "操作"
     },
@@ -223,9 +216,9 @@
       "selectAll": "すべての作品を選択",
       "select": "{{title}} を選択",
       "eta": "完了予定: {{eta}}",
+      "nextAir": "次回: {{date}}",
       "show": "番組",
-      "movie": "映画",
-      "open": "開く"
+      "movie": "映画"
     },
     "bulk": {
       "updated_other": "{{count}} 作品を更新しました",
@@ -284,21 +277,17 @@
     "title": "探す",
     "kicker": {
       "search": "検索",
-      "searchResults_other": "検索 · {{count}} 件",
       "catalog": "カタログ · 作品を探す",
       "catalogCount_other": "カタログ · {{formatted}} 作品"
     },
     "hideFilters": "フィルターを隠す",
     "showFilters": "フィルターを表示",
-    "clearAllFilters": "すべてのフィルターをクリア",
-    "removeFilter": "{{name}} のフィルターを解除",
-    "removeLanguageFilter": "言語フィルター {{name}} を解除",
-    "removeYearFilter": "年の範囲フィルターを解除",
-    "removeRatingFilter": "最低評価フィルターを解除"
+    "clearAllFilters": "すべてのフィルターをクリア"
   },
   "signup": {
     "title": "アカウントを作成",
     "username": "ユーザー名",
+    "usernameHint": "英字、数字、ピリオド、ハイフン、アンダースコア",
     "email": "メールアドレス",
     "displayName": "表示名",
     "password": "パスワード",
@@ -321,7 +310,7 @@
     "signIn": "ログイン",
     "noAccount": "アカウントをお持ちでないですか？",
     "signUp": "登録",
-    "loginFailed": "ログインに失敗しました: {{error}}",
+    "loginFailed": "ログインに失敗しました。もう一度お試しください。",
     "signInWithPasskey": "パスキーでログイン",
     "passkeyFailed": "パスキーでのログインに失敗しました",
     "recoveryTitle": "パスワードをお忘れですか？",
@@ -329,9 +318,7 @@
   },
   "profile": {
     "title": "プロフィール",
-    "username": "ユーザー名",
     "displayName": "表示名",
-    "role": "権限",
     "admin": "管理者",
     "user": "ユーザー",
     "changePassword": "パスワードを変更",
@@ -377,7 +364,6 @@
     "renamingPasskey": "名前を変更中...",
     "noPasskeys": "登録済みのパスキーはありません。追加するとパスワードなしでログインできます。",
     "passkeyUnnamed": "名前のないパスキー",
-    "editProfile": "プロフィールを編集",
     "bio": "自己紹介",
     "bioPlaceholder": "簡単な自己紹介...",
     "country": "国",
@@ -389,11 +375,8 @@
     "movies": "映画",
     "shows": "番組",
     "people": "人物",
-    "allGenres": "すべてのジャンル",
-    "allPlatforms": "すべてのプラットフォーム",
     "allLanguages": "すべての言語",
     "hideTracked": "登録済みを隠す",
-    "clearFilters": "フィルターをクリア",
     "search": "検索...",
     "yearFrom": "開始年",
     "yearTo": "終了年",
@@ -427,7 +410,8 @@
   },
   "releases": {
     "loading": "読み込み中...",
-    "empty": "公開情報が見つかりません。"
+    "empty": "公開情報が見つかりません。",
+    "loadMore": "さらに読み込む"
   },
   "track": {
     "track": "ウォッチリストに追加",
@@ -472,7 +456,6 @@
     "markAllWatchedOptions": "すべて視聴済みにするオプション",
     "watchedError": "視聴状態を更新できませんでした",
     "moreActions": "その他の操作",
-    "viewDetails": "詳細を見る",
     "markWatchedOnAirDate": "放送日で視聴済みにする",
     "backdateAction": "放送日にさかのぼる",
     "backdateAllAction": "放送日にさかのぼる",
@@ -491,6 +474,7 @@
     "nextEpisode": "次のエピソード、{{code}}",
     "episode": "第 {{number}} 話",
     "notFound": "エピソードが見つかりません",
+    "loadFailed": "このエピソードを読み込めませんでした。",
     "votes_other": "{{count}} 票",
     "watchedOn": "{{date}} に視聴",
     "rateThis": "このエピソードを評価",
@@ -522,6 +506,8 @@
   },
   "season": {
     "notFound": "シーズンが見つかりません",
+    "loadFailed": "このシーズンを読み込めませんでした。",
+    "statusLoadFailed": "視聴状況を読み込めませんでした。",
     "episodes": "エピソード",
     "episodeCount_other": "{{count}} エピソード",
     "watchProgress": "{{total}} 話中 {{watched}} 話視聴 · 残り {{remaining}} 話",
@@ -535,45 +521,52 @@
     "hideWatched": "視聴済みを隠す",
     "showWatched": "視聴済みを表示",
     "gridView": "グリッド表示",
-    "weekView": "週表示",
     "agendaView": "予定表示",
     "close": "閉じる",
     "goToDay": "{{date}} に移動",
-    "densityCompact": "コンパクト",
-    "densityComfortable": "標準",
-    "densitySpacious": "ゆったり",
     "loadError": "カレンダーを読み込めませんでした。もう一度お試しください。",
     "stats": {
       "episodes_other": "{{count}} エピソード",
-      "titles_other": "{{count}} 作品",
-      "total_other": "合計 {{count}}"
+      "titles_other": "{{count}} 作品"
     },
     "episodes": "エピソード",
     "releases": "公開作品",
     "noReleasesOnDay": "この日に登録作品の公開はありません",
     "previousMonth": "前の月",
     "nextMonth": "次の月",
-    "month": "月",
-    "agenda": "予定",
-    "legend": {
-      "tracked": "登録済み · 放送中",
-      "followed": "フォロー中 · 新エピソード",
-      "premiere": "初回放送"
-    },
-    "episodesThisMonth_other": "今月 {{count}} エピソード",
-    "previousWeek": "前の週",
-    "nextWeek": "次の週",
-    "thisWeek": "今週"
+    "loadMonth": "{{month}}を表示",
+    "movie": "映画",
+    "show": "番組"
   },
   "landing": {
     "tagline": "好きな映画やドラマを追いかけよう",
     "subtitle": "新しいエピソードの通知を受け取り、見たものを記録し、配信中の作品を見つけましょう。",
     "signIn": "ログイン",
     "signUp": "アカウントを作成",
-    "popularNow": "いま人気",
     "discoverMore": "もっと見る"
   },
+  "overlap": {
+    "privateWatchlist": "ウォッチリストを比較できません。",
+    "error": "比較結果の読み込み中にエラーが発生しました。",
+    "privateWatchlistHint": "比較するには、両方のウォッチリストを公開し、お互いをフォローする必要があります。",
+    "backToProfile": "プロフィールに戻る",
+    "heading": "一緒に観る作品",
+    "withFriend": "@{{friend}}と",
+    "inCommon": "共通の作品",
+    "yourOnly": "自分のリストのみ",
+    "friendOnly": "{{friend}}のリストのみ",
+    "sharedProviders": "共通の配信サービス",
+    "bothSubscribedTo": "二人とも登録済みのサービス",
+    "filterAll": "すべて",
+    "filterMovies": "映画のみ",
+    "filterWatchable": "今すぐ視聴可能",
+    "filterByGenre": "ジャンル別",
+    "noCommon": "@{{friend}}との共通作品はまだありません。作品をおすすめしてみましょう！",
+    "noMatchingFilter": "現在のフィルターに一致する作品はありません。",
+    "viewProfile": "@{{friend}}のプロフィールを見る"
+  },
   "userProfile": {
+    "watchTogether": "一緒に観る",
     "memberSince": "{{date}} から利用",
     "memberSinceKicker": "メンバー · {{date}} から",
     "editSettings": "設定",
@@ -611,7 +604,6 @@
       "watchTimeShows": "番組の視聴時間",
       "topGenres": "よく見るジャンル",
       "friendsCount": "友達 · {{count}}",
-      "seeAll": "すべて表示",
       "followedPeople": "フォロー中の人物",
       "followedSince": "{{date}} からフォロー",
       "activity12m": "過去 12 か月のアクティビティ",
@@ -630,7 +622,9 @@
         "completed": "視聴完了",
         "onHold": "一時停止",
         "planToWatch": "見たい",
-        "dropped": "視聴中止"
+        "dropped": "視聴中止",
+        "notStarted": "未視聴",
+        "unreleased": "未公開"
       },
       "activity": {
         "title": "最近のアクティビティ",
@@ -738,11 +732,7 @@
       "reduceMotion": "視差効果を減らす",
       "reduceMotionDesc": "トランジションとヘッダーの視差効果を無効にします。",
       "highContrast": "高コントラストの文字",
-      "highContrastDesc": "文字色を明るくして読みやすくします。",
-      "hideSpoilers": "エピソードのネタバレを隠す",
-      "hideSpoilersDesc": "未視聴エピソードのあらすじとタイトルをぼかします。",
-      "autoplayTrailers": "予告編を自動再生",
-      "autoplayTrailersDesc": "ヘッダーで予告編を自動的に再生します。"
+      "highContrastDesc": "文字色を明るくして読みやすくします。"
     },
     "advisory": {
       "title": "コンテンツ制限",
@@ -776,8 +766,7 @@
       "showSection": "セクションを表示",
       "hideSection": "セクションを隠す",
       "sections": {
-        "up_next": "次に見る",
-        "unwatched": "未視聴のエピソード",
+        "unwatched": "次に見る",
         "movies_to_watch": "見たい映画",
         "recommendations": "あなたへのおすすめ",
         "today": "今日のエピソード",
@@ -785,7 +774,8 @@
         "upcoming_movies": "公開予定の映画",
         "airing_soon": "まもなく放送",
         "friends_loved": "今週友達が気に入った作品",
-        "streak": "連続記録"
+        "streak": "連続記録",
+        "trending": "トレンド"
       }
     },
     "crowdedWeek": {
@@ -812,13 +802,11 @@
     "titleVisible": "プロフィールに表示",
     "titleHidden": "プロフィールに非表示",
     "noTrackedTitles": "管理する登録作品がありません。",
-    "perTitleVisibility": "表示する作品を選択:",
+    "perTitleVisibility": "追跡中のタイトルをまとめて表示・非表示:",
     "showTitle": "プロフィールに表示",
     "hideTitle": "プロフィールから隠す",
     "account": {
       "editProfileSubtitle": "表示名、自己紹介、国は公開プロフィールに表示されます。",
-      "profileSubtitle": "アカウント情報です。ユーザー名は公開プロフィールと友達のアクティビティで使われます。",
-      "authProvider": "認証プロバイダー",
       "passwordSubtitle": "6 文字以上で設定してください。長いパスフレーズをおすすめします。",
       "passwordChangeFailed": "パスワードを変更できませんでした",
       "strengthLabel": "強度: {{strength}}",
@@ -836,7 +824,7 @@
       "visibilityUpdateFailed": "公開範囲を更新できませんでした",
       "perTitleOverrides": "作品ごとの設定",
       "socialTitle": "ソーシャル",
-      "socialSubtitle": "友達をあなたの Remindarr に招待しましょう。登録用の限定リンクが送られます。",
+      "socialSubtitle": "友達をあなたの Remindarr に招待しましょう。リンクを開くと、お互いにフォローし合います。",
       "socialHint": "招待コードは招待ページで管理できます",
       "passkeyNameLabel": "パスキー名",
       "data": {
@@ -878,8 +866,6 @@
         "private": "自分のみ"
       }
     },
-    "breadcrumb": "パンくずリスト",
-    "buildInfo": "Remindarr · セルフホスト",
     "sections": "セクション",
     "sectionsLabel": "設定のセクション",
     "saving": "保存中...",
@@ -911,11 +897,10 @@
   "discovery": {
     "title": "おすすめ",
     "empty": "まだおすすめはありません。ほかのユーザーをフォローすると、その人のおすすめが表示されます！",
+    "emptyCta": "作品を探して登録し、いくつか評価するとおすすめが良くなります。",
     "movie": "映画",
-    "tv": "番組",
     "track": "登録",
     "dismiss": "非表示",
-    "tracked": "「{{title}}」をウォッチリストに追加しました",
     "trackFailed": "作品を登録できませんでした",
     "dismissFailed": "おすすめを非表示にできませんでした",
     "loadFailed": "おすすめを読み込めませんでした",
@@ -930,10 +915,8 @@
     "undo": "元に戻す",
     "friendCount_other": "友達 {{count}} 人",
     "direct": "直接",
-    "noPoster": "なし",
     "kicker": "あなたの視聴履歴とフォロー中のユーザーから",
     "forYou": "あなたへ",
-    "activity": "アクティビティ",
     "sessionCounts": "{{tracked}} 件登録 · {{dismissed}} 件非表示",
     "moreForYou": {
       "kicker": "さらにおすすめ",
@@ -944,8 +927,7 @@
       "kicker": "フォロー中のユーザーから",
       "title": "友達のおすすめ"
     },
-    "hiddenCount_other": "{{count}} 件を非表示（登録済みまたは非表示）",
-    "allHandled": "すべてのおすすめを登録または非表示にしました。",
+    "hiddenCount_other": "{{count}} 件を非表示（登録済み・視聴済みまたは非表示）",
     "hero": {
       "kicker": "イチオシ",
       "tvSeries": "テレビシリーズ",
@@ -954,9 +936,7 @@
       "tasteProfile": "あなたの好みからのイチオシです。",
       "friends": "友達",
       "recCount_other": "おすすめ {{count}} 件",
-      "noFriendRecs": "まだ友達からのおすすめはありません。",
       "viewDetails": "詳細を見る",
-      "undoDismiss": "非表示を取り消す",
       "notInterested": "興味なし"
     }
   },
@@ -972,16 +952,21 @@
     "redeeming": "招待を適用中...",
     "redeemSuccess": "@{{name}} さんと相互フォローになりました！",
     "statusPending": "未使用",
-    "statusUsed": "@{{username}} さんが使用",
+    "statusUsed": "<profile>@{{username}}</profile> さんが使用",
     "statusExpired": "期限切れ",
     "created_at": "作成日",
     "expires_at": "有効期限",
-    "usedBy": "使用者",
     "shareTitle": "Remindarr で一緒に楽しもう",
     "shareText": "招待リンクから Remindarr に参加してください！",
-    "settingsLink": "友達を招待"
+    "settingsLink": "友達を招待",
+    "statusUsedDeleted": "削除されたアカウントが使用",
+    "used_at": "使用日",
+    "remove": "削除",
+    "removing": "削除中...",
+    "removed": "招待を削除しました"
   },
   "common": {
+    "close": "閉じる",
     "scrollLeft": "左にスクロール",
     "scrollRight": "右にスクロール",
     "loading": "読み込み中...",
@@ -998,7 +983,10 @@
       "minutesAgo_other": "{{count}} 分前",
       "hoursAgo_other": "{{count}} 時間前",
       "daysAgo_other": "{{count}} 日前"
-    }
+    },
+    "share": "共有",
+    "linkCopied": "リンクをクリップボードにコピーしました",
+    "linkCopyFailed": "リンクをコピーできませんでした"
   },
   "feed": {
     "title": "カレンダーフィード",
@@ -1079,15 +1067,23 @@
     "movies": "映画",
     "episodes": "エピソード",
     "topGenres": "よく見たジャンル",
-    "topProviders": "よく使ったサービス",
+    "streamingOn": "配信中のサービス",
+    "streamingOnHint": "視聴した作品を、現在配信しているサービス別に表示",
     "topShows": "よく見た番組",
+    "episodeCount_other": "{{count}} エピソード",
     "longestBinge": "最長の一気見",
     "bingeMeta": "{{days}} 日 · {{episodes}} エピソード",
     "mostRewatched": "最も見返した作品",
-    "plays": "{{count}} 回再生",
+    "rewatches_other": "{{count}} 回再視聴",
     "firstWatch": "最初に見た作品",
     "lastWatch": "最後に見た作品",
     "share": "共有",
+    "shareScope": "このリンクでは {{year}} 年のまとめだけが表示されます。ウォッチリストのリンクとは別です。",
+    "linkCopied": "リンクをコピーしました。{{year}} 年のまとめだけが表示されます。",
+    "copyFailed": "リンクをコピーできませんでした",
+    "revoke": "リンクを無効化",
+    "revoked": "リンクを無効化しました",
+    "revokeFailed": "リンクを無効化できませんでした。もう一度お試しください。",
     "yearLabel": "年"
   },
   "pacing": {
@@ -1116,20 +1112,15 @@
     "snoozed": "通知停止中"
   },
   "stats": {
-    "title": "統計",
     "loadError": "統計を読み込めませんでした。もう一度お試しください。",
     "moviesWatched": "視聴した映画",
     "episodesWatched": "視聴したエピソード",
     "showsTracked": "登録した番組",
     "moviesTracked": "登録した映画",
     "watchTime": "視聴時間",
-    "total": "合計",
+    "watchTimeSplit": "番組 {{shows}} · 映画 {{movies}}",
     "watchlistEta": "リスト完了予定",
     "atCurrentPace": "今のペースで",
-    "tvWatchTime": "番組の視聴時間",
-    "movieWatchTime": "映画の視聴時間",
-    "episodeCount_other": "{{count}} エピソード",
-    "movieCount_other": "{{count}} 本",
     "monthlyActivity": "月別アクティビティ",
     "episodes": "エピソード",
     "movies": "映画",
@@ -1178,5 +1169,15 @@
     "available": "保存したライブラリとカレンダーは最大24時間利用できます。作品の追加と削除はこの端末に保存されます。エピソードの変更には接続が必要です。",
     "unavailable": "再接続してアカウントを確認してください。保存データがないか、有効期限が切れています。",
     "syncError": "同期に失敗しました。変更は保存されています。接続後に再試行してください。"
+  },
+  "pickForMe": {
+    "title": "おまかせで選ぶ",
+    "type": "種類",
+    "any": "指定なし",
+    "runtime": "再生時間",
+    "available": "契約中のサービスで視聴可能",
+    "pick": "選ぶ",
+    "another": "別の作品",
+    "error": "作品を選べませんでした。"
   }
 }

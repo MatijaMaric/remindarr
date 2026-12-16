@@ -8,6 +8,7 @@ import {
 } from "@testing-library/react";
 import ShareButton from "./ShareButton";
 import * as sonner from "sonner";
+import { setLanguage } from "../i18n";
 
 let spies: ReturnType<typeof spyOn>[] = [];
 
@@ -43,8 +44,8 @@ describe("ShareButton", () => {
   it("has correct styling classes", () => {
     render(<ShareButton />);
     const button = screen.getByRole("button", { name: /share/i });
-    expect(button.className).toContain("bg-zinc-800");
-    expect(button.className).toContain("text-zinc-400");
+    expect(button.className).toContain("bg-muted");
+    expect(button.className).toContain("text-muted-foreground");
   });
 
   it("copies URL to clipboard when navigator.share is not available", async () => {
@@ -147,6 +148,17 @@ describe("ShareButton", () => {
         url: "https://example.com/movie/1",
       });
     });
+  });
+
+  it("translates its label", async () => {
+    await setLanguage("de");
+    try {
+      render(<ShareButton />);
+      expect(screen.getByRole("button").textContent).toContain("Teilen");
+    } finally {
+      await setLanguage("en");
+      localStorage.clear();
+    }
   });
 
   it("silently handles user cancelling the share dialog", async () => {

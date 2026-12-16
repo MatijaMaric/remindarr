@@ -19,6 +19,7 @@ import { MemoryRouter, Route, Routes } from "react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { apiMock, resetApiMock } from "../test-utils/apiMock";
+import { ApiError } from "../lib/api-error";
 
 function newTestClient() {
   return new QueryClient({
@@ -139,6 +140,59 @@ afterEach(async () => {
 });
 
 describe("EpisodeDetailPage", () => {
+  it("lists the main cast before guest stars (#1405)", async () => {
+    const guests = Array.from({ length: 20 }, (_, i) => ({
+      id: 100 + i,
+      name: `Guest ${i}`,
+      character: "Guest",
+      profile_path: null,
+      order: i,
+    }));
+    apiMock.getEpisodeDetails.mockImplementation(() =>
+      Promise.resolve({
+        ...EPISODE_DETAILS_DEFAULT,
+        tmdb: {
+          ...EPISODE_DETAILS_DEFAULT.tmdb,
+          guest_stars: guests,
+          credits: {
+            cast: [
+              {
+                id: 1,
+                name: "Lead Actor",
+                character: "Lead",
+                profile_path: null,
+                order: 0,
+              },
+            ],
+            crew: [],
+          },
+        },
+      }),
+    );
+    render(<EpisodeDetailPage />, { wrapper: Wrapper });
+    await waitFor(() => expect(screen.getByText("Lead Actor")).toBeDefined());
+    const castSection = screen
+      .getByRole("heading", { name: "Cast" })
+      .closest("section")!;
+    expect(castSection.textContent!.indexOf("Lead Actor")).toBeLessThan(
+      castSection.textContent!.indexOf("Guest 0"),
+    );
+  });
+
+  it("shows the overview before the discussion", async () => {
+    render(<EpisodeDetailPage />, { wrapper: Wrapper });
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { name: "Discussion" })).toBeDefined(),
+    );
+    const headings = screen
+      .getAllByRole("heading", { level: 2 })
+      .map((h) => h.textContent);
+    expect(headings.indexOf("Overview")).toBeGreaterThanOrEqual(0);
+    expect(headings.indexOf("Overview")).toBeLessThan(
+      headings.indexOf("Discussion"),
+    );
+  });
+
   it("renders episode with watched icon when authenticated", async () => {
     render(<EpisodeDetailPage />, { wrapper: Wrapper });
 
@@ -417,7 +471,7 @@ describe("EpisodeDetailPage", () => {
       expect(i18n.t("episodes.votes", { count: 1 })).toBe("1 BALLOT");
 
       apiMock.getEpisodeDetails.mockImplementation(() =>
-        Promise.reject(new Error("missing")),
+        Promise.reject(new ApiError("missing", 404)),
       );
       render(<EpisodeDetailPage />, { wrapper: Wrapper });
       await waitFor(() => {
@@ -504,5 +558,36 @@ describe("EpisodeDetailPage", () => {
     } finally {
       await i18n.changeLanguage("en");
     }
+  });
+});
+
+describe("load failures (#1444)", () => {
+  it("shows not-found for a 404 with no retry button", async () => {
+    apiMock.getEpisodeDetails.mockImplementation(() =>
+      Promise.reject(new ApiError("Not found", 404)),
+    );
+    render(<EpisodeDetailPage />, { wrapper: Wrapper });
+    await waitFor(() =>
+      expect(screen.getByText("Episode not found")).toBeDefined(),
+    );
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+
+  it("shows load-failed for a 500 and retry refetches the page", async () => {
+    let calls = 0;
+    const ok = apiMock.getEpisodeDetails.getMockImplementation()!;
+    apiMock.getEpisodeDetails.mockImplementation((...args: any[]) =>
+      ++calls === 1
+        ? Promise.reject(new ApiError("Server error", 500))
+        : (ok as any)(...args),
+    );
+    render(<EpisodeDetailPage />, { wrapper: Wrapper });
+    await waitFor(() =>
+      expect(screen.getByText("Couldn't load this episode.")).toBeDefined(),
+    );
+    expect(screen.queryByText("Episode not found")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.getByText("Pilot")).toBeDefined());
+    expect(calls).toBe(2);
   });
 });

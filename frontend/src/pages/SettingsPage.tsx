@@ -64,9 +64,6 @@ export default function SettingsPage() {
     (value) => value !== "admin" || user.is_admin,
   ).map((value) => ({ value, label: t(`settings.tabs.${value}`) }));
 
-  const breadcrumbLabel =
-    TABS.find((x) => x.value === activeTab)?.label ?? activeTab;
-
   return (
     <div className="max-w-7xl mx-auto">
       {/* Header */}
@@ -75,39 +72,13 @@ export default function SettingsPage() {
           {t("settings.kicker")}
           {user.username ? ` · ${user.username}` : ""}
         </Kicker>
-        <h1 className="text-4xl md:text-[44px] font-extrabold tracking-[-0.03em] leading-none text-zinc-100">
+        <h1 className="text-4xl md:text-[44px] font-extrabold tracking-[-0.03em] leading-none text-foreground">
           {t("settings.title")}
         </h1>
       </div>
 
-      {/* Breadcrumb */}
-      <nav
-        aria-label={t("settings.breadcrumb")}
-        className="pb-4 font-mono text-xs text-zinc-400 tracking-wide"
-      >
-        <span>/settings</span>
-        <span className="mx-2 text-zinc-600" aria-hidden="true">
-          ›
-        </span>
-        <span className="text-amber-400" aria-current="location">
-          {breadcrumbLabel}
-        </span>
-      </nav>
-
       <div className="grid grid-cols-1 lg:grid-cols-[240px_minmax(0,1fr)] gap-4 lg:gap-9">
-        <SettingsSidebar
-          tabs={TABS}
-          active={activeTab}
-          onSelect={setTab}
-          buildInfo={
-            <div className="space-y-0.5">
-              <div>{t("settings.buildInfo")}</div>
-              <div className="text-zinc-400">
-                TMDB · {navigator.language || "en"}
-              </div>
-            </div>
-          }
-        />
+        <SettingsSidebar tabs={TABS} active={activeTab} onSelect={setTab} />
 
         <div className="min-w-0">
           <Suspense fallback={<SettingsTabSkeleton />}>

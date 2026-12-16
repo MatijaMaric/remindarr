@@ -51,5 +51,13 @@ describe("cfEnvToConfigOverrides", () => {
     const overrides = cfEnvToConfigOverrides({});
     expect(overrides.TMDB_API_KEY).toBe("");
     expect(overrides.JOB_QUEUE_BACKEND).toBe("d1");
+    expect(overrides.FALLBACK_COUNTRIES).toEqual([]);
+  });
+
+  it("maps TMDB_FALLBACK_COUNTRIES so Apple TV titles with no HR data fall back on CF", () => {
+    const overrides = cfEnvToConfigOverrides({
+      TMDB_FALLBACK_COUNTRIES: " SI, AT ,",
+    });
+    expect(overrides.FALLBACK_COUNTRIES).toEqual(["SI", "AT"]);
   });
 });

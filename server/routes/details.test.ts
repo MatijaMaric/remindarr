@@ -10,6 +10,7 @@ import {
 import { Hono } from "hono";
 import type { AppEnv } from "../types";
 import { CONFIG } from "../config";
+import { Logger } from "../logger";
 import { setupTestDb, teardownTestDb } from "../test-utils/setup";
 import { upsertTitles } from "../db/repository";
 import * as repository from "../db/repository";
@@ -368,6 +369,36 @@ describe("GET /details/show/:id/season/:season", () => {
     const body = await res.json();
     expect(body.seasons).toEqual([]);
   });
+
+  for (const [reason, level] of [
+    ['TMDB API error 404: {"status_code":34}', "warn"],
+    ["TMDB API error 500: boom", "error"],
+  ] as const) {
+    it(`logs a season fetch failure (${reason.slice(0, 18)}) at ${level}`, async () => {
+      await upsertTitles([
+        makeParsedTitle({
+          id: "tv-555",
+          objectType: "SHOW",
+          title: "Season Show",
+          tmdbId: "555",
+        }),
+      ]);
+      getSpy("fetchSeasonDetails").mockRejectedValueOnce(new Error(reason));
+      const warn = spyOn(Logger.prototype, "warn");
+      const error = spyOn(Logger.prototype, "error");
+      try {
+        const res = await app.request("/details/show/tv-555/season/1");
+        expect(res.status).toBe(200);
+        const logged = (spy: typeof warn) =>
+          spy.mock.calls.some((c) => c[0] === "TMDB season fetch failed");
+        expect(logged(warn)).toBe(level === "warn");
+        expect(logged(error)).toBe(level === "error");
+      } finally {
+        warn.mockRestore();
+        error.mockRestore();
+      }
+    });
+  }
 });
 
 describe("GET /details/show/:id/season/:season/episode/:episode", () => {
@@ -619,16 +650,144 @@ describe("GET /details/person/:personId", () => {
     expect(res.status).toBe(400);
   });
 
-  it("returns stub person when TMDB fetch fails", async () => {
+  it("returns 404 when TMDB has no such person (no made-up stub)", async () => {
     (tmdbClient.fetchPersonDetails as any).mockRejectedValueOnce(
-      new Error("Not found"),
+      new Error('TMDB API error 404: {"status_code":34}'),
     );
-    const res = await app.request("/details/person/999");
-    expect(res.status).toBe(200);
-    const body = await res.json();
-    expect(body.person.id).toBe(999);
-    expect(body.person.name).toBe("Person 999");
-    expect(body.person.combined_credits).toEqual({ cast: [], crew: [] });
+    const warn = spyOn(Logger.prototype, "warn");
+    const error = spyOn(Logger.prototype, "error");
+    try {
+      const res = await app.request("/details/person/999");
+      expect(res.status).toBe(404);
+      const body = await res.json();
+      expect(body.person).toBeUndefined();
+      const logged = (spy: typeof warn) =>
+        spy.mock.calls.some((c) => c[0] === "TMDB person fetch failed");
+      expect(logged(warn)).toBe(true);
+      expect(logged(error)).toBe(false);
+    } finally {
+      warn.mockRestore();
+      error.mockRestore();
+    }
+  });
+
+  it("returns 503 when TMDB fails for any other reason", async () => {
+    (tmdbClient.fetchPersonDetails as any).mockRejectedValueOnce(
+      new Error("TMDB API error 401: invalid key"),
+    );
+    const error = spyOn(Logger.prototype, "error");
+    try {
+      const res = await app.request("/details/person/999");
+      expect(res.status).toBe(503);
+      expect(
+        error.mock.calls.some((c) => c[0] === "TMDB person fetch failed"),
+      ).toBe(true);
+    } finally {
+      error.mockRestore();
+    }
+  });
+
+  it("sends only the fields the page reads, plus episode_count and in_library", async () => {
+    const userId = await repository.createUser("viewer", "hash");
+    await upsertTitles([
+      makeParsedTitle({ id: "tv-2710", objectType: "SHOW", tmdbId: "2710" }),
+    ]);
+    await repository.trackTitle("tv-2710", userId);
+    (tmdbClient.fetchPersonDetails as any).mockResolvedValue({
+      id: 518,
+      name: "Danny DeVito",
+      biography: "Bio",
+      birthday: "1944-11-17",
+      deathday: null,
+      place_of_birth: "Asbury Park",
+      known_for_department: "Acting",
+      profile_path: "/p.jpg",
+      also_known_as: ["Daniel Michael DeVito"],
+      popularity: 9,
+      external_ids: {
+        imdb_id: "nm0000362",
+        twitter_id: "DannyDeVito",
+        freebase_id: "/m/x",
+        wikidata_id: "Q1",
+      },
+      combined_credits: {
+        cast: [
+          {
+            id: 2710,
+            media_type: "tv",
+            name: "It's Always Sunny in Philadelphia",
+            character: "Frank Reynolds",
+            first_air_date: "2005-08-04",
+            poster_path: "/s.jpg",
+            vote_average: 8.5,
+            vote_count: 1465,
+            popularity: 50,
+            episode_count: 180,
+            overview: "long text",
+            backdrop_path: "/b.jpg",
+            genre_ids: [35],
+            credit_id: "abc",
+          },
+        ],
+        crew: [
+          {
+            id: 9,
+            media_type: "movie",
+            title: "Matilda",
+            job: "Director",
+            department: "Directing",
+            release_date: "1996-08-02",
+            poster_path: null,
+            vote_average: 7,
+            vote_count: 4000,
+            popularity: 20,
+            overview: "long text",
+          },
+        ],
+      },
+    });
+    const authed = new Hono<AppEnv>();
+    authed.use("*", async (c, next) => {
+      c.set("user", { id: userId } as any);
+      await next();
+    });
+    authed.route("/details", detailsApp);
+
+    const body = await (await authed.request("/details/person/518")).json();
+    expect(body.person.also_known_as).toBeUndefined();
+    expect(body.person.external_ids).toEqual({
+      imdb_id: "nm0000362",
+      instagram_id: null,
+      twitter_id: "DannyDeVito",
+      facebook_id: null,
+    });
+    expect(body.person.combined_credits.cast[0]).toEqual({
+      id: 2710,
+      media_type: "tv",
+      name: "It's Always Sunny in Philadelphia",
+      character: "Frank Reynolds",
+      first_air_date: "2005-08-04",
+      poster_path: "/s.jpg",
+      vote_count: 1465,
+      popularity: 50,
+      episode_count: 180,
+      in_library: true,
+    });
+    expect(body.person.combined_credits.crew[0]).toEqual({
+      id: 9,
+      media_type: "movie",
+      title: "Matilda",
+      job: "Director",
+      release_date: "1996-08-02",
+      poster_path: null,
+      vote_count: 4000,
+      popularity: 20,
+      in_library: false,
+    });
+
+    // Signed out: nothing is in the library.
+    const anon = await (await app.request("/details/person/518")).json();
+    expect(anon.person.combined_credits.cast[0].in_library).toBe(false);
   });
 });
 
@@ -693,5 +852,132 @@ describe("GET /details/collection/:id", () => {
     );
     const res = await app.request("/details/collection/999");
     expect(res.status).toBe(404);
+  });
+});
+
+describe("GET /details — payload trimmed to what the pages render (#1405)", () => {
+  it("movie: keeps only the configured country's providers, its release dates (+US), and directors/writers", async () => {
+    await upsertTitles([
+      makeParsedTitle({ id: "movie-603", title: "Trim Movie", tmdbId: "603" }),
+    ]);
+    const c = CONFIG.COUNTRY;
+    const other = c === "DE" ? "FR" : "DE";
+    (tmdbClient.fetchMovieFullDetails as any).mockResolvedValueOnce({
+      id: 603,
+      title: "Trim Movie",
+      credits: {
+        cast: [{ id: 1, name: "Lead", character: "K", profile_path: null }],
+        crew: [
+          { id: 2, name: "Dir", job: "Director", department: "Directing" },
+          { id: 3, name: "Writer", job: "Screenplay", department: "Writing" },
+          { id: 4, name: "Grip", job: "Key Grip", department: "Crew" },
+        ],
+      },
+      release_dates: {
+        results: [
+          { iso_3166_1: c, release_dates: [] },
+          { iso_3166_1: "US", release_dates: [] },
+          { iso_3166_1: other, release_dates: [] },
+        ],
+      },
+      "watch/providers": {
+        results: {
+          [c]: { link: "https://example.test/here", flatrate: [] },
+          [other]: { link: "https://example.test/there", flatrate: [] },
+        },
+      },
+    });
+
+    const body = await (await app.request("/details/movie/movie-603")).json();
+    expect(Object.keys(body.tmdb["watch/providers"].results)).toEqual([c]);
+    expect(
+      body.tmdb.release_dates.results.map((r: any) => r.iso_3166_1).sort(),
+    ).toEqual([...new Set([c, "US"])].sort());
+    expect(body.tmdb.credits.crew.map((m: any) => m.name)).toEqual([
+      "Dir",
+      "Writer",
+    ]);
+    expect(body.tmdb.credits.cast).toHaveLength(1);
+  });
+
+  it("show: keeps only the configured country's providers", async () => {
+    await upsertTitles([
+      makeParsedTitle({ id: "tv-82452", objectType: "SHOW", tmdbId: "82452" }),
+    ]);
+    const c = CONFIG.COUNTRY;
+    (tmdbClient.fetchShowFullDetails as any).mockResolvedValueOnce({
+      id: 82452,
+      name: "Trim Show",
+      "watch/providers": {
+        results: { [c]: { link: "here" }, ZZ: { link: "there" } },
+      },
+    });
+    const body = await (await app.request("/details/show/tv-82452")).json();
+    expect(Object.keys(body.tmdb["watch/providers"].results)).toEqual([c]);
+  });
+
+  it("season: drops per-episode guest stars and crew", async () => {
+    await upsertTitles([
+      makeParsedTitle({ id: "tv-777", objectType: "SHOW", tmdbId: "777" }),
+    ]);
+    getSpy("fetchSeasonDetails").mockResolvedValueOnce({
+      id: 1,
+      season_number: 1,
+      credits: { cast: [{ id: 5, name: "Regular" }], crew: [] },
+      episodes: [
+        {
+          id: 1,
+          name: "Pilot",
+          overview: "",
+          season_number: 1,
+          episode_number: 1,
+          runtime: 50,
+          air_date: "2024-01-01",
+          still_path: null,
+          guest_stars: [{ id: 9, name: "Guest" }],
+          crew: [{ id: 10, name: "Director", job: "Director" }],
+        },
+      ],
+    });
+    const body = await (
+      await app.request("/details/show/tv-777/season/1")
+    ).json();
+    expect(body.tmdb.episodes[0].name).toBe("Pilot");
+    expect(body.tmdb.episodes[0].guest_stars).toEqual([]);
+    expect(body.tmdb.episodes[0].crew).toEqual([]);
+    expect(body.tmdb.credits.cast).toHaveLength(1);
+  });
+});
+
+describe("GET /details — is_pinned (#1405)", () => {
+  function authedApp(userId: string) {
+    const authed = new Hono<AppEnv>();
+    authed.use("*", async (c, next) => {
+      c.set("user", { id: userId } as any);
+      await next();
+    });
+    authed.route("/details", detailsApp);
+    return authed;
+  }
+
+  it("reports the signed-in user's pin on movies and shows", async () => {
+    const userId = await repository.createUser("pinner", "hash");
+    await upsertTitles([
+      makeParsedTitle({ id: "movie-1", tmdbId: "1" }),
+      makeParsedTitle({ id: "tv-2", objectType: "SHOW", tmdbId: "2" }),
+    ]);
+    await repository.pinTitle(userId, "movie-1");
+
+    const authed = authedApp(userId);
+    const movie = await (await authed.request("/details/movie/movie-1")).json();
+    expect(movie.title.is_pinned).toBe(true);
+    const show = await (await authed.request("/details/show/tv-2")).json();
+    expect(show.title.is_pinned).toBe(false);
+  });
+
+  it("omits is_pinned when signed out", async () => {
+    await upsertTitles([makeParsedTitle({ id: "movie-1", tmdbId: "1" })]);
+    const body = await (await app.request("/details/movie/movie-1")).json();
+    expect(body.title.is_pinned).toBeUndefined();
   });
 });

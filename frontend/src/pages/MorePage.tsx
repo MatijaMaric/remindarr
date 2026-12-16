@@ -1,12 +1,14 @@
 import { Link, Navigate, useNavigate } from "react-router";
+import { useTranslation } from "react-i18next";
 import { Card } from "../components/ui/card";
+import UnreadBadge from "../components/UnreadBadge";
 import {
   ChevronRight,
   Clapperboard,
+  LayoutDashboard,
   Sparkles,
   PartyPopper,
   BarChart2,
-  User,
   Settings,
   LogOut,
   Shield,
@@ -14,6 +16,8 @@ import {
 } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import { useIsMobile } from "../hooks/useIsMobile";
+import { useUnreadRecommendationCount } from "../hooks/useUnreadRecommendationCount";
+import { HOME_DASHBOARD_STATE } from "../lib/homeView";
 
 function MoreGroup({
   label,
@@ -24,7 +28,9 @@ function MoreGroup({
 }) {
   return (
     <div className="mb-4">
-      <div className="px-5 pb-2 text-xs text-zinc-400 font-medium">{label}</div>
+      <div className="px-5 pb-2 text-xs text-muted-foreground font-medium">
+        {label}
+      </div>
       <Card radius="2xl" padding="none" className="mx-4 overflow-hidden">
         {children}
       </Card>
@@ -37,6 +43,8 @@ function MoreRow({
   label,
   sub,
   to,
+  state,
+  badge,
   onClick,
   danger,
   isLast,
@@ -45,35 +53,44 @@ function MoreRow({
   label: string;
   sub?: string;
   to?: string;
+  state?: unknown;
+  badge?: React.ReactNode;
   onClick?: () => void;
   danger?: boolean;
   isLast?: boolean;
 }) {
   const inner = (
     <div
-      className={`flex items-center gap-3 px-4 py-3.5 ${!isLast ? "border-b border-white/[0.04]" : ""}`}
+      className={`flex items-center gap-3 px-4 py-3.5 ${!isLast ? "border-b border-border" : ""}`}
     >
-      <div className="w-8 h-8 rounded-lg bg-white/[0.06] flex items-center justify-center shrink-0 text-zinc-400">
+      <div className="w-8 h-8 rounded-md bg-accent flex items-center justify-center shrink-0 text-muted-foreground">
         {icon}
       </div>
       <div className="flex-1 min-w-0">
         <div
-          className={`text-sm font-medium ${danger ? "text-red-400" : "text-zinc-100"}`}
+          className={`text-sm font-medium ${danger ? "text-destructive" : "text-foreground"}`}
         >
           {label}
         </div>
         {sub && (
-          <div className="font-mono text-[11px] text-zinc-400 mt-0.5">
+          <div className="font-mono text-[11px] text-muted-foreground mt-0.5">
             {sub}
           </div>
         )}
       </div>
-      {!danger && <ChevronRight size={16} className="text-zinc-600 shrink-0" />}
+      {badge}
+      {!danger && (
+        <ChevronRight size={16} className="text-muted-foreground shrink-0" />
+      )}
     </div>
   );
 
   if (to) {
-    return <Link to={to}>{inner}</Link>;
+    return (
+      <Link to={to} state={state}>
+        {inner}
+      </Link>
+    );
   }
   return (
     <button
@@ -88,11 +105,16 @@ function MoreRow({
 
 export default function MorePage() {
   const { user, logout } = useAuth();
+  const { t } = useTranslation();
   const navigate = useNavigate();
-  const isMobile = useIsMobile("(max-width: 1279px)");
+  // Same breakpoint as the tab bar (md:hidden): wider screens use the top nav.
+  const hasTabBar = useIsMobile("(max-width: 767px)");
+  // Under 640px the Home tab opens Reels, so More offers the dashboard instead.
+  const homeTabIsReels = useIsMobile();
+  const unreadCount = useUnreadRecommendationCount();
 
   if (!user) return null;
-  if (!isMobile) return <Navigate to="/reels" replace />;
+  if (!hasTabBar) return <Navigate to="/" replace />;
 
   const initials = (user.display_name ?? user.username)
     .split(" ")
@@ -106,93 +128,96 @@ export default function MorePage() {
   };
 
   return (
-    <div className="pb-32 pt-4">
-      <h1 className="sr-only">More</h1>
+    // The shell's <main> already leaves room for the tab bar.
+    <div className="pt-4">
+      <h1 className="sr-only">{t("bottomNav.more")}</h1>
       {/* Profile card */}
       <div className="mx-4 mb-6">
         <Link
           to={`/user/${user.username}`}
-          className="flex items-center gap-3 bg-zinc-900 border border-white/[0.05] rounded-2xl p-4 hover:bg-zinc-900/80 transition-colors"
+          className="flex items-center gap-3 bg-card border border-border rounded-xl p-4 hover:bg-card/80 transition-colors"
         >
-          <div className="w-12 h-12 rounded-full bg-[oklch(0.6_0.1_250)] flex items-center justify-center font-extrabold text-lg text-black shrink-0">
+          <div className="w-12 h-12 rounded-full bg-[oklch(0.6_0.1_250)] flex items-center justify-center font-extrabold text-lg text-primary-foreground shrink-0">
             {initials}
           </div>
           <div className="flex-1 min-w-0">
             <div className="text-[15px] font-bold truncate">
               {user.display_name ?? user.username}
             </div>
-            <div className="font-mono text-[11px] text-zinc-400">
+            <div className="font-mono text-[11px] text-muted-foreground">
               @{user.username}
             </div>
           </div>
-          <ChevronRight size={16} className="text-zinc-600 shrink-0" />
+          <ChevronRight size={16} className="text-muted-foreground shrink-0" />
         </Link>
       </div>
 
-      {/* Discover */}
-      <MoreGroup label="Discover">
-        <MoreRow
-          icon={<Clapperboard size={16} />}
-          label="Reels"
-          sub="Full-screen episodes and movies"
-          to="/reels"
-        />
+      <MoreGroup label={t("more.discover")}>
+        {homeTabIsReels ? (
+          <MoreRow
+            icon={<LayoutDashboard size={16} />}
+            label={t("more.dashboard")}
+            sub={t("more.dashboardSub")}
+            to="/"
+            state={HOME_DASHBOARD_STATE}
+          />
+        ) : (
+          <MoreRow
+            icon={<Clapperboard size={16} />}
+            label={t("home.reels")}
+            sub={t("more.reelsSub")}
+            to="/reels"
+          />
+        )}
         <MoreRow
           icon={<Sparkles size={16} />}
-          label="Discovery"
-          sub="Recommendations and suggestions for you"
+          label={t("nav.discovery")}
+          sub={t("more.discoverySub")}
           to="/discovery"
+          badge={<UnreadBadge count={unreadCount} className="shrink-0" />}
         />
         <MoreRow
           icon={<BarChart2 size={16} />}
-          label="Stats"
-          sub="Your watch history"
+          label={t("nav.stats")}
+          sub={t("more.statsSub")}
           to="/tracked?view=stats"
         />
         <MoreRow
           icon={<PartyPopper size={16} />}
-          label="Year in Review"
-          sub="Your annual Wrapped"
+          label={t("nav.wrapped")}
+          sub={t("more.wrappedSub")}
           to="/wrapped"
           isLast
         />
       </MoreGroup>
 
-      {/* Account */}
-      <MoreGroup label="Account">
-        <MoreRow
-          icon={<User size={16} />}
-          label="Profile"
-          to={`/user/${user.username}`}
-        />
+      <MoreGroup label={t("more.account")}>
         <MoreRow
           icon={<Settings size={16} />}
-          label="Settings"
+          label={t("nav.settings")}
           to="/settings"
           isLast
         />
       </MoreGroup>
 
-      {/* Legal */}
-      <MoreGroup label="Legal">
+      <MoreGroup label={t("legal.kicker")}>
         <MoreRow
           icon={<Shield size={16} />}
-          label="Privacy Policy"
+          label={t("privacy.title")}
           to="/privacy"
         />
         <MoreRow
           icon={<FileText size={16} />}
-          label="Terms of Service"
+          label={t("terms.title")}
           to="/terms"
           isLast
         />
       </MoreGroup>
 
-      {/* Session */}
-      <MoreGroup label="Session">
+      <MoreGroup label={t("more.session")}>
         <MoreRow
           icon={<LogOut size={16} />}
-          label="Sign out"
+          label={t("nav.logout")}
           onClick={handleLogout}
           danger
           isLast
