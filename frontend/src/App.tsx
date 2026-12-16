@@ -106,7 +106,7 @@ export default function App() {
   const { t } = useTranslation();
   const isReelsPage = location.pathname === "/reels";
   const isKioskPage = location.pathname.startsWith("/kiosk/");
-  usePushSubscriptionSync();
+  usePushSubscriptionSync(!!user);
   const unreadCount = useUnreadRecommendationCount();
 
   const { theme } = useTheme();

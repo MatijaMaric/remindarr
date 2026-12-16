@@ -478,7 +478,7 @@ it("waits for automatic renewal and reconciles its destination before enabling",
     },
   });
   function PromptWithSync() {
-    usePushSubscriptionSync();
+    usePushSubscriptionSync(true);
     return <NotificationPrompt />;
   }
   const view = render(<PromptWithSync />, { wrapper: Wrapper });
