@@ -95,6 +95,24 @@ describe("NotificationsTab", () => {
   });
 });
 
+describe("Notifiers load failure", () => {
+  it("shows an error with Retry instead of the empty state, and retries", async () => {
+    const getNotifiers = api.getNotifiers as any;
+    getNotifiers.mockRejectedValueOnce(new Error("boom"));
+    const client = newTestClient();
+    render(<NotificationsTab />, { wrapper: wrapper(client) });
+
+    const retry = await screen.findByRole("button", { name: "Retry" });
+    expect(screen.queryByText("No notifiers configured.")).toBeNull();
+
+    fireEvent.click(retry);
+    await waitFor(() => {
+      expect(screen.getByText("No notifiers configured.")).toBeDefined();
+    });
+    expect(getNotifiers).toHaveBeenCalledTimes(2);
+  });
+});
+
 describe("Push notifications card (#1415)", () => {
   const hadNotification = "Notification" in globalThis;
   beforeEach(() => {
