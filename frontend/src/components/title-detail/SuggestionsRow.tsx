@@ -54,7 +54,7 @@ function SuggestionsRowInner({ titleId, type }: SuggestionsRowProps) {
                   />
                 ) : (
                   <div className="w-full h-full flex items-center justify-center text-muted-foreground text-xs">
-                    N/A
+                    {t("titleDetail.noImage")}
                   </div>
                 )}
               </div>

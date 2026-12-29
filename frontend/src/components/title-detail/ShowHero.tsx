@@ -15,7 +15,7 @@ import {
   backdropUrl as mkBackdropUrl,
   posterUrl as mkPosterUrl,
 } from "../../lib/tmdb-images";
-import { getCertification } from "./utils";
+import { formatRuntime, getCertification } from "./utils";
 import { formatEta } from "../../pages/StatsPage";
 import TrailerEmbed, { hasTrailer } from "./TrailerEmbed";
 
@@ -63,7 +63,9 @@ export default function ShowHero({ title, tmdb, country }: ShowHeroProps) {
       >
         <path d="M3 3.5A1.5 1.5 0 0 1 4.5 2h7A1.5 1.5 0 0 1 13 3.5v9A1.5 1.5 0 0 1 11.5 14h-7A1.5 1.5 0 0 1 3 12.5v-9ZM6 5.5v5l4.5-2.5L6 5.5Z" />
       </svg>
-      {showTrailer ? "Hide Trailer" : "Watch Trailer"}
+      {showTrailer
+        ? t("titleDetail.trailer.hide")
+        : t("titleDetail.trailer.watch")}
     </button>
   );
 
@@ -109,7 +111,7 @@ export default function ShowHero({ title, tmdb, country }: ShowHeroProps) {
             </div>
             <div className="flex-1 min-w-0 pb-1">
               <div className="text-xs text-foreground-secondary font-medium mb-1">
-                SHOW ·{" "}
+                <span className="uppercase">{t("calendar.show")}</span> ·{" "}
                 {title.release_year ?? tmdb?.first_air_date?.slice(0, 4) ?? ""}
                 {title.offers[0]?.provider_name
                   ? ` · ${title.offers[0].provider_name}`
@@ -166,7 +168,7 @@ export default function ShowHero({ title, tmdb, country }: ShowHeroProps) {
         )}
         {title.next_episode_air_date && (
           <div className="flex items-center justify-center gap-2 text-xs text-muted-foreground">
-            <span>Next episode</span>
+            <span>{t("titleDetail.nextEpisode")}</span>
             <EpisodeCountdown airDate={title.next_episode_air_date} />
           </div>
         )}
@@ -218,7 +220,7 @@ export default function ShowHero({ title, tmdb, country }: ShowHeroProps) {
               </p>
             )}
             <Kicker className="mb-2">
-              TV Show
+              {t("titleDetail.tvShow")}
               {title.offers[0]?.provider_name
                 ? ` · ${title.offers[0].provider_name}`
                 : ""}
@@ -235,7 +237,7 @@ export default function ShowHero({ title, tmdb, country }: ShowHeroProps) {
 
           <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
             <span className="bg-primary text-primary-foreground text-xs font-bold px-1.5 py-0.5 rounded-sm">
-              TV
+              {t("titleCard.tv")}
             </span>
             {tmdb?.first_air_date && (
               <span>{tmdb.first_air_date.slice(0, 4)}</span>
@@ -248,7 +250,11 @@ export default function ShowHero({ title, tmdb, country }: ShowHeroProps) {
             {tmdb?.episode_run_time?.[0] && (
               <>
                 <span className="text-muted-foreground">·</span>
-                <span>{tmdb.episode_run_time[0]}m/ep</span>
+                <span>
+                  {t("titleDetail.runtimePerEpisode", {
+                    runtime: formatRuntime(tmdb.episode_run_time[0]),
+                  })}
+                </span>
               </>
             )}
             {certification && (
@@ -262,18 +268,23 @@ export default function ShowHero({ title, tmdb, country }: ShowHeroProps) {
             {tmdb?.status && (
               <>
                 <span className="text-muted-foreground">·</span>
-                <span>{tmdb.status}</span>
+                <span>
+                  {t(`titleDetail.status.${tmdb.status}`, tmdb.status)}
+                </span>
               </>
             )}
             {tmdb && (
               <>
                 <span className="text-muted-foreground">·</span>
                 <span>
-                  {tmdb.number_of_seasons} season
-                  {tmdb.number_of_seasons !== 1 ? "s" : ""}
+                  {t("titleDetail.seasonCount", {
+                    count: tmdb.number_of_seasons,
+                  })}
                 </span>
                 <span className="text-muted-foreground">·</span>
-                <span>{tmdb.number_of_episodes} episodes</span>
+                <span>
+                  {t("season.episodeCount", { count: tmdb.number_of_episodes })}
+                </span>
               </>
             )}
           </div>
@@ -323,7 +334,7 @@ export default function ShowHero({ title, tmdb, country }: ShowHeroProps) {
           )}
           {title.next_episode_air_date && (
             <div className="flex items-center gap-2 text-xs text-muted-foreground">
-              <span>Next episode</span>
+              <span>{t("titleDetail.nextEpisode")}</span>
               <EpisodeCountdown airDate={title.next_episode_air_date} />
             </div>
           )}

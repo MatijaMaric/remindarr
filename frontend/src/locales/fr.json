@@ -1086,9 +1086,88 @@
   "titleDetail": {
     "watchHistory": {
       "loadMore": "Charger plus →",
-      "loading": "Chargement…"
+      "loading": "Chargement…",
+      "title": "Historique de visionnage",
+      "playCount": "Vu {{count}} fois"
     },
-    "finishIn": "Terminé dans {{eta}} à votre rythme actuel"
+    "finishIn": "Terminé dans {{eta}} à votre rythme actuel",
+    "notFound": "Titre introuvable",
+    "loadFailed": "Impossible de charger ce titre.",
+    "breadcrumb": "Fil d'Ariane",
+    "tvShow": "Série TV",
+    "airingNow": "EN DIFFUSION",
+    "nextEpisode": "Prochain épisode",
+    "runtimePerEpisode": "{{runtime}}/ép.",
+    "avgRuntime": "Durée moyenne",
+    "statusLabel": "Statut",
+    "status": {
+      "Rumored": "Rumeur",
+      "Planned": "Prévu",
+      "Pilot": "Pilote",
+      "In Production": "En production",
+      "Post Production": "Postproduction",
+      "Released": "Sorti",
+      "Returning Series": "En cours",
+      "Ended": "Terminée",
+      "Canceled": "Annulé"
+    },
+    "seasons": "Saisons",
+    "seasonCount_one": "{{count}} saison",
+    "seasonCount_many": "{{count}} saisons",
+    "seasonCount_other": "{{count}} saisons",
+    "networksMore": "+{{count}} de plus",
+    "networksLess": "Afficher moins",
+    "yourRating": "Votre note",
+    "createdBy": "Créée par",
+    "creator": "Création",
+    "trailer": {
+      "title": "Bande-annonce",
+      "watch": "Voir la bande-annonce",
+      "hide": "Masquer la bande-annonce",
+      "play": "Lire la bande-annonce",
+      "thumbnail": "Miniature de la bande-annonce"
+    },
+    "releaseDates": {
+      "title": "Dates de sortie ({{country}})",
+      "type": "Type",
+      "date": "Date",
+      "certification": "Classification",
+      "note": "Remarque",
+      "types": {
+        "1": "Avant-première",
+        "2": "Cinéma (sortie limitée)",
+        "3": "Cinéma",
+        "4": "Numérique",
+        "5": "Support physique",
+        "6": "TV"
+      }
+    },
+    "whereToWatch": "Où regarder",
+    "offers": {
+      "FLATRATE": "Streaming",
+      "FREE": "Gratuit",
+      "ADS": "Avec pub",
+      "RENT": "Louer",
+      "BUY": "Acheter"
+    },
+    "noImage": "N/D",
+    "details": "Détails",
+    "type": "Type",
+    "showType": {
+      "Scripted": "Fiction",
+      "Miniseries": "Mini-série",
+      "Documentary": "Documentaire",
+      "Reality": "Téléréalité",
+      "Talk Show": "Talk-show",
+      "News": "Actualités",
+      "Video": "Vidéo"
+    },
+    "originalLanguage": "Langue originale",
+    "country": "Pays",
+    "languages": "Langues",
+    "budget": "Budget",
+    "revenue": "Recettes",
+    "production": "Production"
   },
   "suggestions": {
     "alsoLike": "Vous aimerez aussi",

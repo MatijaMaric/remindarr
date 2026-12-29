@@ -86,7 +86,7 @@ export default function MovieHero({
               </p>
             )}
             <Kicker className="mb-2">
-              Movie
+              {t("calendar.movie")}
               {title.offers[0]?.provider_name
                 ? ` · ${title.offers[0].provider_name}`
                 : ""}
@@ -122,7 +122,9 @@ export default function MovieHero({
             {tmdb?.status && (
               <>
                 <span className="text-muted-foreground">·</span>
-                <span>{tmdb.status}</span>
+                <span>
+                  {t(`titleDetail.status.${tmdb.status}`, tmdb.status)}
+                </span>
               </>
             )}
           </div>
@@ -178,7 +180,9 @@ export default function MovieHero({
                 >
                   <path d="M3 3.5A1.5 1.5 0 0 1 4.5 2h7A1.5 1.5 0 0 1 13 3.5v9A1.5 1.5 0 0 1 11.5 14h-7A1.5 1.5 0 0 1 3 12.5v-9ZM6 5.5v5l4.5-2.5L6 5.5Z" />
                 </svg>
-                {showTrailer ? "Hide Trailer" : "Watch Trailer"}
+                {showTrailer
+                  ? t("titleDetail.trailer.hide")
+                  : t("titleDetail.trailer.watch")}
               </button>
             )}
           </div>

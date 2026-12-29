@@ -1,6 +1,7 @@
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router";
+import { useTranslation } from "react-i18next";
 import * as api from "../../api";
 import { posterUrl } from "../../lib/tmdb-images";
 import ScrollableRow from "../ScrollableRow";
@@ -19,6 +20,7 @@ function CollectionRowInner({
   collectionName,
   currentTitleId,
 }: CollectionRowProps) {
+  const { t } = useTranslation();
   const { data, isLoading } = useQuery({
     queryKey: ["collection", collectionId],
     queryFn: ({ signal }) => api.getCollection(collectionId, signal),
@@ -73,7 +75,7 @@ function CollectionRowInner({
                     />
                   ) : (
                     <div className="w-full h-full flex items-center justify-center text-muted-foreground text-xs">
-                      N/A
+                      {t("titleDetail.noImage")}
                     </div>
                   )}
                 </div>

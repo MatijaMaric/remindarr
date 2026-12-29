@@ -1066,9 +1066,87 @@
   "titleDetail": {
     "watchHistory": {
       "loadMore": "Load more →",
-      "loading": "Loading…"
+      "loading": "Loading…",
+      "title": "Watch history",
+      "playCount": "Watched {{count}}x"
     },
-    "finishIn": "Finish in {{eta}} at your current pace"
+    "finishIn": "Finish in {{eta}} at your current pace",
+    "notFound": "Title not found",
+    "loadFailed": "Couldn't load this title.",
+    "breadcrumb": "breadcrumb",
+    "tvShow": "TV Show",
+    "airingNow": "AIRING NOW",
+    "nextEpisode": "Next episode",
+    "runtimePerEpisode": "{{runtime}}/ep",
+    "avgRuntime": "Avg runtime",
+    "statusLabel": "Status",
+    "status": {
+      "Rumored": "Rumored",
+      "Planned": "Planned",
+      "Pilot": "Pilot",
+      "In Production": "In Production",
+      "Post Production": "Post Production",
+      "Released": "Released",
+      "Returning Series": "Returning Series",
+      "Ended": "Ended",
+      "Canceled": "Canceled"
+    },
+    "seasons": "Seasons",
+    "seasonCount_one": "{{count}} season",
+    "seasonCount_other": "{{count}} seasons",
+    "networksMore": "+{{count}} more",
+    "networksLess": "Show less",
+    "yourRating": "Your rating",
+    "createdBy": "Created By",
+    "creator": "Creator",
+    "trailer": {
+      "title": "Trailer",
+      "watch": "Watch Trailer",
+      "hide": "Hide Trailer",
+      "play": "Play trailer",
+      "thumbnail": "Trailer thumbnail"
+    },
+    "releaseDates": {
+      "title": "Release Dates ({{country}})",
+      "type": "Type",
+      "date": "Date",
+      "certification": "Certification",
+      "note": "Note",
+      "types": {
+        "1": "Premiere",
+        "2": "Theatrical (Limited)",
+        "3": "Theatrical",
+        "4": "Digital",
+        "5": "Physical",
+        "6": "TV"
+      }
+    },
+    "whereToWatch": "Where to Watch",
+    "offers": {
+      "FLATRATE": "Stream",
+      "FREE": "Free",
+      "ADS": "Ads",
+      "RENT": "Rent",
+      "BUY": "Buy"
+    },
+    "noImage": "N/A",
+    "details": "Details",
+    "type": "Type",
+    "showType": {
+      "Scripted": "Scripted",
+      "Miniseries": "Miniseries",
+      "Documentary": "Documentary",
+      "Reality": "Reality",
+      "Talk Show": "Talk Show",
+      "News": "News",
+      "Video": "Video"
+    },
+    "originalLanguage": "Original Language",
+    "country": "Country",
+    "languages": "Languages",
+    "budget": "Budget",
+    "revenue": "Revenue",
+    "production": "Production"
   },
   "suggestions": {
     "alsoLike": "You might also like",
