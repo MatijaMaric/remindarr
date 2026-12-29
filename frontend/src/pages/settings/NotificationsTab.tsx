@@ -57,6 +57,7 @@ const PROVIDER_META: Record<
   ntfy: { label: "ntfy", icon: "◉", color: "oklch(0.72 0.17 25)" },
   gotify: { label: "Gotify", icon: "G", color: "oklch(0.72 0.15 85)" },
   webhook: { label: "Webhook", icon: "W", color: "oklch(0.7 0.06 200)" },
+  apprise: { label: "Apprise", icon: "A", color: "oklch(0.7 0.14 155)" },
 };
 
 /** Weekday name in the UI language; 0 = Sunday, as stored by the API. */
@@ -477,6 +478,9 @@ function NotificationsSection() {
   const [formSecret, setFormSecret] = useState("");
   const [formBotToken, setFormBotToken] = useState("");
   const [formChatId, setFormChatId] = useState("");
+  const [formKey, setFormKey] = useState("");
+  const [formTags, setFormTags] = useState("");
+  const [formUrls, setFormUrls] = useState("");
   const [formTime, setFormTime] = useState("09:00");
   const [formTimezone, setFormTimezone] = useState(USER_TIMEZONE);
   const [formDigestMode, setFormDigestMode] = useState<
@@ -528,6 +532,9 @@ function NotificationsSection() {
     setFormSecret("");
     setFormBotToken("");
     setFormChatId("");
+    setFormKey("");
+    setFormTags("");
+    setFormUrls("");
     setFormTime("09:00");
     setFormTimezone(USER_TIMEZONE);
     setFormDigestMode("daily");
@@ -550,6 +557,9 @@ function NotificationsSection() {
     setFormSecret(n.config.secret || "");
     setFormBotToken(n.config.botToken || "");
     setFormChatId(n.config.chatId || "");
+    setFormKey(n.config.key || "");
+    setFormTags(n.config.tags || "");
+    setFormUrls(n.config.urls || "");
     setFormTime(n.notify_time);
     setFormTimezone(n.timezone);
     setFormDigestMode(
@@ -598,6 +608,14 @@ function NotificationsSection() {
     } else if (formProvider === "gotify") {
       config.url = formUrl;
       config.token = formToken;
+    } else if (formProvider === "apprise") {
+      config.url = formUrl;
+      if (formKey) {
+        config.key = formKey;
+        if (formTags) config.tags = formTags;
+      } else {
+        config.urls = formUrls;
+      }
     }
 
     const digestModeValue = formDigestMode === "daily" ? null : formDigestMode;
@@ -956,12 +974,13 @@ function NotificationsSection() {
 
               {(formProvider === "ntfy" ||
                 formProvider === "webhook" ||
-                formProvider === "gotify") && (
+                formProvider === "gotify" ||
+                formProvider === "apprise") && (
                 <SFormRow
                   label={
                     formProvider === "ntfy"
                       ? t("settings.notifiers.topicUrl")
-                      : formProvider === "gotify"
+                      : formProvider === "gotify" || formProvider === "apprise"
                         ? t("settings.notifiers.serverUrl")
                         : t("settings.notifiers.webhookUrl")
                   }
@@ -977,7 +996,9 @@ function NotificationsSection() {
                         ? "https://ntfy.sh/my-topic"
                         : formProvider === "gotify"
                           ? "https://gotify.example.com"
-                          : "https://your-server.com/hook"
+                          : formProvider === "apprise"
+                            ? "https://apprise.example.com"
+                            : "https://your-server.com/hook"
                     }
                     mono
                     required
@@ -1030,6 +1051,51 @@ function NotificationsSection() {
                     )}
                   />
                 </SFormRow>
+              )}
+
+              {formProvider === "apprise" && (
+                <>
+                  <SFormRow
+                    label={t("settings.notifiers.appriseKey")}
+                    hint={<span>{t("settings.notifiers.appriseKeyHint")}</span>}
+                  >
+                    <SInput
+                      type="password"
+                      value={formKey}
+                      onChange={setFormKey}
+                      required={!formUrls}
+                    />
+                  </SFormRow>
+                  <SFormRow
+                    label={t("settings.notifiers.appriseTags")}
+                    hint={<span>{t("common.optional")}</span>}
+                  >
+                    <SInput
+                      value={formTags}
+                      onChange={setFormTags}
+                      placeholder={t(
+                        "settings.notifiers.appriseTagsPlaceholder",
+                      )}
+                      disabled={!formKey}
+                    />
+                  </SFormRow>
+                  <SFormRow
+                    label={t("settings.notifiers.appriseUrls")}
+                    hint={
+                      <span>{t("settings.notifiers.appriseUrlsHint")}</span>
+                    }
+                    className="sm:col-span-2"
+                  >
+                    <SInput
+                      type="password"
+                      value={formUrls}
+                      onChange={setFormUrls}
+                      placeholder="mailto://user:password@example.com"
+                      disabled={!!formKey}
+                      required={!formKey}
+                    />
+                  </SFormRow>
+                </>
               )}
 
               {formProvider === "telegram" && (

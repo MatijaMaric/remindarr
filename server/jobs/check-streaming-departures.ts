@@ -13,6 +13,7 @@ import {
   markStreamingDelivered,
 } from "../db/repository";
 import { getProvider } from "../notifications/registry";
+import { PartialDeliveryError } from "../notifications/types";
 import { getUserLocales } from "../notifications/user-locale";
 
 const log = logger.child({ module: "check-streaming-departures" });
@@ -242,7 +243,17 @@ export async function checkStreamingDepartures(
                 leavingAt,
               });
             } catch (err) {
-              allDelivered = false;
+              // A partial delivery is over too: do not alert the rest again.
+              if (err instanceof PartialDeliveryError) {
+                await markStreamingDelivered(
+                  notifier.id,
+                  titleId,
+                  pid,
+                  "departure",
+                );
+              } else {
+                allDelivered = false;
+              }
               const message = err instanceof Error ? err.message : String(err);
               await recordDelivery({
                 notifierId: notifier.id,

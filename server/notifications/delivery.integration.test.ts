@@ -8,7 +8,16 @@ import {
 } from "bun:test";
 import { setupTestDb, teardownTestDb } from "../test-utils/setup";
 import { CONFIG } from "../config";
-import { createNotifier, createUser, getNotifierById } from "../db/repository";
+import {
+  createNotifier,
+  createUser,
+  getNotifierById,
+  getRecentForNotifier,
+} from "../db/repository";
+import {
+  insertPersonCreditAlerts,
+  listPersonCreditAlerts,
+} from "../db/repository/person-follows";
 import * as content from "./content";
 import * as time from "../jobs/time-utils";
 import { registerNotificationJobs } from "../jobs/notifications";
@@ -113,6 +122,77 @@ for (const runtime of ["Bun", "portable"] as const) {
         "Synthetic release",
       );
       expect((await getNotifierById(id, user))?.last_sent_date).toBe(now.date);
+      await run();
+      expect(received).toHaveLength(2);
+    });
+  }
+}
+
+for (const runtime of ["Bun", "portable"] as const) {
+  for (const mode of ["daily", "weekly"] as const) {
+    test(`${runtime} ${mode} delivery logs an Apprise 424, stays enabled and is not retried`, async () => {
+      const now = { time: "09:00", date: "2026-10-03", dayOfWeek: 6 };
+      const clock = spyOn(time, "getCurrentTimeInTimezone").mockReturnValue(
+        now,
+      );
+      spies.push(clock);
+      const payload = {
+        date: now.date,
+        episodes: [],
+        movies: [
+          { title: "Release", releaseYear: 2026, posterUrl: null, offers: [] },
+        ],
+      };
+      spies.push(
+        spyOn(content, "buildNotificationContent").mockResolvedValue(payload),
+        spyOn(content, "buildWeeklyDigestContent").mockResolvedValue(payload),
+      );
+      const user = await createUser("partial_test", "unused-test-hash");
+      const id = await createNotifier(
+        user,
+        "apprise",
+        "Apprise",
+        { url: origin, key: "remindarr" },
+        "09:00",
+        "Pacific/Auckland",
+        mode,
+        6,
+      );
+      await insertPersonCreditAlerts(
+        [id],
+        [
+          {
+            personId: 31,
+            creditKey: "movie:2",
+            personName: "Tom Hanks",
+            title: "Upcoming",
+            role: "Captain",
+            releaseDate: "2099-01-01",
+            posterPath: null,
+          },
+        ],
+      );
+      await registerNotificationJobs();
+      const run = () =>
+        runtime === "Bun"
+          ? getHandler("send-notifications")!({} as never)
+          : handlers["send-notifications"](null);
+
+      status = 424;
+      await run();
+      await run();
+      expect(received.map((r) => r.path)).toEqual(["/notify/remindarr"]);
+      const notifier = await getNotifierById(id, user);
+      expect(notifier?.enabled).toBe(true);
+      expect(notifier?.last_sent_date).toBe(now.date);
+      expect(await listPersonCreditAlerts(id)).toEqual([]);
+      const log = await getRecentForNotifier(id);
+      expect(log).toHaveLength(1);
+      expect(log[0].status).toBe("failure");
+      expect(log[0].errorMessage).toContain("424");
+
+      // The next digest goes out as usual.
+      clock.mockReturnValue({ ...now, date: "2026-10-10" });
       await run();
       expect(received).toHaveLength(2);
     });

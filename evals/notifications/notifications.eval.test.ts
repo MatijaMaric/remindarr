@@ -14,6 +14,7 @@ import { describe, it, expect, beforeEach, afterEach, spyOn } from "bun:test";
 import { DiscordProvider } from "../../server/notifications/discord";
 import { TelegramProvider } from "../../server/notifications/telegram";
 import { GotifyProvider } from "../../server/notifications/gotify";
+import { AppriseProvider } from "../../server/notifications/apprise";
 import { NtfyProvider } from "../../server/notifications/ntfy";
 import { WebhookProvider } from "../../server/notifications/webhook";
 import type {
@@ -89,6 +90,7 @@ const configs = {
   discord: { webhookUrl: "https://discord.com/api/webhooks/123456789/abcdef" },
   telegram: { botToken: "123:ABC", chatId: "-100123456" },
   gotify: { serverUrl: "https://gotify.example.com", appToken: "token123" },
+  apprise: { url: "https://apprise.example.com", key: "remindarr" },
   ntfy: { serverUrl: "https://ntfy.example.com", topic: "remindarr" },
   webhook: { url: "https://example.com/webhook" },
 };
@@ -127,6 +129,7 @@ describe("all providers: empty content sends nothing", () => {
     ["discord", new DiscordProvider(), configs.discord],
     ["telegram", new TelegramProvider(), configs.telegram],
     ["gotify", new GotifyProvider(), configs.gotify],
+    ["apprise", new AppriseProvider(), configs.apprise],
     ["ntfy", new NtfyProvider(), configs.ntfy],
     ["webhook", new WebhookProvider(), configs.webhook],
   ];
@@ -188,6 +191,9 @@ describe("validateConfig: all providers reject missing required fields", () => {
   });
   it("gotify rejects empty config", () => {
     expect(new GotifyProvider().validateConfig({}).valid).toBe(false);
+  });
+  it("apprise rejects empty config", () => {
+    expect(new AppriseProvider().validateConfig({}).valid).toBe(false);
   });
   it("ntfy rejects empty config", () => {
     expect(new NtfyProvider().validateConfig({}).valid).toBe(false);

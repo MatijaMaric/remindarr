@@ -217,6 +217,78 @@ function expectDialogClosed() {
   return waitFor(() => expect(findDialog() === null).toBe(true));
 }
 
+describe("Apprise notifier (#1493)", () => {
+  const type = (label: RegExp, value: string) =>
+    fireEvent.change(screen.getByLabelText(label), { target: { value } });
+
+  it("creates with a key and tags, or with service URLs", async () => {
+    (api.getNotifierProviders as any).mockResolvedValue({
+      providers: ["discord", "apprise"],
+    });
+    const create = spyOn(api, "createNotifier").mockResolvedValue({
+      notifier: {},
+    } as any);
+    spies.push(create);
+    render(<NotificationsTab />, { wrapper: wrapper(newTestClient()) });
+
+    async function submit(fields: [RegExp, string][]) {
+      fireEvent.click(await screen.findByText("Add notifier"));
+      fireEvent.click(screen.getByRole("button", { name: "Apprise" }));
+      type(/^Server URL/, "https://apprise.test");
+      for (const [label, value] of fields) type(label, value);
+      fireEvent.submit(screen.getByText("Create notifier").closest("form")!);
+      await screen.findByText("Notifier created");
+      return create.mock.calls.at(-1)![0] as any;
+    }
+
+    expect(
+      await submit([
+        [/^Configuration key/, "my-key"],
+        [/^Tags/, "family"],
+      ]),
+    ).toMatchObject({
+      provider: "apprise",
+      config: { url: "https://apprise.test", key: "my-key", tags: "family" },
+    });
+    expect(
+      (await submit([[/^Service URLs/, "json://localhost"]])).config,
+    ).toEqual({ url: "https://apprise.test", urls: "json://localhost" });
+  });
+
+  it("loads the saved config for editing and can switch to service URLs", async () => {
+    mockDiscordNotifier();
+    (api.getNotifiers as any).mockResolvedValue({
+      notifiers: [
+        {
+          ...DISCORD,
+          provider: "apprise",
+          config: { url: "https://apprise.test", key: "my-key", tags: "all" },
+        },
+      ],
+    });
+    const update = spyOn(api, "updateNotifier").mockResolvedValue({
+      notifier: {},
+    } as any);
+    spies.push(update);
+    render(<NotificationsTab />, { wrapper: wrapper(newTestClient()) });
+
+    fireEvent.click(await screen.findByText("Edit"));
+    const value = (label: RegExp) =>
+      (screen.getByLabelText(label) as HTMLInputElement).value;
+    expect(value(/^Configuration key/)).toBe("my-key");
+    expect(value(/^Tags/)).toBe("all");
+
+    type(/^Configuration key/, "");
+    type(/^Service URLs/, "json://localhost");
+    fireEvent.submit(screen.getByText("Update notifier").closest("form")!);
+    await waitFor(() => expect(update).toHaveBeenCalledTimes(1));
+    expect((update.mock.calls[0][1] as any).config).toEqual({
+      url: "https://apprise.test",
+      urls: "json://localhost",
+    });
+  });
+});
+
 describe("Delete notifier confirmation (#1498)", () => {
   async function openDeleteDialog() {
     mockDiscordNotifier();

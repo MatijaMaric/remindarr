@@ -17,7 +17,10 @@ import { buildNotificationContent } from "../notifications/content";
 import type { NotificationContent } from "../notifications/types";
 import { refreshNotificationSchedule } from "../jobs/schedule";
 import { getVapidPublicKey } from "../notifications/vapid";
-import { PermanentDeliveryError } from "../notifications/types";
+import {
+  PartialDeliveryError,
+  PermanentDeliveryError,
+} from "../notifications/types";
 import Sentry from "../sentry";
 import { ok, err } from "./response";
 import { zValidator } from "../lib/validator";
@@ -386,7 +389,12 @@ app.post("/:id/test", zValidator("param", idParamSchema), async (c) => {
         "Delivery failed. Check the destination, credentials and operator outbound policy.",
       eventKind: "test",
     });
-    if (!(err instanceof PermanentDeliveryError)) {
+    if (
+      !(
+        err instanceof PermanentDeliveryError ||
+        err instanceof PartialDeliveryError
+      )
+    ) {
       Sentry.captureException(err);
     }
     return c.json({

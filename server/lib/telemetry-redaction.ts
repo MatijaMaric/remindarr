@@ -12,8 +12,9 @@ export function redactTelemetryValue(key: string, value: unknown): unknown {
       // Drizzle includes bound values in both its message and stack. Retain the
       // parameterized SQL and stack frames, but never export the parameter dump.
       .replace(/(\nparams: )[^\n]*/g, "$1[redacted]")
+      // Share tokens, kiosk tokens and Apprise configuration keys (/notify/<key>).
       .replace(
-        /(\/(?:api\/)?(?:share\/(?:watchlist|wrapped)|kiosk)\/)(?!:)[^/?#\s"'<>]+/gi,
+        /(\/(?:api\/)?(?:share\/(?:watchlist|wrapped)|kiosk|notify)\/)(?!:)[^/?#\s"'<>]+/gi,
         "$1[redacted]",
       )
       .replace(

@@ -75,6 +75,18 @@ export class PermanentDeliveryError extends Error {
   }
 }
 
+/**
+ * The channel fans out and at least one of its services failed, while others
+ * may have been notified. Record the failure, but treat the attempt as over:
+ * a retry would notify the working services again.
+ */
+export class PartialDeliveryError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "PartialDeliveryError";
+  }
+}
+
 // 401/403: credentials revoked or bot blocked; 404/410: webhook/topic deleted.
 const PERMANENT_STATUSES = new Set([401, 403, 404, 410]);
 

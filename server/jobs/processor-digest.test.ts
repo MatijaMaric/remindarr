@@ -20,7 +20,10 @@ import {
 import * as timeUtils from "./time-utils";
 import * as registry from "../notifications/registry";
 import * as content from "../notifications/content";
-import { PermanentDeliveryError } from "../notifications/types";
+import {
+  PartialDeliveryError,
+  PermanentDeliveryError,
+} from "../notifications/types";
 import { handlers, processPendingJobs } from "./processor";
 import { checkStreamingAlerts } from "./check-streaming-alerts";
 import {
@@ -66,6 +69,16 @@ afterEach(() => {
   spies.forEach((spy) => spy.mockRestore());
   spies = [];
   teardownTestDb();
+});
+
+it("does not resend a streaming alert after a partial delivery", async () => {
+  await createNotifier(userId, "apprise", "Apprise", {}, "09:03", "UTC");
+  send.mockRejectedValue(new PartialDeliveryError("some failed (424)"));
+  await checkStreamingAlerts([`movie-${localDate}`]);
+  await checkStreamingAlerts([`movie-${localDate}`]);
+  expect(send).toHaveBeenCalledTimes(1);
+  const log = await getDb().select().from(notificationLog).all();
+  expect(log.map((entry) => entry.status)).toEqual(["failure"]);
 });
 
 for (const execution of ["D1 queue", "DO shared handler"] as const) {

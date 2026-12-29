@@ -45,6 +45,7 @@ function createMockAuth() {
 import * as registry from "../notifications/registry";
 import Sentry from "../sentry";
 import { SubscriptionExpiredError } from "../notifications/webpush";
+import { PartialDeliveryError } from "../notifications/types";
 
 let app: Hono<AppEnv>;
 let userToken: string;
@@ -356,6 +357,31 @@ describe("POST /notifiers/:id/test", () => {
     });
 
     expect(sentrySpy).toHaveBeenCalledWith(sendError);
+  });
+
+  it("reports a partial delivery as a failure, without Sentry", async () => {
+    const notifier = await createDiscordNotifier();
+    spies.push(
+      spyOn(registry, "getProvider").mockReturnValue({
+        name: "discord",
+        validateConfig: () => ({ valid: true }),
+        send: async () => {
+          throw new PartialDeliveryError("some failed (424)");
+        },
+      }),
+    );
+    const sentrySpy = spyOn(Sentry, "captureException").mockImplementation(
+      () => "",
+    );
+    spies.push(sentrySpy);
+
+    const res = await app.request(`/notifiers/${notifier.id}/test`, {
+      method: "POST",
+      headers: headers(),
+    });
+
+    expect((await res.json()).success).toBe(false);
+    expect(sentrySpy).not.toHaveBeenCalled();
   });
 
   it("does not capture SubscriptionExpiredError in Sentry", async () => {

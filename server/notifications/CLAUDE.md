@@ -4,7 +4,7 @@
 
 `server/notifications/registry.ts` — register new providers here.
 
-Current providers: Discord, Telegram, Gotify, Ntfy, Webhook, Web Push.
+Current providers: Discord, Telegram, Gotify, Ntfy, Webhook, Web Push, Apprise.
 
 ## Implementing a new provider
 
