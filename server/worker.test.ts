@@ -650,3 +650,12 @@ describe("default export fetch() scanner probes (#1391)", () => {
     },
   );
 });
+
+describe("robots.txt (#1496)", () => {
+  it("disallows with a pattern longer than Cloudflare's managed `Allow: /`", async () => {
+    const robots = await Bun.file(
+      new URL("../frontend/public/robots.txt", import.meta.url),
+    ).text();
+    expect(robots.split(/\r?\n/)).toContain("Disallow: /*");
+  });
+});

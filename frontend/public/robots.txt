@@ -1,3 +1,6 @@
+# Cloudflare may prepend a managed "User-agent: * / Allow: /" block. Crawlers merge
+# it with this group and Allow wins a tie, so the longer "/*" is needed to win (#1496).
 User-agent: *
 Disallow: /
+Disallow: /*
 Allow: /api/feed/calendar.ics
