@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next";
 import type { OwnedFormat, Title, WatchProviderCountry } from "../../types";
 import {
   PLEX_PROVIDER_ID,
@@ -106,8 +107,8 @@ function ProviderRow({
 }
 
 export function groupOffersByType(offers: Title["offers"]) {
-  const groups: { type: string; label: string; offers: Title["offers"] }[] = [];
-  for (const { type, label } of MONETIZATION_ORDER) {
+  const groups: { type: string; offers: Title["offers"] }[] = [];
+  for (const type of MONETIZATION_ORDER) {
     const deduped = new Map<number, Title["offers"][0]>();
     for (const o of offers) {
       if (o.monetization_type === type && !deduped.has(o.provider_id)) {
@@ -115,7 +116,7 @@ export function groupOffersByType(offers: Title["offers"]) {
       }
     }
     if (deduped.size > 0) {
-      groups.push({ type, label, offers: Array.from(deduped.values()) });
+      groups.push({ type, offers: Array.from(deduped.values()) });
     }
   }
   return groups;
@@ -137,6 +138,7 @@ export default function ProvidersSection({
   owned,
   country,
 }: ProvidersSectionProps) {
+  const { t } = useTranslation();
   const offerGroups = groupOffersByType(offers);
   const hasOffers = offerGroups.length > 0;
   const hasProviders = !!watchProviders;
@@ -154,14 +156,14 @@ export default function ProvidersSection({
   };
 
   return (
-    <Section title="Where to Watch">
+    <Section title={t("titleDetail.whereToWatch")}>
       <StreamingRegion country={country} />
       <div className="flex flex-col gap-3 max-w-4xl">
         {owned && (
           <OwnedMediaRow titleId={owned.titleId} formats={owned.formats} />
         )}
         {(hasOffers || hasProviders) &&
-          MONETIZATION_ORDER.map(({ type, label }) => {
+          MONETIZATION_ORDER.map((type) => {
             const groupOffers = hasOffers
               ? (offerGroups.find((g) => g.type === type)?.offers ?? [])
               : [];
@@ -174,7 +176,7 @@ export default function ProvidersSection({
             if (groupOffers.length === 0 && tmdbProviders.length === 0)
               return null;
             return (
-              <ProviderRow key={type} label={label}>
+              <ProviderRow key={type} label={t(`titleDetail.offers.${type}`)}>
                 {groupOffers.map((offer) => (
                   <OfferChip key={offer.id} offer={offer} />
                 ))}

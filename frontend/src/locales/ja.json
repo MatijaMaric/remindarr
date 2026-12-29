@@ -1194,9 +1194,86 @@
   "titleDetail": {
     "watchHistory": {
       "loadMore": "さらに読み込む →",
-      "loading": "読み込み中…"
+      "loading": "読み込み中…",
+      "title": "視聴履歴",
+      "playCount": "{{count}} 回視聴"
     },
-    "finishIn": "今のペースならあと {{eta}} で見終わります"
+    "finishIn": "今のペースならあと {{eta}} で見終わります",
+    "notFound": "作品が見つかりません",
+    "loadFailed": "この作品を読み込めませんでした。",
+    "breadcrumb": "パンくずリスト",
+    "tvShow": "テレビ番組",
+    "airingNow": "放送中",
+    "nextEpisode": "次のエピソード",
+    "runtimePerEpisode": "{{runtime}}/話",
+    "avgRuntime": "平均時間",
+    "statusLabel": "ステータス",
+    "status": {
+      "Rumored": "噂",
+      "Planned": "企画中",
+      "Pilot": "パイロット版",
+      "In Production": "製作中",
+      "Post Production": "ポストプロダクション",
+      "Released": "公開済み",
+      "Returning Series": "継続中",
+      "Ended": "終了",
+      "Canceled": "打ち切り"
+    },
+    "seasons": "シーズン",
+    "seasonCount_other": "{{count}} シーズン",
+    "networksMore": "他 {{count}} 件",
+    "networksLess": "表示を減らす",
+    "yourRating": "あなたの評価",
+    "createdBy": "原案・制作",
+    "creator": "クリエイター",
+    "trailer": {
+      "title": "予告編",
+      "watch": "予告編を見る",
+      "hide": "予告編を隠す",
+      "play": "予告編を再生",
+      "thumbnail": "予告編のサムネイル"
+    },
+    "releaseDates": {
+      "title": "公開日 ({{country}})",
+      "type": "種類",
+      "date": "日付",
+      "certification": "年齢制限",
+      "note": "備考",
+      "types": {
+        "1": "プレミア",
+        "2": "劇場公開 (限定)",
+        "3": "劇場公開",
+        "4": "デジタル配信",
+        "5": "ディスク",
+        "6": "テレビ"
+      }
+    },
+    "whereToWatch": "視聴方法",
+    "offers": {
+      "FLATRATE": "配信",
+      "FREE": "無料",
+      "ADS": "広告付き",
+      "RENT": "レンタル",
+      "BUY": "購入"
+    },
+    "noImage": "なし",
+    "details": "詳細",
+    "type": "種類",
+    "showType": {
+      "Scripted": "ドラマ",
+      "Miniseries": "ミニシリーズ",
+      "Documentary": "ドキュメンタリー",
+      "Reality": "リアリティ番組",
+      "Talk Show": "トーク番組",
+      "News": "ニュース",
+      "Video": "ビデオ"
+    },
+    "originalLanguage": "原語",
+    "country": "製作国",
+    "languages": "言語",
+    "budget": "製作費",
+    "revenue": "興行収入",
+    "production": "製作"
   },
   "suggestions": {
     "alsoLike": "こちらもおすすめ",

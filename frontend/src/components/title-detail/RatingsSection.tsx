@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next";
 import RatingButtons from "../RatingButtons";
 import RecommendButton from "../RecommendButton";
 import ShareButton from "../ShareButton";
@@ -12,10 +13,11 @@ export default function RatingsSection({
   titleId,
   shareTitle,
 }: RatingsSectionProps) {
+  const { t } = useTranslation();
   return (
     <div className="flex flex-wrap items-start gap-6">
       <div className="space-y-2">
-        <Kicker className="mb-0">Your rating</Kicker>
+        <Kicker className="mb-0">{t("titleDetail.yourRating")}</Kicker>
         <RatingButtons titleId={titleId} />
       </div>
       <div className="flex-1 min-w-0" />

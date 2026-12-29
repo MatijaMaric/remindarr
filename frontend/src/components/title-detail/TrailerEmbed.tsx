@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useTranslation } from "react-i18next";
 import type { TmdbVideo } from "../../types";
 
 export type TrailerEmbedProps = {
@@ -26,6 +27,7 @@ function pickBestTrailer(videos: TmdbVideo[]): TmdbVideo | null {
 }
 
 export default function TrailerEmbed({ videos }: TrailerEmbedProps) {
+  const { t } = useTranslation();
   const [playing, setPlaying] = useState(false);
   const trailer = pickBestTrailer(videos);
 
@@ -43,7 +45,7 @@ export default function TrailerEmbed({ videos }: TrailerEmbedProps) {
         <iframe
           className="w-full h-full"
           src={`https://www.youtube-nocookie.com/embed/${key}?autoplay=${autoplay}`}
-          title="Trailer"
+          title={t("titleDetail.trailer.title")}
           allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
           allowFullScreen
         />
@@ -60,7 +62,7 @@ export default function TrailerEmbed({ videos }: TrailerEmbedProps) {
     >
       <img
         src={thumbnailUrl}
-        alt="Trailer thumbnail"
+        alt={t("titleDetail.trailer.thumbnail")}
         className="w-full h-full object-cover"
         width={480}
         height={360}
@@ -74,7 +76,7 @@ export default function TrailerEmbed({ videos }: TrailerEmbedProps) {
           viewBox="0 0 64 64"
           fill="none"
           xmlns="http://www.w3.org/2000/svg"
-          aria-label="Play trailer"
+          aria-label={t("titleDetail.trailer.play")}
         >
           <circle
             cx="32"
