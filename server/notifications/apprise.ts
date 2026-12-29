@@ -2,7 +2,11 @@ import { traceHttp } from "../tracing";
 import { integrationFetch } from "../lib/outbound";
 import { plainTextMessage, plainTextTitle } from "./plain-text";
 import type { NotificationContent, NotificationProvider } from "./types";
-import { PermanentDeliveryError, deliveryError } from "./types";
+import {
+  PartialDeliveryError,
+  PermanentDeliveryError,
+  deliveryError,
+} from "./types";
 
 /**
  * Sends through a self-hosted Apprise API server
@@ -108,10 +112,8 @@ export class AppriseProvider implements NotificationProvider {
           "Apprise found no service to notify (204)",
         );
       }
-      // At least one service failed, but the others may have been notified.
-      // Failed sends are retried every minute, which would spam those.
       if (response.status === 424) {
-        throw new PermanentDeliveryError(
+        throw new PartialDeliveryError(
           "Apprise could not notify every service (424)",
         );
       }

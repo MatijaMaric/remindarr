@@ -11,6 +11,7 @@ import {
   markStreamingDelivered,
 } from "../db/repository";
 import { getProvider } from "../notifications/registry";
+import { PartialDeliveryError } from "../notifications/types";
 import { getUserLocales } from "../notifications/user-locale";
 import { notificationsSentTotal } from "../metrics";
 
@@ -158,7 +159,17 @@ export async function checkStreamingAlerts(titleIds: string[]): Promise<void> {
                 provider: provider.name,
               });
             } catch (err) {
-              allDelivered = false;
+              // A partial delivery is over too: do not alert the rest again.
+              if (err instanceof PartialDeliveryError) {
+                await markStreamingDelivered(
+                  notifier.id,
+                  titleId,
+                  pid,
+                  "arrival",
+                );
+              } else {
+                allDelivered = false;
+              }
               const message = err instanceof Error ? err.message : String(err);
               await recordDelivery({
                 notifierId: notifier.id,

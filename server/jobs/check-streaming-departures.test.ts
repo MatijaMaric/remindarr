@@ -21,6 +21,7 @@ import {
 } from "../db/schema";
 import { checkStreamingDepartures } from "./check-streaming-departures";
 import * as registry from "../notifications/registry";
+import { PartialDeliveryError } from "../notifications/types";
 import * as tracing from "../tracing";
 
 // ─── Mock notification registry ───────────────────────────────────────────────
@@ -176,6 +177,18 @@ describe("checkStreamingDepartures", () => {
     // Second run — should be deduped
     await checkStreamingDepartures([TITLE_ID]);
     expect(mockSend).toHaveBeenCalledTimes(0);
+  });
+
+  it("does NOT resend after a partial delivery", async () => {
+    await insertTracked(userId, TITLE_ID);
+    await insertArrivalAlert(userId, TITLE_ID, PROVIDER_ID, PROVIDER_NAME);
+    await insertNotifier(userId);
+    mockSend.mockRejectedValueOnce(new PartialDeliveryError("some failed"));
+
+    await checkStreamingDepartures([TITLE_ID]);
+    await checkStreamingDepartures([TITLE_ID]);
+
+    expect(mockSend).toHaveBeenCalledTimes(1);
   });
 
   it("does NOT fire when user has streamingDeparturesEnabled = 0", async () => {

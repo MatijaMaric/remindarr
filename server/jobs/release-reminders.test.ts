@@ -20,6 +20,7 @@ import {
 } from "../db/repository";
 import { createNotifier } from "../db/repository/notifiers";
 import * as registry from "../notifications/registry";
+import { PartialDeliveryError } from "../notifications/types";
 import { resetMetrics, renderMetrics } from "../metrics";
 import { handleReleaseReminder } from "./release-reminders";
 
@@ -103,6 +104,28 @@ describe("handleReleaseReminder", () => {
     expect(renderMetrics()).toContain(
       'notifications_sent_total{kind="release_reminder",outcome="failure",provider="discord"} 1',
     );
+  });
+
+  it("clears the reminder after a partial delivery instead of resending", async () => {
+    const userId = await createUser("reminder-424", "hash");
+    await upsertTitles([makeParsedTitle({ id: "movie-424", title: "Movie" })]);
+    await trackTitle("movie-424", userId);
+    await setRemindOnRelease("movie-424", userId, true);
+    const notifierId = await createNotifier(
+      userId,
+      "discord",
+      "My Discord",
+      { webhookUrl: "https://discord.com/api/webhooks/123/abc" },
+      "09:00",
+      "UTC",
+    );
+    sendSpy.mockRejectedValue(new PartialDeliveryError("some failed (424)"));
+
+    await handleReleaseReminder({ userId, titleId: "movie-424" });
+
+    expect((await getTrackedTitles(userId))[0].remind_on_release).toBe(0);
+    const rows = await getRecentForNotifier(notifierId, 5);
+    expect(rows.map((row) => row.status)).toEqual(["failure"]);
   });
 
   it("clears the reminder when one provider succeeds", async () => {

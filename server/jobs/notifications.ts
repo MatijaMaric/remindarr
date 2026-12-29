@@ -14,7 +14,10 @@ import {
   buildWeeklyDigestContent,
 } from "../notifications/content";
 import { deletePersonCreditAlerts } from "../db/repository/person-follows";
-import { PermanentDeliveryError } from "../notifications/types";
+import {
+  PartialDeliveryError,
+  PermanentDeliveryError,
+} from "../notifications/types";
 import { refreshNotificationSchedule } from "./schedule";
 import { getCurrentTimeInTimezone } from "./time-utils";
 import { notificationsSentTotal } from "../metrics";
@@ -177,7 +180,13 @@ export async function registerNotificationJobs() {
                 kind: "digest",
                 outcome: "failure",
               });
-              throw sendErr;
+              // Not retried, so the bookkeeping below still applies.
+              if (!(sendErr instanceof PartialDeliveryError)) throw sendErr;
+              log.warn("Partial delivery, not retrying", {
+                provider: notifier.provider,
+                notifierId: notifier.id,
+                reason: sendErr.message,
+              });
             }
             await deletePersonCreditAlerts(notifier.id, personCredits);
             await markNotifierSent(notifier.id, notifier.todayDate);
@@ -269,7 +278,13 @@ export async function registerNotificationJobs() {
               kind: "daily",
               outcome: "failure",
             });
-            throw sendErr;
+            // Not retried, so the bookkeeping below still applies.
+            if (!(sendErr instanceof PartialDeliveryError)) throw sendErr;
+            log.warn("Partial delivery, not retrying", {
+              provider: notifier.provider,
+              notifierId: notifier.id,
+              reason: sendErr.message,
+            });
           }
           // Mark achievements as notified after successful send
           if (achievementKeys.length > 0) {

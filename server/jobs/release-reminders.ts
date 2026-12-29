@@ -6,7 +6,10 @@ import {
   setRemindOnRelease,
 } from "../db/repository";
 import { getProvider } from "../notifications/registry";
-import type { NotificationContent } from "../notifications/types";
+import {
+  PartialDeliveryError,
+  type NotificationContent,
+} from "../notifications/types";
 import { getUserLocale } from "../notifications/user-locale";
 import { getDb, tracked } from "../db/schema";
 import { and, eq } from "drizzle-orm";
@@ -70,7 +73,7 @@ export async function handleReleaseReminder(payload: unknown): Promise<void> {
     ...(locale ? { locale } : {}),
   };
 
-  let succeeded = 0;
+  let finished = 0;
 
   for (const notifier of enabledNotifiers) {
     const provider = getProvider(notifier.provider);
@@ -85,7 +88,7 @@ export async function handleReleaseReminder(payload: unknown): Promise<void> {
     const started = Date.now();
     try {
       await provider.send(notifier.config, content);
-      succeeded++;
+      finished++;
       await recordDelivery({
         notifierId: notifier.id,
         status: "success",
@@ -103,6 +106,8 @@ export async function handleReleaseReminder(payload: unknown): Promise<void> {
         titleId,
       });
     } catch (err) {
+      // A partial delivery is over too: a retry would send duplicates.
+      if (err instanceof PartialDeliveryError) finished++;
       const message = err instanceof Error ? err.message : String(err);
       await recordDelivery({
         notifierId: notifier.id,
@@ -127,7 +132,7 @@ export async function handleReleaseReminder(payload: unknown): Promise<void> {
 
   // A total outage must stay retryable. Clearing the flag here used to drop
   // the reminder even when every provider failed.
-  if (succeeded === 0) {
+  if (finished === 0) {
     log.error("All release reminder sends failed; keeping reminder", {
       userId,
       titleId,

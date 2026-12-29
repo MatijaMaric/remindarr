@@ -2,7 +2,7 @@ import * as outbound from "../lib/outbound";
 import { describe, it, expect, beforeEach, afterEach, spyOn } from "bun:test";
 import { AppriseProvider } from "./apprise";
 import { getProvider } from "./registry";
-import { PermanentDeliveryError } from "./types";
+import { PartialDeliveryError, PermanentDeliveryError } from "./types";
 import type { NotificationContent } from "./types";
 
 const apprise = new AppriseProvider();
@@ -184,15 +184,14 @@ describe("AppriseProvider.send", () => {
     expect(sentBody().body).toContain("Tom Hanks: Upcoming (2099) as Captain");
   });
 
-  // 204: no such key (Apprise API v1). 424: some services failed, and a retry
-  // every minute would notify the working ones again.
+  // 204: no such key (Apprise API v1). 424: some services failed.
   it.each([
-    [204, true],
-    [404, true],
-    [424, true],
-    [400, false],
-    [500, false],
-  ])("throws on %d (permanent: %p) without leaking", async (status, gone) => {
+    [204, PermanentDeliveryError],
+    [404, PermanentDeliveryError],
+    [424, PartialDeliveryError],
+    [400, Error],
+    [500, Error],
+  ] as const)("throws on %d without leaking", async (status, type) => {
     fetchSpy.mockImplementation(
       async () =>
         new Response(status === 204 ? null : `failed: ${SECRET_URLS}`, {
@@ -210,7 +209,7 @@ describe("AppriseProvider.send", () => {
       );
       expect(error?.message).toContain(String(status));
       expect(error?.message).not.toContain("hunter2");
-      expect(error instanceof PermanentDeliveryError).toBe(gone);
+      expect(error?.constructor).toBe(type);
     }
   });
 });

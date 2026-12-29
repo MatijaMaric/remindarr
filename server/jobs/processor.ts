@@ -43,7 +43,10 @@ import {
   buildWeeklyDigestContent,
 } from "../notifications/content";
 import { deletePersonCreditAlerts } from "../db/repository/person-follows";
-import { PermanentDeliveryError } from "../notifications/types";
+import {
+  PartialDeliveryError,
+  PermanentDeliveryError,
+} from "../notifications/types";
 import { getCurrentTimeInTimezone, nextRetryAt } from "./time-utils";
 import {
   listEarnedSince,
@@ -314,7 +317,13 @@ async function handleSendNotifications(): Promise<void> {
             sendErr instanceof Error ? sendErr.message : String(sendErr),
           eventKind,
         });
-        throw sendErr;
+        // Not retried, so the bookkeeping below still applies.
+        if (!(sendErr instanceof PartialDeliveryError)) throw sendErr;
+        log.warn("Partial delivery, not retrying", {
+          provider: notifier.provider,
+          notifierId: notifier.id,
+          reason: sendErr.message,
+        });
       }
       // Mark achievements as notified after successful send
       if (achievementKeys.length > 0) {

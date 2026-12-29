@@ -134,9 +134,9 @@ origin to one of the settings above, then use either:
 - **service URLs** (`/notify`), such as `mailto://user:password@example.com`,
   stored in Remindarr like any other notifier credential.
 
-If Apprise reports that some services failed (HTTP 424), the notifier is turned
-off instead of retried, because a retry would notify the working services again.
-Fix the failing service, then enable the notifier in Settings.
+If Apprise reports that some services failed (HTTP 424), the delivery history
+shows a failure, but that message is not retried, because a retry would notify
+the working services again. The notifier stays on and sends the next one as usual.
 
 ### Offline access
 
