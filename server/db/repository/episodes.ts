@@ -15,6 +15,10 @@ const log = logger.child({ module: "episodes-repo" });
 export const MAX_UNWATCHED_PER_TITLE = 100;
 export const MAX_UNWATCHED_EPISODES = 2000;
 
+// D1 caps bound parameters at 100 per statement. Each row binds 8
+// (`updated_at` is inline SQL), so 12 rows bind 96.
+const EPISODE_INSERT_CHUNK = 12;
+
 export async function upsertEpisodes(
   episodeList: {
     title_id: string;
@@ -30,23 +34,25 @@ export async function upsertEpisodes(
   return traceDbQuery("upsertEpisodes", async () => {
     const db = getDb();
 
-    for (const ep of episodeList) {
+    for (let i = 0; i < episodeList.length; i += EPISODE_INSERT_CHUNK) {
       await db
         .insert(episodes)
-        .values({
-          titleId: ep.title_id,
-          seasonNumber: ep.season_number,
-          episodeNumber: ep.episode_number,
-          name: ep.name,
-          overview: ep.overview,
-          airDate: ep.air_date,
-          stillPath: ep.still_path,
-          runtimeMinutes:
-            ep.runtime_minutes && ep.runtime_minutes > 0
-              ? ep.runtime_minutes
-              : null,
-          updatedAt: sql`datetime('now')`,
-        })
+        .values(
+          episodeList.slice(i, i + EPISODE_INSERT_CHUNK).map((ep) => ({
+            titleId: ep.title_id,
+            seasonNumber: ep.season_number,
+            episodeNumber: ep.episode_number,
+            name: ep.name,
+            overview: ep.overview,
+            airDate: ep.air_date,
+            stillPath: ep.still_path,
+            runtimeMinutes:
+              ep.runtime_minutes && ep.runtime_minutes > 0
+                ? ep.runtime_minutes
+                : null,
+            updatedAt: sql`datetime('now')`,
+          })),
+        )
         .onConflictDoUpdate({
           target: [
             episodes.titleId,
