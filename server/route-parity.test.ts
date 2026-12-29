@@ -61,9 +61,6 @@ describe("Bun vs CF Workers route parity", () => {
 /**
  * Write-path limiters are mounted by hand in both entry points. A route that
  * exists on CF without the Bun limiter is a real throttle gap (#1307).
- *
- * Ratings and episode comments are intentionally excluded: Bun shares
- * `writeRateLimiter` with them, while CF keeps dedicated limiters.
  */
 const WRITE_LIMITED_ROUTES = [
   "/api/track/*",
@@ -105,6 +102,23 @@ function extractLimiterConfig(src: string, name: string): string | null {
   return match ? normalize(match[1]) : null;
 }
 
+/** Maps every prefix to the scopes of the limiters mounted on it, in order. */
+function extractLimiterScopes(src: string): Record<string, string[]> {
+  const scopes: Record<string, string[]> = {};
+  const useRe = /app\.use\(\s*["'`]([^"'`]+)["'`]\s*,([\s\S]*?)\);/g;
+  for (const [, route, args] of src.matchAll(useRe)) {
+    for (const [name] of args.matchAll(/\w+RateLimiter\b/g)) {
+      const scope = extractLimiterConfig(src, name)?.match(/scope: "([^"]+)"/);
+      (scopes[route] ??= []).push(scope?.[1] ?? `unresolved: ${name}`);
+    }
+    // Limiters built inline rather than held in a `*RateLimiter` const.
+    for (const [, scope] of args.matchAll(/scope: "([^"]+)"/g)) {
+      (scopes[route] ??= []).push(scope);
+    }
+  }
+  return scopes;
+}
+
 describe("Bun vs CF Workers write-path rate limiter parity", () => {
   const bunSrc = fs.readFileSync(BUN_INDEX, "utf-8");
   const cfSrc = fs.readFileSync(CF_WORKER, "utf-8");
@@ -112,6 +126,8 @@ describe("Bun vs CF Workers write-path rate limiter parity", () => {
   test("write and import limiters use the same store, scope, and budget", () => {
     for (const name of [
       "writeRateLimiter",
+      "ratingsRateLimiter",
+      "episodeCommentsRateLimiter",
       "importRateLimiter",
       "suggestionsRateLimiter",
       "dismissRateLimiter",
@@ -122,6 +138,19 @@ describe("Bun vs CF Workers write-path rate limiter parity", () => {
       expect(cf, `${name} missing from server/worker.ts`).not.toBeNull();
       expect(cf).toBe(bun);
     }
+  });
+
+  test("every prefix is limited under the same scope in both entries (#1476)", () => {
+    const bun = extractLimiterScopes(bunSrc);
+    expect(bun).toEqual(extractLimiterScopes(cfSrc));
+    expect(bun).toMatchObject({
+      "/api/ratings/*": ["ratings"],
+      "/api/ratings": ["ratings"],
+      "/api/episode-comments/*": ["episode-comments"],
+      "/api/episode-comments": ["episode-comments"],
+      "/api/owned/*": ["episode-comments"],
+      "/api/track/*": ["writes"],
+    });
   });
 
   test("each write-path route mounts the same limiter ahead of requireAuth", () => {

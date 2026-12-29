@@ -773,6 +773,27 @@ describe("bulk tracked writes", () => {
     expect(row?.notes).toBe("last");
   });
 
+  it("trackTitlesBulk overwrites notes unless told to keep existing ones", async () => {
+    await upsertTitles([makeParsedTitle({ id: "noted" })]);
+    const readNote = async () =>
+      (
+        await getDb()
+          .select({ notes: tracked.notes })
+          .from(tracked)
+          .where(eq(tracked.titleId, "noted"))
+          .get()
+      )?.notes;
+
+    await trackTitle("noted", userId, "mine");
+    await trackTitlesBulk(userId, [{ titleId: "noted" }], {
+      keepExistingNotes: true,
+    });
+    expect(await readNote()).toBe("mine");
+
+    await trackTitlesBulk(userId, [{ titleId: "noted" }]);
+    expect(await readNote()).toBeNull();
+  });
+
   it("watchTitlesBulk marks every movie past one chunk as watched", async () => {
     const count = 46;
     const ids = Array.from({ length: count }, (_, i) => `bulk-watch-${i}`);

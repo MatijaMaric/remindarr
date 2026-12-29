@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterAll } from "bun:test";
+import { describe, it, expect, beforeEach, afterAll, spyOn } from "bun:test";
 import { setupTestDb, teardownTestDb } from "../../test-utils/setup";
 import { makeParsedTitle } from "../../test-utils/fixtures";
 import {
@@ -29,6 +29,67 @@ beforeEach(async () => {
 
 afterAll(() => {
   teardownTestDb();
+});
+
+describe("upsertEpisodes", () => {
+  // Two full chunks of 12 plus a remainder.
+  const makeEpisodes = (
+    name: string,
+    runtime: (n: number) => number | null,
+  ): Parameters<typeof upsertEpisodes>[0] =>
+    Array.from({ length: 30 }, (_, i) => ({
+      title_id: "show-1",
+      season_number: 1,
+      episode_number: i + 1,
+      name: `${name} ${i + 1}`,
+      overview: `${name} overview`,
+      air_date: "2024-01-01",
+      still_path: `/${name}.jpg`,
+      runtime_minutes: runtime(i + 1),
+    }));
+  const readEpisodes = () =>
+    getRawDb()
+      .prepare(
+        "SELECT id, name, overview, runtime_minutes FROM episodes ORDER BY episode_number",
+      )
+      .all() as {
+      id: number;
+      name: string;
+      overview: string;
+      runtime_minutes: number | null;
+    }[];
+
+  it("inserts, then updates in place, across several chunks", async () => {
+    expect(await upsertEpisodes(makeEpisodes("old", () => 40))).toBe(30);
+    const before = readEpisodes();
+    expect(before.map((e) => e.name)).toEqual(
+      Array.from({ length: 30 }, (_, i) => `old ${i + 1}`),
+    );
+
+    // Odd episodes get a new runtime; even ones send none and keep the old one.
+    await upsertEpisodes(makeEpisodes("new", (n) => (n % 2 === 0 ? null : 50)));
+    expect(readEpisodes()).toEqual(
+      before.map(({ id }, i) => ({
+        id,
+        name: `new ${i + 1}`,
+        overview: "new overview",
+        runtime_minutes: (i + 1) % 2 === 0 ? 40 : 50,
+      })),
+    );
+  });
+
+  it("sends one statement per chunk within D1's 100-parameter cap", async () => {
+    const prepare = spyOn(getRawDb(), "prepare");
+    try {
+      await upsertEpisodes(makeEpisodes("ep", () => 40));
+      const paramCounts = prepare.mock.calls.map(
+        ([sql]) => String(sql).split("?").length - 1,
+      );
+      expect(paramCounts).toEqual([96, 96, 48]);
+    } finally {
+      prepare.mockRestore();
+    }
+  });
 });
 
 describe("getUnwatchedEpisodes", () => {

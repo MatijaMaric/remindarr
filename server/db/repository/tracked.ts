@@ -578,6 +578,8 @@ const BULK_TRACK_INSERT_CHUNK = 30;
 export async function trackTitlesBulk(
   userId: string,
   rows: Array<{ titleId: string; notes?: string | null }>,
+  // For callers that carry no notes and must not wipe ones already saved.
+  { keepExistingNotes = false }: { keepExistingNotes?: boolean } = {},
 ) {
   return traceDbQuery("trackTitlesBulk", async () => {
     if (rows.length === 0) return;
@@ -592,7 +594,11 @@ export async function trackTitlesBulk(
         .values(chunk.map(([titleId, notes]) => ({ titleId, userId, notes })))
         .onConflictDoUpdate({
           target: [tracked.titleId, tracked.userId],
-          set: { notes: sql`excluded.notes` },
+          set: {
+            notes: keepExistingNotes
+              ? sql`${tracked.notes}`
+              : sql`excluded.notes`,
+          },
         })
         .run();
     }

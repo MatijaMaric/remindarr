@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { resolveImdbUrl } from "../imdb/resolver";
-import { upsertTitles, trackTitle } from "../db/repository";
+import { upsertTitles, trackTitlesBulk } from "../db/repository";
 import { searchMulti, fetchMovieDetails, fetchTvDetails } from "../tmdb/client";
 import {
   parseMovieDetails,
@@ -11,13 +11,15 @@ import {
 import type { AppEnv } from "../types";
 import { ok, err } from "./response";
 import { logger } from "../logger";
-import { sleep } from "../lib/http";
+import { pLimit } from "../lib/p-limit";
 
 const log = logger.child({ module: "import" });
 
 const MAX_ROWS = 500;
 const BATCH_SIZE = 10;
-const BATCH_DELAY_MS = 500;
+// Rows resolved against TMDB at once, as in search and browse. The TMDB client
+// backs off on 429, so batches need no fixed delay between them.
+const RESOLVE_CONCURRENCY = 5;
 const MAX_FILE_SIZE = 5 * 1024 * 1024; // 5 MB
 
 // `@hono/zod-validator` does not cleanly handle multipart `File` objects, so
@@ -272,6 +274,46 @@ export async function resolveTitleByName(
   return parseTvDetails(await fetchTvDetails(match.id));
 }
 
+type ImportItem = {
+  /** Title name or IMDB ID, as shown in the error list. */
+  label: string;
+  kind: "title" | "IMDB ID";
+  resolve: () => Promise<ParsedTitle | null>;
+};
+
+type ResolvedItem = { label: string; title: ParsedTitle };
+
+/**
+ * Write a batch with one upsert call and one track call. If that throws, retry
+ * the rows one at a time so a single bad row cannot fail the others.
+ */
+async function writeBatch(
+  batch: ResolvedItem[],
+  userId: string,
+  onError: (label: string, e: unknown) => void,
+): Promise<number> {
+  if (batch.length === 0) return 0;
+  try {
+    await upsertTitles(batch.map(({ title }) => title));
+    await trackTitlesBulk(
+      userId,
+      batch.map(({ title }) => ({ titleId: title.id })),
+      { keepExistingNotes: true },
+    );
+    return batch.length;
+  } catch (e: unknown) {
+    if (batch.length === 1) {
+      onError(batch[0].label, e);
+      return 0;
+    }
+    let written = 0;
+    for (const item of batch) {
+      written += await writeBatch([item], userId, onError);
+    }
+    return written;
+  }
+}
+
 const app = new Hono<AppEnv>();
 
 app.post("/csv", async (c) => {
@@ -325,100 +367,59 @@ app.post("/csv", async (c) => {
   let skipped = 0;
   const errors: string[] = [];
 
+  const onError = (label: string, e: unknown) => {
+    failed++;
+    const msg = e instanceof Error ? e.message : String(e);
+    errors.push(`Failed to import ${label}: ${msg}`);
+    log.warn("Failed to import CSV row", { row: label, err: msg });
+  };
+
+  let items: ImportItem[];
   if (format === "tvtime") {
     const { queries, skippedEmpty, skippedOverflow } =
       collectTvTimeQueries(rows);
     skipped = skippedEmpty + skippedOverflow;
-
-    for (
-      let batchStart = 0;
-      batchStart < queries.length;
-      batchStart += BATCH_SIZE
-    ) {
-      if (batchStart > 0) {
-        await sleep(BATCH_DELAY_MS);
-      }
-
-      const batch = queries.slice(batchStart, batchStart + BATCH_SIZE);
-
-      for (const query of batch) {
-        try {
-          const title = await resolveTitleByName(query.name, query.mediaType);
-          if (!title) {
-            failed++;
-            errors.push(`Could not resolve title: ${query.name}`);
-            continue;
-          }
-
-          await upsertTitles([title]);
-          await trackTitle(title.id, user.id);
-          imported++;
-          log.info("Imported title from CSV", {
-            query: query.name,
-            mediaType: query.mediaType,
-            titleId: title.id,
-            title: title.title,
-          });
-        } catch (e: unknown) {
-          failed++;
-          const msg = e instanceof Error ? e.message : String(e);
-          errors.push(`Failed to import ${query.name}: ${msg}`);
-          log.warn("Failed to import CSV row", {
-            query: query.name,
-            err: msg,
-          });
-        }
-      }
-    }
+    items = queries.map(({ name, mediaType }) => ({
+      label: name,
+      kind: "title",
+      resolve: () => resolveTitleByName(name, mediaType),
+    }));
   } else {
-    const limitedRows = rows.slice(0, MAX_ROWS);
+    items = rows.slice(0, MAX_ROWS).flatMap((row): ImportItem[] => {
+      const imdbId = extractImdbIdFromRow(row, format);
+      if (!imdbId) return [];
+      return [
+        {
+          label: imdbId,
+          kind: "IMDB ID",
+          resolve: () => resolveImdbUrl(imdbId),
+        },
+      ];
+    });
+    skipped = rows.length - items.length;
+  }
 
-    for (
-      let batchStart = 0;
-      batchStart < limitedRows.length;
-      batchStart += BATCH_SIZE
-    ) {
-      if (batchStart > 0) {
-        await sleep(BATCH_DELAY_MS);
+  const limit = pLimit(RESOLVE_CONCURRENCY);
+  for (let i = 0; i < items.length; i += BATCH_SIZE) {
+    const batch = items.slice(i, i + BATCH_SIZE);
+    const results = await Promise.allSettled(
+      batch.map((item) => limit(item.resolve)),
+    );
+
+    const resolved: ResolvedItem[] = [];
+    results.forEach((result, j) => {
+      const { label, kind } = batch[j];
+      if (result.status === "rejected") {
+        onError(label, result.reason);
+      } else if (!result.value) {
+        failed++;
+        errors.push(`Could not resolve ${kind}: ${label}`);
+      } else {
+        resolved.push({ label, title: result.value });
       }
+    });
 
-      const batch = limitedRows.slice(batchStart, batchStart + BATCH_SIZE);
-
-      for (const row of batch) {
-        const imdbId = extractImdbIdFromRow(row, format);
-        if (!imdbId) {
-          skipped++;
-          continue;
-        }
-
-        try {
-          const title = await resolveImdbUrl(imdbId);
-          if (!title) {
-            failed++;
-            errors.push(`Could not resolve IMDB ID: ${imdbId}`);
-            continue;
-          }
-
-          await upsertTitles([title]);
-          await trackTitle(title.id, user.id);
-          imported++;
-          log.info("Imported title from CSV", {
-            imdbId,
-            titleId: title.id,
-            title: title.title,
-          });
-        } catch (e: unknown) {
-          failed++;
-          const msg = e instanceof Error ? e.message : String(e);
-          errors.push(`Failed to import ${imdbId}: ${msg}`);
-          log.warn("Failed to import CSV row", { imdbId, err: msg });
-        }
-      }
-    }
-
-    const totalSkippedRows =
-      rows.length > MAX_ROWS ? rows.length - MAX_ROWS : 0;
-    skipped += totalSkippedRows;
+    imported += await writeBatch(resolved, user.id, onError);
   }
 
   log.info("CSV import complete", {

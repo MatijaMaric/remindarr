@@ -21,6 +21,7 @@ import {
   createSession,
   getSessionWithUser,
 } from "../db/repository";
+import { getRawDb } from "../db/bun-db";
 import { requireAuth } from "../middleware/auth";
 import * as resolver from "../imdb/resolver";
 import * as repository from "../db/repository";
@@ -292,6 +293,7 @@ describe("collectTvTimeQueries", () => {
 let app: Hono<AppEnv>;
 let userCookie: string;
 let spies: ReturnType<typeof spyOn>[] = [];
+let userId: string;
 
 beforeEach(async () => {
   setupTestDb();
@@ -299,10 +301,10 @@ beforeEach(async () => {
   spies = [
     spyOn(resolver, "resolveImdbUrl").mockResolvedValue(makeParsedTitle()),
     spyOn(repository, "upsertTitles").mockImplementation(async () => 0),
-    spyOn(repository, "trackTitle").mockImplementation(async () => {}),
+    spyOn(repository, "trackTitlesBulk").mockImplementation(async () => {}),
   ];
 
-  const userId = await createUser("csvuser", "hash");
+  userId = await createUser("csvuser", "hash");
   const token = await createSession(userId);
   userCookie = `better-auth.session_token=${token}`;
 
@@ -570,5 +572,132 @@ describe("POST /import/csv", () => {
     expect(body.failed).toBe(1);
     expect(body.imported).toBe(0);
     expect(body.errors[0]).toContain("Unknown Film");
+  });
+});
+
+describe("POST /import/csv batching", () => {
+  const imdbCsv = (count: number) =>
+    [
+      "Const,Your Rating,Title,Title Type",
+      ...Array.from(
+        { length: count },
+        (_, i) => `tt${i + 1},5,Movie ${i + 1},movie`,
+      ),
+    ].join("\n");
+
+  const importCsv = async (csv: string) => {
+    const res = await app.request("/import/csv", {
+      method: "POST",
+      headers: { Cookie: userCookie },
+      body: makeFormData(csv),
+    });
+    expect(res.status).toBe(200);
+    return res.json();
+  };
+
+  const resolveById = () =>
+    (resolver.resolveImdbUrl as any).mockImplementation(async (id: string) =>
+      makeParsedTitle({ id: `movie-${id}`, title: id, imdbId: id }),
+    );
+
+  /** Drop the repository mocks so writes reach the test database. */
+  const useRealRepository = () => {
+    (repository.upsertTitles as any).mockRestore();
+    (repository.trackTitlesBulk as any).mockRestore();
+  };
+
+  const trackedRows = () =>
+    getRawDb()
+      .prepare("SELECT title_id, notes FROM tracked ORDER BY title_id")
+      .all();
+
+  it("writes each batch of 10 IMDB rows with one upsert and one track call", async () => {
+    resolveById();
+    const body = await importCsv(imdbCsv(25));
+
+    expect(body).toMatchObject({ imported: 25, failed: 0, skipped: 0 });
+    const sizes = (repository.upsertTitles as any).mock.calls.map(
+      ([titles]: [unknown[]]) => titles.length,
+    );
+    expect(sizes).toEqual([10, 10, 5]);
+    expect(repository.trackTitlesBulk).toHaveBeenCalledTimes(3);
+  });
+
+  it("writes each batch of 10 TV Time rows with one upsert and one track call", async () => {
+    let id = 0;
+    spies.push(
+      spyOn(tmdbClient, "searchMulti").mockImplementation(async () => ({
+        page: 1,
+        results: [makeTmdbSearchMultiMovie({ id: ++id })],
+        total_pages: 1,
+        total_results: 1,
+      })),
+      spyOn(tmdbClient, "fetchMovieDetails").mockImplementation(
+        async (tmdbId) => makeTmdbMovieDetails({ id: tmdbId }),
+      ),
+    );
+    const rows = Array.from({ length: 12 }, (_, i) => `Film ${i},2024-01-01,x`);
+    const body = await importCsv(["movie_name,Date,type", ...rows].join("\n"));
+
+    expect(body).toMatchObject({ imported: 12, failed: 0, skipped: 0 });
+    expect(repository.upsertTitles).toHaveBeenCalledTimes(2);
+    expect(repository.trackTitlesBulk).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps a note the user already wrote on a tracked title", async () => {
+    useRealRepository();
+    resolveById();
+    await repository.upsertTitles([makeParsedTitle({ id: "movie-tt1" })]);
+    await repository.trackTitle("movie-tt1", userId, "watch with Sam");
+
+    expect(await importCsv(imdbCsv(2))).toMatchObject({ imported: 2 });
+    expect(trackedRows()).toEqual([
+      { title_id: "movie-tt1", notes: "watch with Sam" },
+      { title_id: "movie-tt2", notes: null },
+    ]);
+  });
+
+  it("imports the rest of a batch when one row does not resolve", async () => {
+    (resolver.resolveImdbUrl as any).mockImplementation(async (id: string) => {
+      if (id === "tt2") throw new Error("TMDB timeout");
+      if (id === "tt3") return null;
+      return makeParsedTitle({ id: `movie-${id}` });
+    });
+    const body = await importCsv(imdbCsv(4) + "\nnot-an-id,5,Bad,movie");
+
+    expect(body).toMatchObject({ imported: 2, failed: 2, skipped: 1 });
+    expect(body.errors).toEqual([
+      "Failed to import tt2: TMDB timeout",
+      "Could not resolve IMDB ID: tt3",
+    ]);
+  });
+
+  it("imports the rest of a batch when one row cannot be written", async () => {
+    useRealRepository();
+    (resolver.resolveImdbUrl as any).mockImplementation(async (id: string) =>
+      makeParsedTitle({
+        id: `movie-${id}`,
+        // Violates titles.title NOT NULL.
+        ...(id === "tt2" && { title: null as unknown as string }),
+      }),
+    );
+    const body = await importCsv(imdbCsv(3));
+
+    expect(body).toMatchObject({ imported: 2, failed: 1, skipped: 0 });
+    expect(body.errors).toHaveLength(1);
+    expect(body.errors[0]).toStartWith("Failed to import tt2:");
+    expect(trackedRows()).toEqual([
+      { title_id: "movie-tt1", notes: null },
+      { title_id: "movie-tt3", notes: null },
+    ]);
+  });
+
+  it("reports every row as failed when the database is down", async () => {
+    resolveById();
+    (repository.upsertTitles as any).mockRejectedValue(new Error("D1 down"));
+    const body = await importCsv(imdbCsv(3));
+
+    expect(body).toMatchObject({ imported: 0, failed: 3, skipped: 0 });
+    expect(body.errors).toHaveLength(3);
   });
 });

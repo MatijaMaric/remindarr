@@ -359,17 +359,32 @@ const writeRateLimiter = rateLimiter({
 
 // Ratings routes — optionalAuth base, POST/DELETE check auth internally.
 // Rate-limit applies to all (reads + writes) so unauth scrapers get throttled too.
-app.use("/api/ratings/*", writeRateLimiter, optionalAuth);
-app.use("/api/ratings", writeRateLimiter, optionalAuth);
+// Own bucket: detail pages read ratings, which must not use up `writes` (#1476).
+const ratingsRateLimiter = rateLimiter({
+  store: rateLimitStore,
+  scope: "ratings",
+  failOpenReads: true,
+  limit: 60,
+  windowMs: 60_000,
+});
+app.use("/api/ratings/*", ratingsRateLimiter, optionalAuth);
+app.use("/api/ratings", ratingsRateLimiter, optionalAuth);
 app.route("/api/ratings", ratingsRoutes);
 
 // Episode discussion threads — watched gate, auth required.
-app.use("/api/episode-comments/*", writeRateLimiter, requireAuth);
-app.use("/api/episode-comments", writeRateLimiter, requireAuth);
+const episodeCommentsRateLimiter = rateLimiter({
+  store: rateLimitStore,
+  scope: "episode-comments",
+  failOpenReads: true,
+  limit: 60,
+  windowMs: 60_000,
+});
+app.use("/api/episode-comments/*", episodeCommentsRateLimiter, requireAuth);
+app.use("/api/episode-comments", episodeCommentsRateLimiter, requireAuth);
 app.route("/api/episode-comments", episodeCommentsRoutes);
 
 // Owned copies (physical/digital media) — auth required.
-app.use("/api/owned/*", writeRateLimiter, requireAuth);
+app.use("/api/owned/*", episodeCommentsRateLimiter, requireAuth);
 app.route("/api/owned", ownedRoutes);
 
 // Recommendations routes (social broadcast)
