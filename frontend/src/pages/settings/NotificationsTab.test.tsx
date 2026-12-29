@@ -13,10 +13,11 @@ import {
   waitFor,
   cleanup,
   fireEvent,
+  within,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
-import "../../i18n";
+import { setLanguage } from "../../i18n";
 import * as api from "../../api";
 
 function newTestClient() {
@@ -171,5 +172,97 @@ describe("Notifier form triggers (#1415)", () => {
     const body = create.mock.calls[0][0] as Record<string, unknown>;
     expect(body).not.toHaveProperty("leaving_soon_alerts_enabled");
     expect(body).not.toHaveProperty("friend_activity_alerts_enabled");
+  });
+});
+
+const DISCORD = {
+  id: "n1",
+  provider: "discord",
+  name: "Discord",
+  config: { webhookUrl: "https://discord.com/api/webhooks/1/x" },
+  notify_time: "09:00",
+  timezone: "UTC",
+  enabled: true,
+  last_sent_date: null,
+  digest_mode: "weekly",
+  digest_day: 3,
+  streaming_alerts_enabled: true,
+};
+
+function mockDiscordNotifier() {
+  (api.getNotifiers as any).mockResolvedValue({ notifiers: [DISCORD] });
+  spies.push(
+    spyOn(api, "getNotifierHistory").mockResolvedValue({
+      rows: [],
+      successRate: 100,
+    } as any),
+  );
+}
+
+const findDialog = () =>
+  document.querySelector<HTMLElement>('[role="alertdialog"]');
+
+function openDialog(button: HTMLElement): Promise<HTMLElement> {
+  fireEvent.click(button);
+  return waitFor(() => {
+    const dialog = findDialog();
+    if (!dialog) throw new Error("dialog not open");
+    return dialog;
+  });
+}
+
+function expectDialogClosed() {
+  // Compare to a boolean: a failing expect(element) prints the whole DOM tree,
+  // which takes seconds per retry.
+  return waitFor(() => expect(findDialog() === null).toBe(true));
+}
+
+describe("Delete notifier confirmation (#1498)", () => {
+  async function openDeleteDialog() {
+    mockDiscordNotifier();
+    const del = spyOn(api, "deleteNotifier").mockResolvedValue(
+      undefined as any,
+    );
+    spies.push(del);
+    render(<NotificationsTab />, { wrapper: wrapper(newTestClient()) });
+
+    const dialog = await openDialog(await screen.findByText("Delete"));
+    expect(dialog.textContent).toContain("Delete Discord notifier?");
+    return { del, dialog };
+  }
+
+  it("does nothing on Cancel", async () => {
+    const { del, dialog } = await openDeleteDialog();
+    fireEvent.click(within(dialog).getByText("Cancel"));
+    await expectDialogClosed();
+    expect(del).not.toHaveBeenCalled();
+  });
+
+  it("deletes exactly once on Confirm, even when double-clicked", async () => {
+    const { del, dialog } = await openDeleteDialog();
+    const confirm = within(dialog).getByText("Delete");
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
+    expect(await screen.findByText("Notifier deleted")).toBeDefined();
+    expect(del).toHaveBeenCalledTimes(1);
+    expect(del.mock.calls[0][0]).toBe("n1");
+  });
+});
+
+describe("Translations (#1498)", () => {
+  afterEach(async () => {
+    await setLanguage("en");
+    localStorage.removeItem("remindarr:language");
+  });
+
+  it("follows the UI language, including weekday names", async () => {
+    await setLanguage("de");
+    mockDiscordNotifier();
+    render(<NotificationsTab />, { wrapper: wrapper(newTestClient()) });
+
+    expect(await screen.findByText("Wöchentlich · Mittwoch")).toBeDefined();
+    fireEvent.click(screen.getByText("Kanal hinzufügen"));
+    for (const day of ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"])
+      expect(screen.getByText(day)).toBeDefined();
   });
 });

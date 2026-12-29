@@ -20,7 +20,7 @@ import {
   watchMovie,
   unwatchMovie,
 } from "../api";
-import { getISOWeekKey } from "../lib/isoWeek";
+import { getISOWeekKeyFromDateKey } from "../lib/isoWeek";
 import { useIsMobile } from "../hooks/useIsMobile";
 import { useFocusTrap } from "../hooks/useFocusTrap";
 import { useContentAdvisory } from "../hooks/useContentAdvisory";
@@ -34,6 +34,7 @@ import {
 import WatchedToggleButton from "../components/WatchedToggleButton";
 import WatchButtonGroup from "../components/WatchButtonGroup";
 import AgendaCalendar, {
+  CalendarFetchError,
   type CalendarItem,
   type ViewMode,
   typeFilters,
@@ -68,15 +69,6 @@ const WEEKDAYS = Array.from({ length: 7 }, (_, i) =>
 );
 
 // ─── Month Stats Bar ────────────────────────────────────────────────────────
-
-function CalendarFetchError() {
-  const { t } = useTranslation();
-  return (
-    <p className="text-muted-foreground text-sm py-12 text-center">
-      {t("calendar.loadError")}
-    </p>
-  );
-}
 
 function MonthStatsBar({
   episodes,
@@ -175,7 +167,7 @@ export function SlideOverPanel({
               {dateLabel}
             </h3>
             <p className="text-xs text-muted-foreground">
-              {items.length} item{items.length !== 1 ? "s" : ""}
+              {t("calendar.items", { count: items.length })}
             </p>
           </div>
           <button
@@ -434,6 +426,7 @@ function GridCalendar({
     data: calendarData,
     isFetching: loading,
     isError,
+    refetch,
   } = useQuery<CalendarData>({
     queryKey: ["calendar", calendarMonthKey, calendarTypeKey],
     queryFn: ({ signal }) =>
@@ -528,7 +521,7 @@ function GridCalendar({
     const counts = new Map<string, number>();
     for (const ep of episodes) {
       if (!ep.air_date) continue;
-      const key = getISOWeekKey(new Date(ep.air_date));
+      const key = getISOWeekKeyFromDateKey(ep.air_date);
       counts.set(key, (counts.get(key) ?? 0) + 1);
     }
     const crowded = new Set<string>();
@@ -737,7 +730,7 @@ function GridCalendar({
               : "text-muted-foreground hover:text-foreground hover:bg-muted"
           }`}
         >
-          {f.label}
+          {t(f.labelKey)}
         </button>
       ))}
       <button
@@ -765,7 +758,7 @@ function GridCalendar({
     <div className="space-y-4">
       {/* Header */}
       <PageHeader
-        kicker={`Month view · ${Intl.DateTimeFormat().resolvedOptions().timeZone}`}
+        kicker={`${t("calendar.monthView")} · ${Intl.DateTimeFormat().resolvedOptions().timeZone}`}
         title={monthTitle}
         right={headerRight}
       />
@@ -779,7 +772,7 @@ function GridCalendar({
       {loading ? (
         <GridCalendarSkeleton />
       ) : isError ? (
-        <CalendarFetchError />
+        <CalendarFetchError onRetry={() => void refetch()} />
       ) : (
         <div className="border border-border rounded-lg overflow-hidden">
           {/* Weekday headers */}
@@ -798,14 +791,16 @@ function GridCalendar({
           {weeks.map((week, wi) => {
             // Determine if this week is crowded: find the first non-null day
             const firstDay = week.find((d) => d !== null) as Date | undefined;
-            const weekKey = firstDay ? getISOWeekKey(firstDay) : null;
+            const weekKey = firstDay
+              ? getISOWeekKeyFromDateKey(formatDateKey(firstDay))
+              : null;
             const isCrowded = weekKey !== null && crowdedWeeks.has(weekKey);
             // Count episode airings for this week for the badge number
             const weekEpisodeCount = weekKey
               ? episodes.filter(
                   (ep) =>
                     ep.air_date &&
-                    getISOWeekKey(new Date(ep.air_date)) === weekKey,
+                    getISOWeekKeyFromDateKey(ep.air_date) === weekKey,
                 ).length
               : 0;
             return (
@@ -816,7 +811,9 @@ function GridCalendar({
                 {isCrowded && (
                   <div className="absolute top-1 right-1 z-10 pointer-events-none">
                     <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-orange-500/20 border border-orange-500/40 text-orange-400 text-[11px] font-mono font-semibold leading-none">
-                      {weekEpisodeCount} eps
+                      {t("calendar.stats.episodes", {
+                        count: weekEpisodeCount,
+                      })}
                     </span>
                   </div>
                 )}
@@ -854,8 +851,8 @@ function GridCalendar({
                             <span className="font-mono text-[13px] text-primary-text font-bold">
                               {day.getDate()}
                             </span>
-                            <span className="font-mono text-[11px] ml-1 tracking-widest text-primary-text opacity-80">
-                              TODAY
+                            <span className="font-mono text-[11px] ml-1 uppercase tracking-widest text-primary-text opacity-80">
+                              {t("home.today")}
                             </span>
                           </>
                         ) : (
@@ -879,22 +876,26 @@ function GridCalendar({
                               ? `S${item.data.season_number}E${item.data.episode_number} `
                               : item.type === "title"
                                 ? item.data.object_type === "MOVIE"
-                                  ? "FILM "
-                                  : "SHOW "
+                                  ? `${t("calendar.movie")} `
+                                  : `${t("calendar.show")} `
                                 : "";
                             return (
                               <div
                                 key={idx}
                                 className="bg-primary-soft text-primary-text border-l-2 border-primary px-1.5 py-0.5 rounded-sm text-[11px] font-medium leading-tight overflow-hidden text-ellipsis whitespace-nowrap"
                               >
-                                <span className="font-mono">{prefix}</span>
+                                <span className="font-mono uppercase">
+                                  {prefix}
+                                </span>
                                 {label}
                               </div>
                             );
                           })}
                           {itemCap < dayItems.length && (
                             <div className="text-[11px] text-muted-foreground pl-1.5">
-                              +{dayItems.length - itemCap} more
+                              {t("calendar.moreItems", {
+                                count: dayItems.length - itemCap,
+                              })}
                             </div>
                           )}
                         </div>

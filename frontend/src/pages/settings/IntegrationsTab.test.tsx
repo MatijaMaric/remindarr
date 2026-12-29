@@ -5,6 +5,7 @@ import {
   waitFor,
   cleanup,
   fireEvent,
+  within,
 } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
@@ -193,4 +194,86 @@ it("CSV import has one file picker, reachable by its label (#1415)", async () =>
   });
   await waitFor(() => expect(importCsv).toHaveBeenCalledTimes(1));
   expect(await screen.findByText("2 titles imported.")).toBeDefined();
+});
+
+const findDialog = () =>
+  document.querySelector<HTMLElement>('[role="alertdialog"]');
+
+function openDialog(button: HTMLElement): Promise<HTMLElement> {
+  fireEvent.click(button);
+  return waitFor(() => {
+    const dialog = findDialog();
+    if (!dialog) throw new Error("dialog not open");
+    return dialog;
+  });
+}
+
+function expectDialogClosed() {
+  // Compare to a boolean: a failing expect(element) prints the whole DOM tree,
+  // which takes seconds per retry.
+  return waitFor(() => expect(findDialog() === null).toBe(true));
+}
+
+describe("token confirmations (#1498)", () => {
+  const CASES = [
+    ["getFeedToken", "regenerateFeedToken", "Regenerate URL", "stops updating"],
+    ["getKioskToken", "regenerateKioskToken", "Regenerate", "TV or screen"],
+    ["getKioskToken", "revokeKioskToken", "Revoke", "TV or screen"],
+    [
+      "getWatchlistShareToken",
+      "regenerateWatchlistShareToken",
+      "Regenerate",
+      "loses access",
+    ],
+    [
+      "getWatchlistShareToken",
+      "revokeWatchlistShareToken",
+      "Revoke",
+      "loses access",
+    ],
+  ] as const;
+
+  for (const [getter, action, label, consequence] of CASES) {
+    it(`${action} asks first: Cancel calls nothing, Confirm calls once`, async () => {
+      (api[getter] as any).mockResolvedValue({ token: "tok" });
+      const act = spyOn(api, action).mockResolvedValue({
+        token: "new",
+      } as any);
+      spies.push(act);
+      render(<IntegrationsTab />, { wrapper: wrapper(newTestClient()) });
+
+      let dialog = await openDialog(await screen.findByText(label));
+      expect(dialog.textContent).toContain(consequence);
+      fireEvent.click(within(dialog).getByText("Cancel"));
+      await expectDialogClosed();
+      expect(act).not.toHaveBeenCalled();
+
+      dialog = await openDialog(screen.getByText(label));
+      fireEvent.click(within(dialog).getByText(label));
+      await waitFor(() => expect(act).toHaveBeenCalledTimes(1));
+    });
+  }
+
+  it("first-time generate stays one click", async () => {
+    const generate = spyOn(api, "regenerateFeedToken").mockResolvedValue({
+      token: "new",
+    } as any);
+    spies.push(generate);
+    render(<IntegrationsTab />, { wrapper: wrapper(newTestClient()) });
+
+    fireEvent.click(await screen.findByText("Generate Feed URL"));
+    await waitFor(() => expect(generate).toHaveBeenCalledTimes(1));
+    expect(findDialog() === null).toBe(true);
+  });
+
+  it("offers Retry, not one-click Generate, when the token fails to load", async () => {
+    (api.getFeedToken as any).mockRejectedValueOnce(new Error("boom"));
+    (api.getFeedToken as any).mockResolvedValue({ token: "tok" });
+    render(<IntegrationsTab />, { wrapper: wrapper(newTestClient()) });
+
+    const retry = await screen.findByText("Retry");
+    expect(screen.queryByText("Generate Feed URL")).toBeNull();
+    fireEvent.click(retry);
+    expect(await screen.findByText("Regenerate URL")).toBeDefined();
+  });
 });

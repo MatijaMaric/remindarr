@@ -57,6 +57,15 @@ export function invalidateFilterCaches(): void {
 
 // ─── Title / Offer / Score upserts ───────────────────────────────────────────
 
+// Rows per statement: D1 caps bound parameters at 100. Drizzle also binds a
+// value for each omitted column that has a constant default.
+const TITLE_ID_LOOKUP_CHUNK = 90;
+const TITLE_INSERT_CHUNK = 5; // 15 values + 2 defaults per title row
+const PROVIDER_INSERT_CHUNK = 20; // 4 columns per provider row
+const GENRE_INSERT_CHUNK = 45; // title_id + genre
+const SCORE_INSERT_CHUNK = 20; // 4 columns per score row
+const OFFER_INSERT_CHUNK = 11; // 9 columns per offer row
+
 /**
  * Upsert provider rows. Idempotent — any conflict on `id` updates the
  * descriptive fields. Used as the first step of `upsertTitles` so that
@@ -66,15 +75,10 @@ export async function upsertProviderRows(
   providerList: ParsedProvider[],
   tx: DrizzleDb,
 ): Promise<void> {
-  for (const p of providerList) {
+  for (let i = 0; i < providerList.length; i += PROVIDER_INSERT_CHUNK) {
     await tx
       .insert(providers)
-      .values({
-        id: p.id,
-        name: p.name,
-        technicalName: p.technicalName,
-        iconUrl: p.iconUrl,
-      })
+      .values(providerList.slice(i, i + PROVIDER_INSERT_CHUNK))
       .onConflictDoUpdate({
         target: providers.id,
         set: {
@@ -87,34 +91,83 @@ export async function upsertProviderRows(
   }
 }
 
+function titleRowValues(t: ParsedTitle) {
+  return {
+    id: t.id,
+    objectType: t.objectType,
+    title: t.title,
+    originalTitle: t.originalTitle,
+    releaseYear: t.releaseYear,
+    releaseDate: t.releaseDate,
+    runtimeMinutes: t.runtimeMinutes,
+    shortDescription: t.shortDescription,
+    originalLanguage: t.originalLanguage,
+    imdbId: t.imdbId,
+    tmdbId: t.tmdbId,
+    posterUrl: t.posterUrl,
+    backdropUrl: t.backdropUrl,
+    ageCertification: t.ageCertification,
+    tmdbUrl: t.tmdbUrl,
+    updatedAt: sql`datetime('now')`,
+  };
+}
+
 /**
- * Upsert a single title row, refreshing all mutable fields and bumping
+ * Split titles into batches of at most TITLE_INSERT_CHUNK in which no id
+ * repeats, so a title listed twice is still written twice, in order.
+ */
+function batchTitles(parsedTitles: ParsedTitle[]): ParsedTitle[][] {
+  const batches: ParsedTitle[][] = [];
+  let ids = new Set<string>();
+  for (const t of parsedTitles) {
+    if (ids.size === 0 || ids.size === TITLE_INSERT_CHUNK || ids.has(t.id)) {
+      batches.push([]);
+      ids = new Set();
+    }
+    batches[batches.length - 1].push(t);
+    ids.add(t.id);
+  }
+  return batches;
+}
+
+/**
+ * Group titles whose child rows fit in one insert together. A title with more
+ * rows than that gets its own group. Replacing rows group by group means the
+ * insert directly follows the delete, so no title waits for another's rows.
+ */
+function groupByRowCount<T>(
+  items: T[],
+  rowCount: (item: T) => number,
+  limit: number,
+): T[][] {
+  const groups: T[][] = [];
+  let used = 0;
+  for (const item of items) {
+    const count = rowCount(item);
+    if (groups.length === 0 || used + count > limit) {
+      groups.push([]);
+      used = 0;
+    }
+    groups[groups.length - 1].push(item);
+    used += count;
+  }
+  return groups;
+}
+
+// The four helpers below take one batch from `batchTitles`: unique ids, at most
+// TITLE_INSERT_CHUNK titles.
+
+/**
+ * Upsert title rows, refreshing all mutable fields and bumping
  * `updated_at`. Existing rows are matched by primary key.
  */
-export async function upsertTitleRow(
-  t: ParsedTitle,
+export async function upsertTitleRows(
+  batch: ParsedTitle[],
   tx: DrizzleDb,
 ): Promise<void> {
   await tx
     .insert(titles)
-    .values({
-      id: t.id,
-      objectType: t.objectType,
-      title: t.title,
-      originalTitle: t.originalTitle,
-      releaseYear: t.releaseYear,
-      releaseDate: t.releaseDate,
-      runtimeMinutes: t.runtimeMinutes,
-      shortDescription: t.shortDescription,
-      originalLanguage: t.originalLanguage,
-      imdbId: t.imdbId,
-      tmdbId: t.tmdbId,
-      posterUrl: t.posterUrl,
-      backdropUrl: t.backdropUrl,
-      ageCertification: t.ageCertification,
-      tmdbUrl: t.tmdbUrl,
-      updatedAt: sql`datetime('now')`,
-    })
+    .values(batch.map(titleRowValues))
     .onConflictDoUpdate({
       target: titles.id,
       set: {
@@ -138,72 +191,89 @@ export async function upsertTitleRow(
 }
 
 /**
- * Replace the title's genre membership with the provided list. The
+ * Replace each title's genre membership with the provided list. The
  * existing rows are deleted first so the set ends up exactly equal to
  * `genres` (deduplicated via `onConflictDoNothing` on the composite key).
  */
 export async function upsertTitleGenres(
-  titleId: string,
-  genres: string[] | undefined,
+  batch: { id: string; genres?: string[] }[],
   tx: DrizzleDb,
 ): Promise<void> {
-  await tx.delete(titleGenres).where(eq(titleGenres.titleId, titleId)).run();
-  for (const genre of genres ?? []) {
-    await tx
-      .insert(titleGenres)
-      .values({ titleId, genre })
-      .onConflictDoNothing()
-      .run();
+  const groups = groupByRowCount(
+    batch,
+    (t) => t.genres?.length ?? 0,
+    GENRE_INSERT_CHUNK,
+  );
+  for (const group of groups) {
+    const ids = group.map((t) => t.id);
+    await tx.delete(titleGenres).where(inArray(titleGenres.titleId, ids)).run();
+    const rows = group.flatMap((t) =>
+      (t.genres ?? []).map((genre) => ({ titleId: t.id, genre })),
+    );
+    for (let i = 0; i < rows.length; i += GENRE_INSERT_CHUNK) {
+      await tx
+        .insert(titleGenres)
+        .values(rows.slice(i, i + GENRE_INSERT_CHUNK))
+        .onConflictDoNothing()
+        .run();
+    }
   }
 }
 
 /**
- * Replace the title's offers, preserving previously stored deep links
- * keyed by (providerId, monetizationType). When a duplicate provider ID
- * has been remapped to a canonical ID, the canonical key is also indexed
+ * Replace each title's offers, preserving previously stored deep links
+ * keyed by (titleId, providerId, monetizationType). When a duplicate provider
+ * ID has been remapped to a canonical ID, the canonical key is also indexed
  * so the deep link survives the remap.
  *
- * Caller is expected to skip this when `newOffers` is empty — that case
+ * Titles with no offers are skipped unless `offersFetched` is set — that case
  * is treated as "no new offer data" and we deliberately leave existing
  * offers untouched (prevents sync fallbacks from wiping availability).
  */
 export async function mergeOffers(
-  titleId: string,
-  newOffers: ParsedOffer[],
+  batch: Pick<ParsedTitle, "id" | "offers" | "offersFetched">[],
   tx: DrizzleDb,
-  offersFetched = false,
 ): Promise<void> {
-  if (newOffers.length === 0 && !offersFetched) return;
+  const groups = groupByRowCount(
+    batch.filter((t) => t.offers.length > 0 || t.offersFetched),
+    (t) => t.offers.length,
+    OFFER_INSERT_CHUNK,
+  );
+  for (const group of groups) {
+    const ids = group.map((t) => t.id);
 
-  // Preserve deep links: build a map of (providerId, monetizationType) → deepLink
-  const existingOffers = await tx
-    .select({
-      providerId: offers.providerId,
-      monetizationType: offers.monetizationType,
-      deepLink: offers.deepLink,
-    })
-    .from(offers)
-    .where(eq(offers.titleId, titleId))
-    .all();
-  const deepLinkMap = new Map<string, string>();
-  for (const o of existingOffers) {
-    if (o.deepLink && o.providerId != null) {
-      deepLinkMap.set(`${o.providerId}:${o.monetizationType}`, o.deepLink);
-      // Also index by canonical ID so remapped duplicate providers keep their deep links
-      const canonical = canonicalProviderId(o.providerId);
-      if (canonical !== o.providerId) {
-        deepLinkMap.set(`${canonical}:${o.monetizationType}`, o.deepLink);
+    // Preserve deep links: map (titleId, providerId, monetizationType) → deepLink
+    const existingOffers = await tx
+      .select({
+        titleId: offers.titleId,
+        providerId: offers.providerId,
+        monetizationType: offers.monetizationType,
+        deepLink: offers.deepLink,
+      })
+      .from(offers)
+      .where(inArray(offers.titleId, ids))
+      .all();
+    const deepLinkMap = new Map<string, string>();
+    for (const o of existingOffers) {
+      if (o.deepLink && o.providerId != null) {
+        deepLinkMap.set(
+          `${o.titleId}:${o.providerId}:${o.monetizationType}`,
+          o.deepLink,
+        );
+        // Also index by canonical ID so remapped duplicate providers keep their deep links
+        const canonical = canonicalProviderId(o.providerId);
+        if (canonical !== o.providerId) {
+          deepLinkMap.set(
+            `${o.titleId}:${canonical}:${o.monetizationType}`,
+            o.deepLink,
+          );
+        }
       }
     }
-  }
 
-  await tx.delete(offers).where(eq(offers.titleId, titleId)).run();
-  for (const o of newOffers) {
-    const preservedDeepLink =
-      deepLinkMap.get(`${o.providerId}:${o.monetizationType}`) ?? null;
-    await tx
-      .insert(offers)
-      .values({
+    await tx.delete(offers).where(inArray(offers.titleId, ids)).run();
+    const rows = group.flatMap((t) =>
+      t.offers.map((o) => ({
         titleId: o.titleId,
         providerId: o.providerId,
         monetizationType: o.monetizationType,
@@ -211,30 +281,39 @@ export async function mergeOffers(
         priceValue: o.priceValue,
         priceCurrency: o.priceCurrency,
         url: o.url,
-        deepLink: preservedDeepLink,
+        deepLink:
+          deepLinkMap.get(`${t.id}:${o.providerId}:${o.monetizationType}`) ??
+          null,
         availableTo: o.availableTo,
-      })
-      .run();
+      })),
+    );
+    for (let i = 0; i < rows.length; i += OFFER_INSERT_CHUNK) {
+      await tx
+        .insert(offers)
+        .values(rows.slice(i, i + OFFER_INSERT_CHUNK))
+        .run();
+    }
   }
 }
 
 /**
- * Upsert a single title's score row. Conflict on `title_id` updates all
- * three score columns from the incoming payload.
+ * Upsert score rows. Conflict on `title_id` updates all three score columns
+ * from the incoming payload.
  */
 export async function upsertScores(
-  titleId: string,
-  parsedScores: ParsedScores,
+  batch: { id: string; scores: ParsedScores }[],
   tx: DrizzleDb,
 ): Promise<void> {
   await tx
     .insert(scores)
-    .values({
-      titleId,
-      imdbScore: parsedScores.imdbScore,
-      imdbVotes: parsedScores.imdbVotes,
-      tmdbScore: parsedScores.tmdbScore,
-    })
+    .values(
+      batch.map((t) => ({
+        titleId: t.id,
+        imdbScore: t.scores.imdbScore,
+        imdbVotes: t.scores.imdbVotes,
+        tmdbScore: t.scores.tmdbScore,
+      })),
+    )
     .onConflictDoUpdate({
       target: scores.titleId,
       set: {
@@ -247,12 +326,11 @@ export async function upsertScores(
 }
 
 /**
- * Top-level orchestrator: upserts providers (FK targets), then for each
- * title upserts the title row, replaces genre membership, merges offers
- * (preserving deep links), and upserts scores. The filter caches are
- * invalidated once at the end. Behaviour is identical to the prior
- * monolithic implementation; the helpers exist for testability and
- * clearer error origin.
+ * Top-level orchestrator: upserts providers (FK targets), then for each small
+ * batch of titles upserts the title rows, replaces genre membership, merges
+ * offers (preserving deep links), and upserts scores. Batches stay small so a
+ * failed write leaves at most one batch half-written. The filter caches are
+ * invalidated once at the end.
  */
 export async function upsertTitles(parsedTitles: ParsedTitle[]) {
   return traceDbQuery("upsertTitles", async () => {
@@ -262,24 +340,17 @@ export async function upsertTitles(parsedTitles: ParsedTitle[]) {
     const providerList = extractProviders(parsedTitles);
     await upsertProviderRows(providerList, db);
 
-    for (const t of parsedTitles) {
-      await upsertTitleRow(t, db);
-      await upsertTitleGenres(t.id, t.genres, db);
-      await mergeOffers(t.id, t.offers, db, t.offersFetched);
-      await upsertScores(t.id, t.scores, db);
+    for (const batch of batchTitles(parsedTitles)) {
+      await upsertTitleRows(batch, db);
+      await upsertTitleGenres(batch, db);
+      await mergeOffers(batch, db);
+      await upsertScores(batch, db);
     }
 
     invalidateFilterCaches();
     return parsedTitles.length;
   });
 }
-
-// D1 caps bound parameters at 100 per statement.
-const TITLE_ID_LOOKUP_CHUNK = 90;
-const TITLE_INSERT_CHUNK = 6; // 16 columns per title row
-const PROVIDER_INSERT_CHUNK = 20; // 4 columns per provider row
-const GENRE_INSERT_CHUNK = 45; // title_id + genre
-const SCORE_INSERT_CHUNK = 20; // 4 columns per score row
 
 /**
  * Insert provider rows that don't exist yet, leaving existing rows untouched
@@ -347,26 +418,7 @@ export async function insertTitlesIfAbsent(
       const chunk = fresh.slice(i, i + TITLE_INSERT_CHUNK);
       const rows = await db
         .insert(titles)
-        .values(
-          chunk.map((t) => ({
-            id: t.id,
-            objectType: t.objectType,
-            title: t.title,
-            originalTitle: t.originalTitle,
-            releaseYear: t.releaseYear,
-            releaseDate: t.releaseDate,
-            runtimeMinutes: t.runtimeMinutes,
-            shortDescription: t.shortDescription,
-            originalLanguage: t.originalLanguage,
-            imdbId: t.imdbId,
-            tmdbId: t.tmdbId,
-            posterUrl: t.posterUrl,
-            backdropUrl: t.backdropUrl,
-            ageCertification: t.ageCertification,
-            tmdbUrl: t.tmdbUrl,
-            updatedAt: sql`datetime('now')`,
-          })),
-        )
+        .values(chunk.map(titleRowValues))
         .onConflictDoNothing()
         .returning({ id: titles.id });
       for (const row of rows) insertedIds.push(row.id);
@@ -407,7 +459,7 @@ export async function insertTitlesIfAbsent(
     }
     for (const title of fresh) {
       if (!inserted.has(title.id) || title.offers.length === 0) continue;
-      await mergeOffers(title.id, title.offers, db, title.offersFetched);
+      await mergeOffers([title], db);
     }
 
     invalidateFilterCaches();

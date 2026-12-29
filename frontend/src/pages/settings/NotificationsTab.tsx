@@ -24,6 +24,8 @@ import {
   SLabel,
   SMessage,
 } from "../../components/settings/kit";
+import { ConfirmButton } from "../../components/settings/ConfirmButton";
+import { currentLanguage } from "../../i18n";
 import { cn } from "@/lib/utils";
 
 const TIMEZONE_OPTIONS = (() => {
@@ -57,6 +59,17 @@ const PROVIDER_META: Record<
   webhook: { label: "Webhook", icon: "W", color: "oklch(0.7 0.06 200)" },
 };
 
+/** Weekday name in the UI language; 0 = Sunday, as stored by the API. */
+function weekdayName(day: number, weekday: "long" | "short"): string {
+  // 2023-01-01 was a Sunday.
+  return new Intl.DateTimeFormat(currentLanguage(), {
+    weekday,
+    timeZone: "UTC",
+  }).format(Date.UTC(2023, 0, 1 + day));
+}
+
+const WEEKDAYS = [0, 1, 2, 3, 4, 5, 6];
+
 function providerMeta(id: string) {
   return (
     PROVIDER_META[id] ?? {
@@ -68,6 +81,7 @@ function providerMeta(id: string) {
 }
 
 function PushNotificationsSection() {
+  const { t } = useTranslation();
   const [loading, setLoading] = useState(true);
   const [enabling, setEnabling] = useState(false);
   const [disabling, setDisabling] = useState(false);
@@ -80,45 +94,46 @@ function PushNotificationsSection() {
   const [err, setErr] = useState("");
   const [testing, setTesting] = useState(false);
 
-  const refresh = useCallback(async (signal?: AbortSignal) => {
-    try {
-      const [{ notifiers }, subscription] = await Promise.all([
-        api.getNotifiers(signal),
-        getExistingSubscription(),
-      ]);
-      if (signal?.aborted) return;
-      const webpushNotifier =
-        notifiers.find((n) => n.provider === "webpush") || null;
+  const refresh = useCallback(
+    async (signal?: AbortSignal) => {
+      try {
+        const [{ notifiers }, subscription] = await Promise.all([
+          api.getNotifiers(signal),
+          getExistingSubscription(),
+        ]);
+        if (signal?.aborted) return;
+        const webpushNotifier =
+          notifiers.find((n) => n.provider === "webpush") || null;
 
-      if (webpushNotifier && !webpushNotifier.enabled) {
-        try {
-          await unsubscribeFromPush();
-        } catch {
-          /* ignore */
+        if (webpushNotifier && !webpushNotifier.enabled) {
+          try {
+            await unsubscribeFromPush();
+          } catch {
+            /* ignore */
+          }
+          try {
+            await api.deleteNotifier(webpushNotifier.id);
+          } catch {
+            /* ignore */
+          }
+          setPushNotifier(null);
+          setHasSubscription(false);
+          setErr(t("settings.push.expired"));
+        } else {
+          // No subscription in this browser does not mean push is off: it may be
+          // on another device. Never delete the notifier just for viewing (#1415).
+          setPushNotifier(webpushNotifier);
+          setHasSubscription(!!subscription);
         }
-        try {
-          await api.deleteNotifier(webpushNotifier.id);
-        } catch {
-          /* ignore */
-        }
-        setPushNotifier(null);
-        setHasSubscription(false);
-        setErr(
-          "Push subscription expired. Please re-enable push notifications.",
-        );
-      } else {
-        // No subscription in this browser does not mean push is off: it may be
-        // on another device. Never delete the notifier just for viewing (#1415).
-        setPushNotifier(webpushNotifier);
-        setHasSubscription(!!subscription);
+        setPermissionState(Notification.permission);
+      } catch {
+        // ignore
+      } finally {
+        if (!signal?.aborted) setLoading(false);
       }
-      setPermissionState(Notification.permission);
-    } catch {
-      // ignore
-    } finally {
-      if (!signal?.aborted) setLoading(false);
-    }
-  }, []);
+    },
+    [t],
+  );
 
   useEffect(() => {
     const controller = new AbortController();
@@ -134,9 +149,7 @@ function PushNotificationsSection() {
       const permission = await Notification.requestPermission();
       setPermissionState(permission);
       if (permission !== "granted") {
-        setErr(
-          "Notification permission denied. Please enable it in your browser settings.",
-        );
+        setErr(t("profile.notificationDenied"));
         return;
       }
 
@@ -172,14 +185,12 @@ function PushNotificationsSection() {
         } catch {
           /* ignore */
         }
-        setErr(
-          "Could not establish a working push subscription. Please try clearing site data and re-enabling.",
-        );
+        setErr(t("settings.push.subscribeFailed"));
         await refresh();
         return;
       }
 
-      setMsg("Push notifications enabled");
+      setMsg(t("profile.pushEnabled"));
       await refresh();
     } catch (e: unknown) {
       setErr(e instanceof Error ? e.message : String(e));
@@ -197,7 +208,7 @@ function PushNotificationsSection() {
       if (pushNotifier) {
         await api.deleteNotifier(pushNotifier.id);
       }
-      setMsg("Push notifications disabled");
+      setMsg(t("profile.pushDisabled"));
       await refresh();
     } catch (e: unknown) {
       setErr(e instanceof Error ? e.message : String(e));
@@ -214,7 +225,7 @@ function PushNotificationsSection() {
     try {
       const result = await api.testNotifier(pushNotifier.id);
       if (result.success) {
-        setMsg(result.message);
+        setMsg(t("settings.notifiers.testSent"));
       } else if (
         result.message.toLowerCase().includes("subscription expired")
       ) {
@@ -230,9 +241,7 @@ function PushNotificationsSection() {
         }
         setPushNotifier(null);
         setHasSubscription(false);
-        setErr(
-          "Push subscription expired. Please re-enable push notifications.",
-        );
+        setErr(t("settings.push.expired"));
       } else {
         setErr(result.message);
       }
@@ -243,13 +252,11 @@ function PushNotificationsSection() {
     }
   }
 
-  const { t } = useTranslation();
-
   if (loading) {
     return (
       <SCard
         title={t("profile.pushNotifications")}
-        subtitle="Native notifications directly from the browser. Works even when Remindarr is closed."
+        subtitle={t("settings.push.subtitle")}
       >
         <div className="text-muted-foreground text-sm">
           {t("profile.loadingPushStatus")}
@@ -266,7 +273,7 @@ function PushNotificationsSection() {
   return (
     <SCard
       title={t("profile.pushNotifications")}
-      subtitle="Native notifications directly from the browser. Works even when Remindarr is closed."
+      subtitle={t("settings.push.subtitle")}
     >
       <div className="space-y-3.5">
         {msg && <SMessage kind="success">{msg}</SMessage>}
@@ -295,21 +302,23 @@ function PushNotificationsSection() {
             <div className="flex items-center gap-2.5 mb-1 flex-wrap">
               <div className="text-base font-bold text-foreground">
                 {isEnabled
-                  ? "Push notifications are enabled"
+                  ? t("settings.push.statusEnabled")
                   : onOtherDevice
-                    ? "Push notifications are on for another device"
-                    : "Get notified about new releases"}
+                    ? t("settings.push.statusOtherDevice")
+                    : t("settings.push.statusOff")}
               </div>
-              {isEnabled && <SStatusPill kind="ok">Active</SStatusPill>}
+              {isEnabled && (
+                <SStatusPill kind="ok">{t("settings.push.active")}</SStatusPill>
+              )}
             </div>
             <div className="text-xs text-muted-foreground font-mono leading-relaxed">
               {isEnabled
-                ? "You'll receive notifications on this device"
+                ? t("settings.push.hintEnabled")
                 : isDenied
-                  ? "Notifications are blocked. Enable them in your browser settings."
+                  ? t("settings.push.hintBlocked")
                   : onOtherDevice
-                    ? "Enable here to receive them on this device instead"
-                    : "Receive native push notifications for new episodes and movies"}
+                    ? t("settings.push.hintOtherDevice")
+                    : t("settings.push.hintOff")}
             </div>
           </div>
           <div className="flex gap-2 shrink-0">
@@ -365,6 +374,7 @@ function formatAttemptedAt(ts: number): string {
 }
 
 function NotifierDeliveryHistory({ notifierId }: { notifierId: string }) {
+  const { t } = useTranslation();
   const { data: history, isLoading: loading } = useQuery({
     queryKey: ["notifier-history", notifierId],
     queryFn: ({ signal }) => api.getNotifierHistory(notifierId, signal),
@@ -373,7 +383,7 @@ function NotifierDeliveryHistory({ notifierId }: { notifierId: string }) {
   if (loading) {
     return (
       <div className="text-muted-foreground text-xs font-mono mt-3">
-        Loading history...
+        {t("settings.notifiers.historyLoading")}
       </div>
     );
   }
@@ -382,10 +392,10 @@ function NotifierDeliveryHistory({ notifierId }: { notifierId: string }) {
     return (
       <div className="mt-3 pt-3 border-t border-border">
         <div className="text-xs font-medium text-muted-foreground mb-1.5">
-          Delivery History
+          {t("settings.notifiers.historyTitle")}
         </div>
         <div className="text-muted-foreground text-xs font-mono">
-          No deliveries recorded yet.
+          {t("settings.notifiers.historyEmpty")}
         </div>
       </div>
     );
@@ -395,10 +405,10 @@ function NotifierDeliveryHistory({ notifierId }: { notifierId: string }) {
     <div className="mt-3 pt-3 border-t border-border">
       <div className="flex items-center gap-2 mb-2">
         <div className="text-xs font-medium text-muted-foreground">
-          Delivery History
+          {t("settings.notifiers.historyTitle")}
         </div>
         <SStatusPill kind={statusPillKind(history.successRate)}>
-          {history.successRate}% 7d
+          {t("settings.notifiers.successRate", { rate: history.successRate })}
         </SStatusPill>
       </div>
       <div className="space-y-1">
@@ -422,7 +432,9 @@ function NotifierDeliveryHistory({ notifierId }: { notifierId: string }) {
             </span>
             {row.eventKind && (
               <span className="text-muted-foreground shrink-0">
-                {row.eventKind}
+                {t(`settings.notifiers.events.${row.eventKind}`, {
+                  defaultValue: row.eventKind,
+                })}
               </span>
             )}
             {row.latencyMs != null && (
@@ -504,7 +516,7 @@ function NotificationsSection() {
 
   const deleteNotifierMutation = useMutation({
     mutationFn: (id: string) => api.deleteNotifier(id),
-    onError: () => toast.error("Failed to delete notifier"),
+    onError: () => toast.error(t("settings.notifiers.deleteError")),
     onSettled: () => void qc.invalidateQueries({ queryKey: ["notifiers"] }),
   });
 
@@ -608,7 +620,7 @@ function NotificationsSection() {
           streaming_alerts_enabled: formStreamingAlerts,
           ...quietFields,
         });
-        setMsg("Notifier updated");
+        setMsg(t("settings.notifiers.updated"));
       } else {
         await api.createNotifier({
           provider: formProvider,
@@ -620,7 +632,7 @@ function NotificationsSection() {
           streaming_alerts_enabled: formStreamingAlerts,
           ...quietFields,
         });
-        setMsg("Notifier created");
+        setMsg(t("settings.notifiers.created"));
       }
       resetForm();
       void qc.invalidateQueries({ queryKey: ["notifiers"] });
@@ -635,7 +647,7 @@ function NotificationsSection() {
     setMsg("");
     setErr("");
     deleteNotifierMutation.mutate(id, {
-      onSuccess: () => setMsg("Notifier deleted"),
+      onSuccess: () => setMsg(t("settings.notifiers.deleted")),
     });
   }
 
@@ -646,7 +658,7 @@ function NotificationsSection() {
     try {
       const result = await api.testNotifier(id);
       if (result.success) {
-        setMsg(result.message);
+        setMsg(t("settings.notifiers.testSent"));
       } else {
         setErr(result.message);
       }
@@ -688,9 +700,12 @@ function NotificationsSection() {
 
   if (loading) {
     return (
-      <SCard title="Notifiers" subtitle="How and when you receive alerts">
+      <SCard
+        title={t("settings.notifiers.title")}
+        subtitle={t("settings.notifiers.subtitle")}
+      >
         <div className="text-muted-foreground text-sm">
-          Loading notifications...
+          {t("settings.notifiers.loading")}
         </div>
       </SCard>
     );
@@ -698,26 +713,19 @@ function NotificationsSection() {
 
   function describeDigest(n: Notifier) {
     if (n.digest_mode === "weekly") {
-      const dayName = [
-        "Sunday",
-        "Monday",
-        "Tuesday",
-        "Wednesday",
-        "Thursday",
-        "Friday",
-        "Saturday",
-      ][n.digest_day ?? 1];
-      return `Weekly · ${dayName}`;
+      return t("settings.notifiers.weeklyOn", {
+        day: weekdayName(n.digest_day ?? 1, "long"),
+      });
     }
-    if (n.digest_mode === "off") return "Off · per-event";
-    return "Daily";
+    if (n.digest_mode === "off") return t("settings.notifiers.perEvent");
+    return t("settings.notifiers.daily");
   }
 
   return (
     <>
       <SCard
-        title="Notifiers"
-        subtitle="How and when you receive alerts"
+        title={t("settings.notifiers.title")}
+        subtitle={t("settings.notifiers.subtitle")}
         action={
           !showForm && (
             <SButton
@@ -729,7 +737,7 @@ function NotificationsSection() {
                 setErr("");
               }}
             >
-              Add notifier
+              {t("settings.notifiers.add")}
             </SButton>
           )
         }
@@ -754,7 +762,7 @@ function NotificationsSection() {
 
           {!notifiersError && notifiers.length === 0 && !showForm && (
             <p className="text-muted-foreground text-sm py-1">
-              No notifiers configured.
+              {t("settings.notifiers.empty")}
             </p>
           )}
 
@@ -782,10 +790,14 @@ function NotificationsSection() {
                         {meta.label}
                       </div>
                       <SStatusPill kind={n.enabled ? "ok" : "neutral"}>
-                        {n.enabled ? "Enabled" : "Disabled"}
+                        {n.enabled
+                          ? t("settings.enabled")
+                          : t("settings.disabled")}
                       </SStatusPill>
                       {n.streaming_alerts_enabled !== false && (
-                        <SStatusPill kind="amber">Streaming alerts</SStatusPill>
+                        <SStatusPill kind="amber">
+                          {t("settings.notifiers.streamingPill")}
+                        </SStatusPill>
                       )}
                     </div>
                   </div>
@@ -799,15 +811,17 @@ function NotificationsSection() {
                       {toggling === n.id
                         ? "..."
                         : n.enabled
-                          ? "Disable"
-                          : "Enable"}
+                          ? t("profile.disablePush")
+                          : t("profile.enablePush")}
                     </SButton>
                     <SButton
                       small
                       onClick={() => handleTest(n.id)}
                       disabled={testing === n.id}
                     >
-                      {testing === n.id ? "Sending..." : "Test"}
+                      {testing === n.id
+                        ? t("settings.notifiers.sending")
+                        : t("profile.testPush")}
                     </SButton>
                     <SButton
                       variant="ghost"
@@ -815,30 +829,50 @@ function NotificationsSection() {
                       onClick={() => handlePreview(n.id)}
                       disabled={previewing === n.id}
                     >
-                      {previewing === n.id ? "Loading..." : "Preview"}
+                      {previewing === n.id
+                        ? t("common.loading")
+                        : t("settings.notifiers.preview")}
                     </SButton>
                     <SButton variant="ghost" small onClick={() => startEdit(n)}>
-                      Edit
+                      {t("settings.notifiers.edit")}
                     </SButton>
-                    <SButton
+                    <ConfirmButton
                       variant="outline"
                       small
                       danger
-                      onClick={() => handleDelete(n.id)}
+                      title={t("settings.notifiers.deleteConfirmTitle", {
+                        name: meta.label,
+                      })}
+                      description={t(
+                        "settings.notifiers.deleteConfirmDescription",
+                      )}
+                      confirmLabel={t("settings.notifiers.delete")}
+                      onConfirm={() => handleDelete(n.id)}
                     >
-                      Delete
-                    </SButton>
+                      {t("settings.notifiers.delete")}
+                    </ConfirmButton>
                   </div>
                 </div>
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-border">
-                  <SKeyValue k="Time" v={`${n.notify_time} ${n.timezone}`} />
-                  <SKeyValue k="Frequency" v={describeDigest(n)} />
-                  <SKeyValue k="Last sent" v={n.last_sent_date ?? "—"} />
+                  <SKeyValue
+                    k={t("settings.notifiers.time")}
+                    v={`${n.notify_time} ${n.timezone}`}
+                  />
+                  <SKeyValue
+                    k={t("settings.notifiers.frequency")}
+                    v={describeDigest(n)}
+                  />
+                  <SKeyValue
+                    k={t("settings.notifiers.lastSent")}
+                    v={n.last_sent_date ?? "—"}
+                  />
                 </div>
                 {previewContent[n.id] && (
                   <div className="mt-3 pt-3 border-t border-border">
                     <div className="text-xs font-medium text-muted-foreground mb-2">
-                      Content Preview · {previewContent[n.id].date}
+                      {t("settings.notifiers.previewTitle", {
+                        date: previewContent[n.id].date,
+                      })}
                     </div>
                     <pre className="text-[11px] text-foreground-secondary font-mono whitespace-pre-wrap overflow-auto max-h-48 bg-card rounded-md p-3 leading-relaxed">
                       {JSON.stringify(previewContent[n.id], null, 2)}
@@ -854,7 +888,7 @@ function NotificationsSection() {
                         })
                       }
                     >
-                      Dismiss
+                      {t("settings.notifiers.dismissPreview")}
                     </button>
                   </div>
                 )}
@@ -867,11 +901,15 @@ function NotificationsSection() {
 
       {showForm && (
         <SCard
-          title={editingId ? "Edit notifier" : "Add a notifier"}
-          subtitle="Pick a provider and configure delivery."
+          title={
+            editingId
+              ? t("settings.notifiers.editTitle")
+              : t("settings.notifiers.addTitle")
+          }
+          subtitle={t("settings.notifiers.formSubtitle")}
         >
           <form onSubmit={handleSave} className="space-y-0">
-            <SLabel>Provider</SLabel>
+            <SLabel>{t("settings.notifiers.provider")}</SLabel>
             <div className="flex gap-2 mb-5 flex-wrap">
               {providers.map((p) => {
                 const meta = providerMeta(p);
@@ -901,8 +939,8 @@ function NotificationsSection() {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               {formProvider === "discord" && (
                 <SFormRow
-                  label="Webhook URL"
-                  hint={<span>required</span>}
+                  label={t("settings.notifiers.webhookUrl")}
+                  hint={<span>{t("settings.notifiers.required")}</span>}
                   className="sm:col-span-2"
                 >
                   <SInput
@@ -922,12 +960,12 @@ function NotificationsSection() {
                 <SFormRow
                   label={
                     formProvider === "ntfy"
-                      ? "Topic URL"
+                      ? t("settings.notifiers.topicUrl")
                       : formProvider === "gotify"
-                        ? "Server URL"
-                        : "Webhook URL"
+                        ? t("settings.notifiers.serverUrl")
+                        : t("settings.notifiers.webhookUrl")
                   }
-                  hint={<span>required</span>}
+                  hint={<span>{t("settings.notifiers.required")}</span>}
                   className="sm:col-span-2"
                 >
                   <SInput
@@ -951,11 +989,13 @@ function NotificationsSection() {
                 <SFormRow
                   label={
                     formProvider === "gotify"
-                      ? "Application token"
-                      : "Access token"
+                      ? t("settings.notifiers.applicationToken")
+                      : t("settings.notifiers.accessToken")
                   }
                   hint={
-                    formProvider === "ntfy" ? <span>optional</span> : undefined
+                    formProvider === "ntfy" ? (
+                      <span>{t("common.optional")}</span>
+                    ) : undefined
                   }
                   className="sm:col-span-2"
                 >
@@ -965,8 +1005,8 @@ function NotificationsSection() {
                     onChange={setFormToken}
                     placeholder={
                       formProvider === "gotify"
-                        ? "App token from Gotify"
-                        : "Bearer token (leave empty for public topics)"
+                        ? t("settings.notifiers.applicationTokenPlaceholder")
+                        : t("settings.notifiers.accessTokenPlaceholder")
                     }
                     required={formProvider === "gotify"}
                   />
@@ -975,22 +1015,29 @@ function NotificationsSection() {
 
               {formProvider === "webhook" && (
                 <SFormRow
-                  label="Signing secret"
-                  hint={<span>optional — HMAC-SHA256</span>}
+                  label={t("settings.notifiers.signingSecret")}
+                  hint={
+                    <span>{t("settings.notifiers.signingSecretHint")}</span>
+                  }
                   className="sm:col-span-2"
                 >
                   <SInput
                     type="password"
                     value={formSecret}
                     onChange={setFormSecret}
-                    placeholder="Leave empty to skip request signing"
+                    placeholder={t(
+                      "settings.notifiers.signingSecretPlaceholder",
+                    )}
                   />
                 </SFormRow>
               )}
 
               {formProvider === "telegram" && (
                 <>
-                  <SFormRow label="Bot token" hint={<span>required</span>}>
+                  <SFormRow
+                    label={t("settings.notifiers.botToken")}
+                    hint={<span>{t("settings.notifiers.required")}</span>}
+                  >
                     <SInput
                       type="password"
                       value={formBotToken}
@@ -999,7 +1046,10 @@ function NotificationsSection() {
                       required
                     />
                   </SFormRow>
-                  <SFormRow label="Chat ID" hint={<span>required</span>}>
+                  <SFormRow
+                    label={t("settings.notifiers.chatId")}
+                    hint={<span>{t("settings.notifiers.required")}</span>}
+                  >
                     <SInput
                       value={formChatId}
                       onChange={setFormChatId}
@@ -1010,7 +1060,7 @@ function NotificationsSection() {
                 </>
               )}
 
-              <SFormRow label="Notification time">
+              <SFormRow label={t("settings.notifiers.notificationTime")}>
                 <SInput
                   type="time"
                   value={formTime}
@@ -1019,7 +1069,7 @@ function NotificationsSection() {
                   required
                 />
               </SFormRow>
-              <SFormRow label="Timezone">
+              <SFormRow label={t("settings.notifiers.timezone")}>
                 <SInput
                   value={formTimezone}
                   onChange={setFormTimezone}
@@ -1035,54 +1085,52 @@ function NotificationsSection() {
               </SFormRow>
             </div>
 
-            <SDivider label="Frequency" />
+            <SDivider label={t("settings.notifiers.frequency")} />
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 mb-3.5">
               <SRadioCard
                 selected={formDigestMode === "daily"}
-                title="Daily digest"
-                desc="One message at notify time with every new episode or release."
+                title={t("settings.notifiers.dailyDigest")}
+                desc={t("settings.notifiers.dailyDigestDesc")}
                 onClick={() => setFormDigestMode("daily")}
               />
               <SRadioCard
                 selected={formDigestMode === "weekly"}
-                title="Weekly digest"
-                desc="A single round-up each week. Quieter, but items can stack."
+                title={t("settings.notifiers.weeklyDigest")}
+                desc={t("settings.notifiers.weeklyDigestDesc")}
                 onClick={() => setFormDigestMode("weekly")}
               />
               <SRadioCard
                 selected={formDigestMode === "off"}
-                title="Off · per-event"
-                desc="Fires the instant a tracked title drops. Noisier."
+                title={t("settings.notifiers.perEvent")}
+                desc={t("settings.notifiers.perEventDesc")}
                 onClick={() => setFormDigestMode("off")}
               />
             </div>
 
             {formDigestMode === "weekly" && (
-              <SFormRow label="Send digest on">
+              <SFormRow label={t("settings.notifiers.sendDigestOn")}>
                 <select
                   value={formDigestDay}
                   onChange={(e) => setFormDigestDay(Number(e.target.value))}
                   className="w-full px-3 py-2.5 bg-muted border border-border rounded-md text-foreground text-[13px] focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-border"
                 >
-                  <option value={0}>Sunday</option>
-                  <option value={1}>Monday</option>
-                  <option value={2}>Tuesday</option>
-                  <option value={3}>Wednesday</option>
-                  <option value={4}>Thursday</option>
-                  <option value={5}>Friday</option>
-                  <option value={6}>Saturday</option>
+                  {WEEKDAYS.map((day) => (
+                    <option key={day} value={day}>
+                      {weekdayName(day, "long")}
+                    </option>
+                  ))}
                 </select>
                 <div className="text-[11px] text-muted-foreground mt-1 font-mono">
-                  Covers the next 7 days of releases
+                  {t("settings.notifiers.weeklyCoverage")}
                 </div>
               </SFormRow>
             )}
 
-            <SDivider label="Quiet hours" />
+            <SDivider label={t("settings.notifiers.quietHours")} />
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 mb-2">
               <SFormRow
-                label="Start (do not send after)"
-                hint={<span>optional</span>}
+                label={t("settings.notifiers.quietStart")}
+                hint={<span>{t("common.optional")}</span>}
               >
                 <SInput
                   type="time"
@@ -1092,8 +1140,8 @@ function NotificationsSection() {
                 />
               </SFormRow>
               <SFormRow
-                label="End (resume sending at)"
-                hint={<span>optional</span>}
+                label={t("settings.notifiers.quietEnd")}
+                hint={<span>{t("common.optional")}</span>}
               >
                 <SInput
                   type="time"
@@ -1104,47 +1152,45 @@ function NotificationsSection() {
               </SFormRow>
             </div>
             <div className="mb-1">
-              <SLabel>Days active</SLabel>
+              <SLabel>{t("settings.notifiers.quietDays")}</SLabel>
               <div className="text-[11px] text-muted-foreground mb-2">
-                Leave all unchecked to apply every day
+                {t("settings.notifiers.quietDaysHint")}
               </div>
               <div className="flex gap-1.5 flex-wrap">
-                {(
-                  ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const
-                ).map((day, idx) => (
+                {WEEKDAYS.map((day) => (
                   <button
                     key={day}
                     type="button"
                     onClick={() =>
                       setFormQuietDays((prev) =>
-                        prev.includes(idx)
-                          ? prev.filter((d) => d !== idx)
-                          : [...prev, idx],
+                        prev.includes(day)
+                          ? prev.filter((d) => d !== day)
+                          : [...prev, day],
                       )
                     }
                     className={cn(
                       "px-2.5 py-1 rounded-sm text-[12px] font-semibold transition-colors cursor-pointer",
-                      formQuietDays.includes(idx)
+                      formQuietDays.includes(day)
                         ? "bg-primary text-primary-foreground"
                         : "bg-muted text-foreground-secondary border border-border hover:bg-accent",
                     )}
                   >
-                    {day}
+                    {weekdayName(day, "short")}
                   </button>
                 ))}
               </div>
             </div>
 
-            <SDivider label="Triggers" />
+            <SDivider label={t("settings.notifiers.triggers")} />
             <SSwitch
-              label="Streaming availability alerts"
-              sub="Fires when a tracked title lands on a provider you have"
+              label={t("settings.notifiers.streamingAlerts")}
+              sub={t("settings.notifiers.streamingAlertsDesc")}
               on={formStreamingAlerts}
               onChange={setFormStreamingAlerts}
             />
             <SSwitch
-              label="Achievement notifications"
-              sub="Get notified when you earn a new badge"
+              label={t("settings.notifiers.achievements")}
+              sub={t("settings.notifiers.achievementsDesc")}
               on={formAchievements}
               onChange={setFormAchievements}
             />
@@ -1152,13 +1198,13 @@ function NotificationsSection() {
             <div className="flex gap-2 mt-5 flex-wrap">
               <SButton type="submit" disabled={saving}>
                 {saving
-                  ? "Saving..."
+                  ? t("common.saving")
                   : editingId
-                    ? "Update notifier"
-                    : "Create notifier"}
+                    ? t("settings.notifiers.update")
+                    : t("settings.notifiers.create")}
               </SButton>
               <SButton type="button" variant="ghost" onClick={resetForm}>
-                Cancel
+                {t("common.cancel")}
               </SButton>
             </div>
           </form>
@@ -1175,6 +1221,7 @@ function DepartureAlertsControls({
 }: {
   initialData: UserSettings;
 }) {
+  const { t } = useTranslation();
   const [departuresEnabled, setDeparturesEnabled] = useState(
     initialData.streamingDeparturesEnabled,
   );
@@ -1191,7 +1238,7 @@ function DepartureAlertsControls({
         streamingDeparturesEnabled: val,
       });
       setDeparturesEnabled(updated.streamingDeparturesEnabled);
-      setMsg("Settings saved");
+      setMsg(t("settings.departures.saved"));
     } catch (e: unknown) {
       setErr(e instanceof Error ? e.message : String(e));
     }
@@ -1206,7 +1253,7 @@ function DepartureAlertsControls({
         departureAlertLeadDays: val,
       });
       setLeadDays(updated.departureAlertLeadDays);
-      setMsg("Settings saved");
+      setMsg(t("settings.departures.saved"));
     } catch (e: unknown) {
       setErr(e instanceof Error ? e.message : String(e));
     }
@@ -1214,22 +1261,22 @@ function DepartureAlertsControls({
 
   return (
     <SCard
-      title="Streaming departure alerts"
-      subtitle="Get notified when a tracked title is leaving a streaming service."
+      title={t("settings.departures.title")}
+      subtitle={t("settings.departures.subtitle")}
     >
       <div className="space-y-4">
         {msg && <SMessage kind="success">{msg}</SMessage>}
         {err && <SMessage kind="error">{err}</SMessage>}
 
         <SSwitch
-          label="Enable departure alerts"
-          sub="Fires when a tracked title leaves a streaming provider"
+          label={t("settings.departures.enable")}
+          sub={t("settings.departures.enableDesc")}
           on={departuresEnabled}
           onChange={handleToggle}
         />
 
         {departuresEnabled && (
-          <SFormRow label="Alert lead time">
+          <SFormRow label={t("settings.departures.leadTime")}>
             <select
               value={leadDays}
               onChange={(e) => handleLeadDaysChange(Number(e.target.value))}
@@ -1237,12 +1284,12 @@ function DepartureAlertsControls({
             >
               {DEPARTURE_LEAD_DAY_OPTIONS.map((d) => (
                 <option key={d} value={d}>
-                  {d} day{d !== 1 ? "s" : ""} before departure
+                  {t("settings.departures.daysBefore", { count: d })}
                 </option>
               ))}
             </select>
             <div className="text-[11px] text-muted-foreground mt-1 font-mono">
-              Only applies when the provider sets a known departure date
+              {t("settings.departures.leadTimeHint")}
             </div>
           </SFormRow>
         )}
@@ -1252,6 +1299,7 @@ function DepartureAlertsControls({
 }
 
 function DepartureAlertsSection() {
+  const { t } = useTranslation();
   const { data, isLoading: loading } = useQuery({
     queryKey: ["departure-alert-settings"],
     queryFn: ({ signal }) => api.getDepartureAlertSettings(signal),
@@ -1260,10 +1308,12 @@ function DepartureAlertsSection() {
   if (loading) {
     return (
       <SCard
-        title="Streaming departure alerts"
-        subtitle="Get notified when a tracked title is leaving a streaming service."
+        title={t("settings.departures.title")}
+        subtitle={t("settings.departures.subtitle")}
       >
-        <div className="text-muted-foreground text-sm">Loading...</div>
+        <div className="text-muted-foreground text-sm">
+          {t("common.loading")}
+        </div>
       </SCard>
     );
   }

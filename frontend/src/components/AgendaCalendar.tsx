@@ -19,7 +19,7 @@ import {
   unwatchEpisode,
   getCrowdedWeekSettings,
 } from "../api";
-import { getISOWeekKey } from "../lib/isoWeek";
+import { getISOWeekKeyFromDateKey } from "../lib/isoWeek";
 import { DeckCardWrapper } from "../components/EpisodeShowCard";
 import type { Title, Episode } from "../types";
 import { useContentAdvisory } from "../hooks/useContentAdvisory";
@@ -39,9 +39,9 @@ export type CalendarItem =
   | { type: "episode"; data: Episode };
 
 export const typeFilters = [
-  { label: "All", value: "" },
-  { label: "Movies", value: "MOVIE" },
-  { label: "Shows", value: "SHOW" },
+  { labelKey: "calendar.all", value: "" },
+  { labelKey: "calendar.movies", value: "MOVIE" },
+  { labelKey: "calendar.shows", value: "SHOW" },
 ] as const;
 
 export type ViewMode = "grid" | "agenda";
@@ -186,6 +186,38 @@ export function ViewToggle({
   );
 }
 
+// ─── Load Error ─────────────────────────────────────────────────────────────
+
+export function CalendarFetchError({
+  message,
+  onRetry,
+  disabled,
+  className = "flex-col py-12",
+}: {
+  message?: string;
+  onRetry: () => void;
+  disabled?: boolean;
+  className?: string;
+}) {
+  const { t } = useTranslation();
+  return (
+    <div
+      role="alert"
+      className={`flex items-center justify-center gap-3 text-sm text-center text-muted-foreground ${className}`}
+    >
+      <p>{message ?? t("calendar.loadError")}</p>
+      <button
+        type="button"
+        onClick={onRetry}
+        disabled={disabled}
+        className="shrink-0 px-3 py-1.5 rounded-md bg-primary hover:bg-primary/90 text-primary-foreground text-sm font-medium transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-default"
+      >
+        {t("common.retry")}
+      </button>
+    </div>
+  );
+}
+
 // ─── Compact Day Header ─────────────────────────────────────────────────────
 
 const DayHeader = memo(function DayHeader({
@@ -197,6 +229,7 @@ const DayHeader = memo(function DayHeader({
   dateLabel: string;
   isToday: boolean;
 }) {
+  const { t } = useTranslation();
   return (
     <div
       className={`flex items-center gap-3 px-3 py-2.5 rounded-md ${
@@ -208,7 +241,7 @@ const DayHeader = memo(function DayHeader({
       <div className="flex-1 min-w-0">
         {isToday && (
           <span className="text-[11px] uppercase tracking-widest text-primary-text font-semibold">
-            Today
+            {t("home.today")}
           </span>
         )}
         <h3
@@ -218,7 +251,7 @@ const DayHeader = memo(function DayHeader({
         </h3>
       </div>
       <span className="text-xs text-muted-foreground flex-shrink-0">
-        {count} item{count !== 1 ? "s" : ""}
+        {t("calendar.items", { count })}
       </span>
     </div>
   );
@@ -264,6 +297,7 @@ function AgendaCalendarImpl({
     formatMonth(new Date()),
   );
   const [months, setMonths] = useState<AgendaMonth[]>([]);
+  const [failedMonths, setFailedMonths] = useState<string[]>([]);
 
   const { data: crowdedWeekData } = useQuery({
     queryKey: ["crowded-week-settings"],
@@ -292,7 +326,8 @@ function AgendaCalendarImpl({
   const [activeDateKey, setActiveDateKey] = useState<string | null>(null);
   const dayRefs = useRef<Map<string, HTMLDivElement>>(new Map());
 
-  const loadedMonthsRef = useRef(new Set<string>());
+  // Bumped on every reload, so responses for an older filter or date are dropped.
+  const requestIdRef = useRef(0);
   const [earliestMonth, setEarliestMonth] = useState(
     () => new Date(startDate.getFullYear(), startDate.getMonth() - 1, 1),
   );
@@ -302,53 +337,61 @@ function AgendaCalendarImpl({
 
   const today = useMemo(() => formatDateKey(new Date()), []);
 
-  const loadMonth = useCallback(
-    async (monthStr: string): Promise<AgendaMonth | null> => {
-      if (loadedMonthsRef.current.has(monthStr)) return null;
-      loadedMonthsRef.current.add(monthStr);
-      try {
-        const data = await getCalendarTitles({
-          month: monthStr,
-          type: typeFilter || undefined,
-        });
-        return {
-          month: monthStr,
-          titles: data.titles,
-          episodes: data.episodes || [],
-        };
-      } catch {
-        loadedMonthsRef.current.delete(monthStr);
-        return null;
-      }
+  /** Adds the months to the agenda. Returns those that failed, or null if stale. */
+  const loadMonths = useCallback(
+    async (monthKeys: string[]): Promise<string[] | null> => {
+      const requestId = requestIdRef.current;
+      const results = await Promise.allSettled(
+        monthKeys.map((month) =>
+          getCalendarTitles({ month, type: typeFilter || undefined }),
+        ),
+      );
+      if (requestId !== requestIdRef.current) return null;
+
+      const loaded: AgendaMonth[] = [];
+      const failed: string[] = [];
+      results.forEach((result, i) => {
+        if (result.status === "rejected") {
+          failed.push(monthKeys[i]);
+          return;
+        }
+        const { titles, episodes } = result.value;
+        loaded.push({ month: monthKeys[i], titles, episodes: episodes || [] });
+      });
+      setMonths((prev) =>
+        [...prev, ...loaded].sort((a, b) => a.month.localeCompare(b.month)),
+      );
+      return failed;
     },
     [typeFilter],
   );
 
-  // Initial load: the month around the scroll target plus one either side
-  useEffect(() => {
-    loadedMonthsRef.current.clear();
-    setMonths([]); // eslint-disable-line react-hooks/set-state-in-effect -- reset before async load
-    setInitialLoading(true);
+  // Start over with the month around `center` plus one either side
+  const loadAround = useCallback(
+    async (center: Date) => {
+      requestIdRef.current++;
+      setMonths([]);
+      setFailedMonths([]);
+      setLoadingMore(false);
+      setInitialLoading(true);
 
-    const center = new Date(scrollTargetRef.current + "T00:00:00");
-    const prev = new Date(center.getFullYear(), center.getMonth() - 1, 1);
-    const curr = new Date(center.getFullYear(), center.getMonth(), 1);
-    const next = new Date(center.getFullYear(), center.getMonth() + 1, 1);
+      const prev = new Date(center.getFullYear(), center.getMonth() - 1, 1);
+      const next = new Date(center.getFullYear(), center.getMonth() + 1, 1);
+      setEarliestMonth(prev);
+      setLatestMonth(next);
 
-    setEarliestMonth(prev);
-    setLatestMonth(next);
-
-    Promise.all([
-      loadMonth(formatMonth(prev)),
-      loadMonth(formatMonth(curr)),
-      loadMonth(formatMonth(next)),
-    ]).then((results) => {
-      const loaded = results.filter((r): r is AgendaMonth => r !== null);
-      loaded.sort((a, b) => a.month.localeCompare(b.month));
-      setMonths(loaded);
+      const failed = await loadMonths([prev, center, next].map(formatMonth));
+      if (!failed) return;
+      setFailedMonths(failed);
       setInitialLoading(false);
-    });
-  }, [typeFilter, loadMonth]);
+    },
+    [loadMonths],
+  );
+
+  // Initial load, and again whenever the type filter changes
+  useEffect(() => {
+    void loadAround(new Date(scrollTargetRef.current + "T00:00:00"));
+  }, [loadAround]);
 
   // Scroll to target date after load completes
   useEffect(() => {
@@ -385,38 +428,32 @@ function AgendaCalendarImpl({
     if (m !== monthParam) setMonthParam(m);
   }, [activeDate, monthParam, setMonthParam]);
 
-  // ponytail: user-driven paging; each click loads exactly one month.
-  const loadNextMonth = useCallback(async () => {
-    if (loadingMore) return;
-    setLoadingMore(true);
-    const next = new Date(
-      latestMonth.getFullYear(),
-      latestMonth.getMonth() + 1,
-      1,
-    );
-    const result = await loadMonth(formatMonth(next));
-    if (result) {
-      setMonths((prev) => [...prev, result]);
-    }
-    setLatestMonth(next);
-    setLoadingMore(false);
-  }, [latestMonth, loadMonth, loadingMore]);
+  const monthName = (d: Date) =>
+    d.toLocaleDateString(undefined, { month: "long", year: "numeric" });
+  const previousMonth = new Date(
+    earliestMonth.getFullYear(),
+    earliestMonth.getMonth() - 1,
+    1,
+  );
+  const followingMonth = new Date(
+    latestMonth.getFullYear(),
+    latestMonth.getMonth() + 1,
+    1,
+  );
 
-  const loadPrevMonth = useCallback(async () => {
-    if (loadingMore) return;
+  // ponytail: user-driven paging; each click loads exactly one month. On
+  // failure the range stays put, so the same button is the retry.
+  const loadMore = async (month: Date, onLoaded: (month: Date) => void) => {
     setLoadingMore(true);
-    const prev = new Date(
-      earliestMonth.getFullYear(),
-      earliestMonth.getMonth() - 1,
-      1,
-    );
-    const result = await loadMonth(formatMonth(prev));
-    if (result) {
-      setMonths((prevMonths) => [result, ...prevMonths]);
+    const failed = await loadMonths([formatMonth(month)]);
+    if (!failed) return;
+    if (failed.length > 0) {
+      toast.error(t("calendar.loadMonthError", { month: monthName(month) }));
+    } else {
+      onLoaded(month);
     }
-    setEarliestMonth(prev);
     setLoadingMore(false);
-  }, [earliestMonth, loadMonth, loadingMore]);
+  };
 
   // Scroll-spy for date sidebar
   useEffect(() => {
@@ -447,34 +484,12 @@ function AgendaCalendarImpl({
   }, [months, hideWatched]);
 
   // Jump to a specific date
-  const jumpToDate = useCallback(
-    async (date: Date) => {
-      setActiveDate(date);
-      scrollTargetRef.current = formatDateKey(date);
-      initialScrollDoneRef.current = false;
-      loadedMonthsRef.current.clear();
-      setMonths([]);
-      setInitialLoading(true);
-
-      const targetMonth = formatMonth(date);
-      const prev = new Date(date.getFullYear(), date.getMonth() - 1, 1);
-      const next = new Date(date.getFullYear(), date.getMonth() + 1, 1);
-
-      setEarliestMonth(prev);
-      setLatestMonth(next);
-
-      const results = await Promise.all([
-        loadMonth(formatMonth(prev)),
-        loadMonth(targetMonth),
-        loadMonth(formatMonth(next)),
-      ]);
-      const loaded = results.filter((r): r is AgendaMonth => r !== null);
-      loaded.sort((a, b) => a.month.localeCompare(b.month));
-      setMonths(loaded);
-      setInitialLoading(false);
-    },
-    [loadMonth],
-  );
+  const jumpToDate = (date: Date) => {
+    setActiveDate(date);
+    scrollTargetRef.current = formatDateKey(date);
+    initialScrollDoneRef.current = false;
+    void loadAround(date);
+  };
 
   // Build agenda items
   const agendaItems = useMemo(() => {
@@ -520,7 +535,7 @@ function AgendaCalendarImpl({
       for (const ep of m.episodes) {
         if (!ep.air_date) continue;
         if (hideWatched && ep.is_watched) continue;
-        const key = getISOWeekKey(new Date(ep.air_date));
+        const key = getISOWeekKeyFromDateKey(ep.air_date);
         counts.set(key, (counts.get(key) ?? 0) + 1);
       }
     }
@@ -582,7 +597,15 @@ function AgendaCalendarImpl({
           episodesByShow: Map<string, Episode[]>;
         }
       | { type: "gap"; from: string; to: string }
+      | { type: "failed"; month: string }
     )[] = [];
+    // A failed month shows its error where its days would have been.
+    const pushFailed = (after: string, before: string) => {
+      const between = failedMonths.filter((m) => m > after && m < before);
+      for (const month of between) result.push({ type: "failed", month });
+      return between.length > 0;
+    };
+    pushFailed("", entries[0]?.[0] ?? "9999");
 
     for (let i = 0; i < entries.length; i++) {
       const [dateKey, items] = entries[i];
@@ -611,7 +634,8 @@ function AgendaCalendarImpl({
       });
 
       // Check gap to next entry
-      if (i < entries.length - 1) {
+      const hasFailed = pushFailed(dateKey, entries[i + 1]?.[0] ?? "9999");
+      if (i < entries.length - 1 && !hasFailed) {
         const nextDate = entries[i + 1][0];
         const currentD = new Date(dateKey + "T00:00:00");
         const nextD = new Date(nextDate + "T00:00:00");
@@ -634,15 +658,13 @@ function AgendaCalendarImpl({
       }
     }
     return result;
-  }, [agendaItems]);
+  }, [agendaItems, failedMonths]);
 
   const scrollToDate = useCallback((dateKey: string) => {
     const el = dayRefs.current.get(dateKey);
     el?.scrollIntoView({ behavior: "smooth", block: "start" });
   }, []);
 
-  const monthName = (d: Date) =>
-    d.toLocaleDateString(undefined, { month: "long", year: "numeric" });
   const pageButtonClass =
     "w-full px-3 py-2 rounded-md border border-border text-sm font-medium text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-default";
 
@@ -712,7 +734,8 @@ function AgendaCalendarImpl({
                       className="!bg-card text-foreground [--cell-size:--spacing(8)]"
                       classNames={{
                         month_caption: "text-foreground",
-                        weekday: "!text-muted-foreground",
+                        weekday:
+                          "flex-1 text-[0.8rem] font-normal !text-muted-foreground",
                         today: "!bg-primary-soft !text-primary-text",
                         day: "text-foreground-secondary",
                         outside: "!text-muted-foreground",
@@ -722,6 +745,11 @@ function AgendaCalendarImpl({
                           jumpToDate(date);
                           setPickerOpen(false);
                         }
+                      }}
+                      formatters={{
+                        formatCaption: monthName,
+                        formatWeekdayName: (d) =>
+                          d.toLocaleDateString(undefined, { weekday: "short" }),
                       }}
                       modifiers={{ hasContent: contentDateObjects }}
                       modifiersClassNames={{
@@ -736,7 +764,7 @@ function AgendaCalendarImpl({
                         }}
                         className="w-full px-3 py-1.5 text-sm font-medium text-primary-text hover:bg-muted rounded-sm transition-colors cursor-pointer"
                       >
-                        Go to Today
+                        {t("calendar.goToToday")}
                       </button>
                     </div>
                   </Popover.Popup>
@@ -755,13 +783,14 @@ function AgendaCalendarImpl({
               <button
                 key={f.value}
                 onClick={() => setTypeFilter(f.value)}
+                aria-pressed={typeFilter === f.value}
                 className={`px-3 py-1.5 rounded-md text-sm font-medium transition-colors cursor-pointer ${
                   typeFilter === f.value
                     ? "bg-primary text-primary-foreground"
                     : "text-muted-foreground hover:text-foreground hover:bg-muted"
                 }`}
               >
-                {f.label}
+                {t(f.labelKey)}
               </button>
             ))}
             <button
@@ -773,14 +802,20 @@ function AgendaCalendarImpl({
                   ? "bg-primary text-primary-foreground"
                   : "text-muted-foreground hover:text-foreground hover:bg-muted"
               }`}
-              title={hideWatched ? "Show watched" : "Hide watched"}
+              title={
+                hideWatched
+                  ? t("calendar.showWatched")
+                  : t("calendar.hideWatched")
+              }
             >
               {hideWatched ? (
                 <EyeOffIcon className="size-4" />
               ) : (
                 <EyeIcon className="size-4" />
               )}
-              <span className="hidden sm:inline">Hide watched</span>
+              <span className="hidden sm:inline">
+                {t("calendar.hideWatched")}
+              </span>
             </button>
           </div>
         </div>
@@ -790,24 +825,24 @@ function AgendaCalendarImpl({
         ) : (
           <>
             <button
-              onClick={loadPrevMonth}
+              onClick={() => loadMore(previousMonth, setEarliestMonth)}
               disabled={loadingMore}
               className={pageButtonClass}
             >
-              {t("calendar.loadMonth", {
-                month: monthName(
-                  new Date(
-                    earliestMonth.getFullYear(),
-                    earliestMonth.getMonth() - 1,
-                    1,
-                  ),
-                ),
-              })}
+              {t("calendar.loadMonth", { month: monthName(previousMonth) })}
             </button>
 
-            {condensedEntries.length === 0 ? (
+            {months.length === 0 ? (
+              <CalendarFetchError
+                onRetry={() =>
+                  void loadAround(
+                    new Date(scrollTargetRef.current + "T00:00:00"),
+                  )
+                }
+              />
+            ) : condensedEntries.length === 0 ? (
               <div className="text-center py-8 text-muted-foreground text-sm">
-                No items for this period.
+                {t("calendar.noItemsForPeriod")}
               </div>
             ) : (
               <div className="space-y-6">
@@ -822,19 +857,41 @@ function AgendaCalendarImpl({
                         >
                           <div className="flex-1 h-px bg-muted" />
                           <span className="text-xs text-muted-foreground">
-                            {entry.from} – {entry.to}: No releases
+                            {t("calendar.noReleasesBetween", {
+                              from: entry.from,
+                              to: entry.to,
+                            })}
                           </span>
                           <div className="flex-1 h-px bg-muted" />
                         </div>
                       );
                     }
 
+                    if (entry.type === "failed") {
+                      const month = new Date(entry.month + "-01T00:00:00");
+                      return (
+                        <CalendarFetchError
+                          key={`failed-${entry.month}`}
+                          className="py-2"
+                          message={t("calendar.loadMonthError", {
+                            month: monthName(month),
+                          })}
+                          onRetry={() =>
+                            void loadMore(month, () =>
+                              setFailedMonths((prev) =>
+                                prev.filter((m) => m !== entry.month),
+                              ),
+                            )
+                          }
+                          disabled={loadingMore}
+                        />
+                      );
+                    }
+
                     const { dateKey, dateLabel, dayTitles, episodesByShow } =
                       entry;
                     const isDateToday = dateKey === today;
-                    const entryWeekKey = getISOWeekKey(
-                      new Date(dateKey + "T00:00:00"),
-                    );
+                    const entryWeekKey = getISOWeekKeyFromDateKey(dateKey);
                     const showCrowdedBanner =
                       crowdedWeeks.has(entryWeekKey) &&
                       entryWeekKey !== lastRenderedWeekKey;
@@ -846,7 +903,7 @@ function AgendaCalendarImpl({
                           <div className="flex items-center gap-2 mb-2 px-1">
                             <div className="flex-1 h-px bg-orange-500/30" />
                             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-orange-500/15 border border-orange-500/30 text-orange-400 text-[11px] font-mono font-semibold">
-                              Crowded week
+                              {t("calendar.crowdedWeek")}
                             </span>
                             <div className="flex-1 h-px bg-orange-500/30" />
                           </div>
@@ -1024,19 +1081,11 @@ function AgendaCalendarImpl({
             )}
 
             <button
-              onClick={loadNextMonth}
+              onClick={() => loadMore(followingMonth, setLatestMonth)}
               disabled={loadingMore}
               className={pageButtonClass}
             >
-              {t("calendar.loadMonth", {
-                month: monthName(
-                  new Date(
-                    latestMonth.getFullYear(),
-                    latestMonth.getMonth() + 1,
-                    1,
-                  ),
-                ),
-              })}
+              {t("calendar.loadMonth", { month: monthName(followingMonth) })}
             </button>
           </>
         )}
