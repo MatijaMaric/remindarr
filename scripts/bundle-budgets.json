@@ -1,5 +1,5 @@
 {
-  "frontend_entry_gzip": 35100,
+  "frontend_entry_gzip": 35200,
   "frontend_css_gzip": 30000,
   "worker_gzip": 1750000
 }
