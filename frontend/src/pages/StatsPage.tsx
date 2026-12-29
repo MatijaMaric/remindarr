@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { StatsResponse } from "../types";
 import i18n from "../i18n";
 import { languageName } from "../lib/languageName";
+import QueryError from "../components/QueryError";
 import { statusLabelKey } from "../lib/titleStatus";
 
 export function formatEta(days: number | null): string {
@@ -27,7 +28,7 @@ function formatMonth(ym: string): string {
   }).format(d);
 }
 
-function formatTime(minutes: number): string {
+export function formatTime(minutes: number): string {
   if (minutes === 0) return i18n.t("stats.time.hours", { h: 0 });
   const h = Math.floor(minutes / 60);
   const m = minutes % 60;
@@ -186,6 +187,7 @@ export function StatsView() {
     data,
     isLoading: loading,
     isError,
+    refetch,
   } = useQuery({
     queryKey: ["stats"],
     queryFn: ({ signal }) => api.getStats(signal),
@@ -193,9 +195,10 @@ export function StatsView() {
 
   if (isError) {
     return (
-      <p className="text-muted-foreground text-sm py-12 text-center">
-        {t("stats.loadError")}
-      </p>
+      <QueryError
+        message={t("stats.loadError")}
+        onRetry={() => void refetch()}
+      />
     );
   }
 

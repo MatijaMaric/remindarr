@@ -1,7 +1,7 @@
 import { Link } from "react-router";
 import { useTranslation } from "react-i18next";
 import type { YearInReview, YearInReviewTitleRef } from "../types";
-import { HorizontalBar, OverviewCard } from "./StatsPage";
+import { HorizontalBar, OverviewCard, formatTime } from "./StatsPage";
 
 type Review = Omit<YearInReview, "years">;
 
@@ -12,15 +12,6 @@ export function isEmptyReview(data: Review): boolean {
     data.episodes_watched === 0 &&
     data.watch_time_minutes === 0
   );
-}
-
-export function formatWatchHours(minutes: number): string {
-  if (minutes === 0) return "0h";
-  const h = Math.floor(minutes / 60);
-  const m = minutes % 60;
-  if (h === 0) return `${m}m`;
-  if (m === 0) return `${h}h`;
-  return `${h}h ${m}m`;
 }
 
 function posterSrc(url: string | null): string | null {
@@ -98,7 +89,7 @@ export function WrappedSummary({ data }: { data: Review }) {
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
         <OverviewCard
           label={t("wrapped.hours")}
-          value={formatWatchHours(data.watch_time_minutes)}
+          value={formatTime(data.watch_time_minutes)}
         />
         <OverviewCard label={t("wrapped.movies")} value={data.movies_watched} />
         <OverviewCard

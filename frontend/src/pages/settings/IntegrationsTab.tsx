@@ -14,6 +14,7 @@ import {
   SLabel,
   SMessage,
 } from "../../components/settings/kit";
+import QueryError from "../../components/QueryError";
 import { ConfirmButton } from "../../components/settings/ConfirmButton";
 import { cn } from "@/lib/utils";
 
@@ -461,26 +462,6 @@ const FEED_FLAVORS: FeedFlavor[] = [
   { key: "streaming", labelKey: "feed.streamingAlerts", path: "streaming.ics" },
 ];
 
-/**
- * A failed token load must not read as "no token yet": Generate would replace a
- * live token without asking.
- */
-function TokenLoadError({ onRetry }: { onRetry: () => void }) {
-  const { t } = useTranslation();
-  return (
-    <SMessage kind="error">
-      {t("common.error")}{" "}
-      <button
-        type="button"
-        onClick={onRetry}
-        className="underline cursor-pointer"
-      >
-        {t("common.retry")}
-      </button>
-    </SMessage>
-  );
-}
-
 function CalendarFeedSection() {
   const { t } = useTranslation();
   const qc = useQueryClient();
@@ -514,7 +495,8 @@ function CalendarFeedSection() {
       {loadingToken ? (
         <p className="text-sm text-muted-foreground">{t("common.loading")}</p>
       ) : isLoadingError ? (
-        <TokenLoadError onRetry={() => void refetch()} />
+        // Not Generate: that would replace a live token without asking.
+        <QueryError onRetry={() => void refetch()} />
       ) : token ? (
         <div className="space-y-3">
           {FEED_FLAVORS.map((flavor) => {
@@ -616,7 +598,7 @@ function KioskSection() {
       {loadingToken ? (
         <p className="text-sm text-muted-foreground">{t("common.loading")}</p>
       ) : isLoadingError ? (
-        <TokenLoadError onRetry={() => void refetch()} />
+        <QueryError onRetry={() => void refetch()} />
       ) : token ? (
         <div className="space-y-3">
           <div className="flex flex-col sm:flex-row gap-2">
@@ -721,7 +703,7 @@ function WatchlistShareSection() {
       {loadingToken ? (
         <p className="text-sm text-muted-foreground">{t("common.loading")}</p>
       ) : isLoadingError ? (
-        <TokenLoadError onRetry={() => void refetch()} />
+        <QueryError onRetry={() => void refetch()} />
       ) : token ? (
         <div className="space-y-3">
           <div className="flex flex-col sm:flex-row gap-2">

@@ -2,7 +2,7 @@ import { Kicker } from "./Kicker";
 import { cn } from "@/lib/utils";
 
 interface PageHeaderProps {
-  kicker: string;
+  kicker?: string;
   title: string;
   right?: React.ReactNode;
   className?: string;
@@ -22,7 +22,7 @@ export function PageHeader({
       )}
     >
       <div className="min-w-0">
-        <Kicker>{kicker}</Kicker>
+        {kicker && <Kicker>{kicker}</Kicker>}
         <h1 className="text-3xl md:text-4xl font-bold tracking-tight leading-tight text-foreground">
           {title}
         </h1>

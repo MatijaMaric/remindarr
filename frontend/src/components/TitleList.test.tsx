@@ -84,7 +84,7 @@ afterEach(() => {
 });
 
 describe("TitleList", () => {
-  it("renders all titles when no maxRows", () => {
+  it("renders all titles", () => {
     const titles = Array.from({ length: 10 }, (_, i) =>
       makeTitle(`movie-${i}`),
     );
@@ -100,91 +100,6 @@ describe("TitleList", () => {
       wrapper: Wrapper,
     });
     expect(screen.getByText("Nothing here")).toBeDefined();
-  });
-
-  it("limits to maxRows * 7 items when maxRows is set", () => {
-    const titles = Array.from({ length: 10 }, (_, i) =>
-      makeTitle(`movie-${i}`),
-    );
-    render(<TitleList titles={titles} maxRows={1} />, { wrapper: Wrapper });
-
-    // maxRows=1 means 7 items (xl breakpoint = 7 columns)
-    for (let i = 0; i < 7; i++) {
-      expect(screen.getByText(`Title movie-${i}`)).toBeDefined();
-    }
-    // Items beyond 7 should not be rendered
-    expect(screen.queryByText("Title movie-7")).toBeNull();
-    expect(screen.queryByText("Title movie-8")).toBeNull();
-  });
-
-  it("shows all items if fewer than maxRows * 6", () => {
-    const titles = Array.from({ length: 4 }, (_, i) => makeTitle(`movie-${i}`));
-    render(<TitleList titles={titles} maxRows={1} />, { wrapper: Wrapper });
-
-    for (let i = 0; i < 4; i++) {
-      expect(screen.getByText(`Title movie-${i}`)).toBeDefined();
-    }
-  });
-
-  it("does not show View all link when not truncated", () => {
-    const titles = Array.from({ length: 4 }, (_, i) => makeTitle(`movie-${i}`));
-    render(<TitleList titles={titles} maxRows={1} viewAllHref="/all" />, {
-      wrapper: Wrapper,
-    });
-
-    expect(screen.queryByText("View all")).toBeNull();
-  });
-
-  it("shows View all link when truncated and viewAllHref is provided", () => {
-    const titles = Array.from({ length: 10 }, (_, i) =>
-      makeTitle(`movie-${i}`),
-    );
-    render(<TitleList titles={titles} maxRows={1} viewAllHref="/all" />, {
-      wrapper: Wrapper,
-    });
-
-    const link = screen.getByText("View all");
-    expect(link).toBeDefined();
-    expect(link.getAttribute("href")).toBe("/all");
-  });
-
-  it("uses custom viewAllLabel when provided", () => {
-    const titles = Array.from({ length: 10 }, (_, i) =>
-      makeTitle(`movie-${i}`),
-    );
-    render(
-      <TitleList
-        titles={titles}
-        maxRows={1}
-        viewAllHref="/all"
-        viewAllLabel="Show more"
-      />,
-      { wrapper: Wrapper },
-    );
-
-    expect(screen.getByText("Show more")).toBeDefined();
-  });
-
-  it("does not show View all link when truncated but no viewAllHref", () => {
-    const titles = Array.from({ length: 10 }, (_, i) =>
-      makeTitle(`movie-${i}`),
-    );
-    render(<TitleList titles={titles} maxRows={1} />, { wrapper: Wrapper });
-
-    expect(screen.queryByText("View all")).toBeNull();
-  });
-
-  it("limits to maxRows * 7 items with maxRows=2", () => {
-    const titles = Array.from({ length: 16 }, (_, i) =>
-      makeTitle(`movie-${i}`),
-    );
-    render(<TitleList titles={titles} maxRows={2} />, { wrapper: Wrapper });
-
-    // maxRows=2 means 14 items (xl breakpoint = 7 columns)
-    for (let i = 0; i < 14; i++) {
-      expect(screen.getByText(`Title movie-${i}`)).toBeDefined();
-    }
-    expect(screen.queryByText("Title movie-14")).toBeNull();
   });
 
   it("renders normal grid for lists at or below the virtual threshold (24 items)", () => {
@@ -209,17 +124,6 @@ describe("TitleList", () => {
 
     expect(screen.getByTestId("virtual-list")).toBeDefined();
     expect(screen.queryByTestId("title-grid")).toBeNull();
-  });
-
-  it("does not virtualize when maxRows is set even if count exceeds threshold", () => {
-    const titles = Array.from({ length: 30 }, (_, i) =>
-      makeTitle(`movie-${i}`),
-    );
-    render(<TitleList titles={titles} maxRows={1} />, { wrapper: Wrapper });
-
-    // maxRows forces normal grid path (and also truncates to 6)
-    expect(screen.getByTestId("title-grid")).toBeDefined();
-    expect(screen.queryByTestId("virtual-list")).toBeNull();
   });
 
   it("hides titles above the advisory threshold when applyContentAdvisory is set", () => {
