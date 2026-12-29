@@ -361,6 +361,12 @@ test.describe("Settings — Notifications tab", () => {
       .first()
       .click();
 
+    // Nothing is deleted until the dialog is confirmed
+    const dialog = page.getByRole("alertdialog");
+    await expect(dialog).toBeVisible();
+    expect(deleteCalled).toBe(0);
+    await dialog.getByRole("button", { name: /^delete$/i }).click();
+
     // Wait for success message and empty state
     await expect(page.getByText("Notifier deleted")).toBeVisible({
       timeout: 10000,

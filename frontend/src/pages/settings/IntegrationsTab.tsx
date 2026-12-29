@@ -14,6 +14,7 @@ import {
   SLabel,
   SMessage,
 } from "../../components/settings/kit";
+import { ConfirmButton } from "../../components/settings/ConfirmButton";
 import { cn } from "@/lib/utils";
 
 type ConnectStep =
@@ -26,6 +27,7 @@ const PLEX_POPUP_FEATURES =
 const PIN_POLL_INTERVAL_MS = 2000;
 
 function PlexSection() {
+  const { t } = useTranslation();
   const qc = useQueryClient();
   const [step, setStep] = useState<ConnectStep>({ type: "idle" });
   const [saving, setSaving] = useState(false);
@@ -51,10 +53,10 @@ function PlexSection() {
 
   const deleteIntegrationMutation = useMutation({
     mutationFn: (id: string) => api.deleteIntegration(id),
-    onSuccess: () => setMsg("Plex integration disconnected."),
+    onSuccess: () => setMsg(t("settings.plex.disconnected")),
     onError: () => {
-      setErr("Failed to disconnect integration.");
-      toast.error("Failed to disconnect integration");
+      setErr(t("settings.plex.disconnectError"));
+      toast.error(t("settings.plex.disconnectError"));
     },
     onSettled: () => void qc.invalidateQueries({ queryKey: ["integrations"] }),
   });
@@ -68,7 +70,7 @@ function PlexSection() {
         clearInterval(timer);
         const servers = result.servers ?? [];
         if (servers.length === 0) {
-          setErr("No Plex servers found on your account.");
+          setErr(t("settings.plex.noServers"));
           setStep({ type: "idle" });
           return;
         }
@@ -83,7 +85,7 @@ function PlexSection() {
       }
     }, PIN_POLL_INTERVAL_MS);
     return () => clearInterval(timer);
-  }, [step]);
+  }, [step, t]);
 
   async function handleConnect() {
     setMsg("");
@@ -93,7 +95,7 @@ function PlexSection() {
       window.open(authUrl, "plex_auth", PLEX_POPUP_FEATURES);
       setStep({ type: "waiting", pinId, authUrl });
     } catch {
-      setErr("Failed to start Plex authorization. Please try again.");
+      setErr(t("settings.plex.authError"));
     }
   }
 
@@ -127,7 +129,7 @@ function PlexSection() {
         selectServer(current ?? servers[0]);
       }
     } catch {
-      setErr("Failed to refresh server list.");
+      setErr(t("settings.plex.refreshError"));
     } finally {
       setRefreshingServers(false);
     }
@@ -150,10 +152,10 @@ function PlexSection() {
         },
       });
       setStep({ type: "idle" });
-      setMsg("Plex server connected successfully.");
+      setMsg(t("settings.plex.connected"));
       void qc.invalidateQueries({ queryKey: ["integrations"] });
     } catch (e: unknown) {
-      setErr(e instanceof Error ? e.message : "Failed to save integration.");
+      setErr(e instanceof Error ? e.message : t("settings.plex.saveError"));
     } finally {
       setSaving(false);
     }
@@ -167,14 +169,17 @@ function PlexSection() {
       const result = await api.triggerPlexSync(id);
       if (result.success) {
         setMsg(
-          `Sync complete — ${result.moviesMarked ?? 0} movies, ${result.episodesMarked ?? 0} episodes marked watched.`,
+          t("settings.plex.syncComplete", {
+            movies: result.moviesMarked ?? 0,
+            episodes: result.episodesMarked ?? 0,
+          }),
         );
       } else {
-        setErr(result.error ?? "Sync failed.");
+        setErr(result.error ?? t("settings.plex.syncError"));
       }
       void qc.invalidateQueries({ queryKey: ["integrations"] });
     } catch {
-      setErr("Sync failed.");
+      setErr(t("settings.plex.syncError"));
     } finally {
       setSyncing(null);
     }
@@ -190,7 +195,7 @@ function PlexSection() {
       });
       void qc.invalidateQueries({ queryKey: ["integrations"] });
     } catch {
-      setErr("Failed to update integration.");
+      setErr(t("settings.plex.updateError"));
     } finally {
       setToggling(null);
     }
@@ -203,7 +208,7 @@ function PlexSection() {
   }
 
   function formatSyncTime(iso: string | null) {
-    if (!iso) return "Never";
+    if (!iso) return t("settings.plex.never");
     try {
       return new Date(iso).toLocaleString();
     } catch {
@@ -214,10 +219,7 @@ function PlexSection() {
   if (loading) return null;
 
   return (
-    <SCard
-      title="Plex"
-      subtitle="Connect your Plex server to automatically sync your watched history."
-    >
+    <SCard title="Plex" subtitle={t("settings.plex.subtitle")}>
       <div className="space-y-3">
         {msg && <SMessage kind="success">{msg}</SMessage>}
         {err && <SMessage kind="error">{err}</SMessage>}
@@ -235,7 +237,9 @@ function PlexSection() {
                       {integration.name}
                     </div>
                     <SStatusPill kind={integration.enabled ? "ok" : "neutral"}>
-                      {integration.enabled ? "Enabled" : "Disabled"}
+                      {integration.enabled
+                        ? t("settings.enabled")
+                        : t("settings.disabled")}
                     </SStatusPill>
                   </div>
                   <div className="text-[11px] text-muted-foreground font-mono space-y-0.5">
@@ -243,11 +247,15 @@ function PlexSection() {
                       {integration.config.serverUrl}
                     </div>
                     <div>
-                      Last sync: {formatSyncTime(integration.last_sync_at)}
+                      {t("settings.plex.lastSync", {
+                        time: formatSyncTime(integration.last_sync_at),
+                      })}
                     </div>
                     {integration.last_sync_error && (
                       <div className="text-destructive">
-                        Error: {integration.last_sync_error}
+                        {t("settings.plex.lastError", {
+                          message: integration.last_sync_error,
+                        })}
                       </div>
                     )}
                     <div className="flex gap-3 pt-1">
@@ -258,7 +266,7 @@ function PlexSection() {
                             : "text-muted-foreground"
                         }
                       >
-                        Movies
+                        {t("settings.plex.movies")}
                       </span>
                       <span
                         className={
@@ -267,7 +275,7 @@ function PlexSection() {
                             : "text-muted-foreground"
                         }
                       >
-                        Episodes
+                        {t("settings.plex.episodes")}
                       </span>
                     </div>
                   </div>
@@ -282,8 +290,8 @@ function PlexSection() {
                     {toggling === integration.id
                       ? "..."
                       : integration.enabled
-                        ? "Disable"
-                        : "Enable"}
+                        ? t("profile.disablePush")
+                        : t("profile.enablePush")}
                   </SButton>
                   <SButton
                     small
@@ -292,7 +300,9 @@ function PlexSection() {
                       syncing === integration.id || !integration.enabled
                     }
                   >
-                    {syncing === integration.id ? "Syncing..." : "Sync now"}
+                    {syncing === integration.id
+                      ? t("settings.plex.syncing")
+                      : t("settings.plex.syncNow")}
                   </SButton>
                   <SButton
                     variant="outline"
@@ -300,7 +310,7 @@ function PlexSection() {
                     danger
                     onClick={() => handleDelete(integration.id)}
                   >
-                    Disconnect
+                    {t("settings.plex.disconnect")}
                   </SButton>
                 </div>
               </div>
@@ -309,28 +319,27 @@ function PlexSection() {
         )}
 
         {step.type === "idle" && (
-          <SButton onClick={handleConnect}>Connect Plex</SButton>
+          <SButton onClick={handleConnect}>
+            {t("settings.plex.connect")}
+          </SButton>
         )}
 
         {step.type === "waiting" && (
           <SHint kind="amber">
-            <div className="mb-2">
-              Waiting for authorization&hellip; Sign in and authorize Remindarr
-              in the Plex popup.
-            </div>
+            <div className="mb-2">{t("settings.plex.waiting")}</div>
             <div className="text-[11px] text-muted-foreground mb-3">
-              Popup blocked?{" "}
+              {t("settings.plex.popupBlocked")}{" "}
               <a
                 href={step.authUrl}
                 target="plex_auth"
                 rel="noopener noreferrer"
                 className="text-primary-text hover:text-primary-text underline"
               >
-                Open authorization page
+                {t("settings.plex.openAuthPage")}
               </a>
             </div>
             <SButton variant="ghost" small onClick={handleCancelConnect}>
-              Cancel
+              {t("common.cancel")}
             </SButton>
           </SHint>
         )}
@@ -338,7 +347,7 @@ function PlexSection() {
         {step.type === "pick_server" && (
           <div className="bg-muted rounded-[10px] p-4 space-y-4">
             <div className="text-sm font-semibold text-foreground">
-              Select a Plex server
+              {t("settings.plex.selectServer")}
             </div>
 
             <div className="space-y-2">
@@ -365,13 +374,15 @@ function PlexSection() {
             {selectedServer && (
               <div>
                 <div className="flex items-center justify-between mb-1.5">
-                  <SLabel>Connection URL</SLabel>
+                  <SLabel>{t("settings.plex.connectionUrl")}</SLabel>
                   <button
                     onClick={handleRefreshServers}
                     disabled={refreshingServers}
                     className="text-[11px] text-primary-text hover:text-primary-text transition-colors cursor-pointer disabled:opacity-50"
                   >
-                    {refreshingServers ? "Refreshing..." : "Refresh"}
+                    {refreshingServers
+                      ? t("settings.plex.refreshing")
+                      : t("settings.plex.refresh")}
                   </button>
                 </div>
                 <select
@@ -382,7 +393,11 @@ function PlexSection() {
                   {selectedServer.connections.map((conn) => (
                     <option key={conn.uri} value={conn.uri}>
                       {conn.uri}
-                      {conn.local ? " (local)" : conn.relay ? " (relay)" : ""}
+                      {conn.local
+                        ? ` (${t("settings.plex.local")})`
+                        : conn.relay
+                          ? ` (${t("settings.plex.relay")})`
+                          : ""}
                     </option>
                   ))}
                 </select>
@@ -390,7 +405,7 @@ function PlexSection() {
             )}
 
             <div>
-              <SLabel>Sync options</SLabel>
+              <SLabel>{t("settings.plex.syncOptions")}</SLabel>
               <div className="space-y-2">
                 <label className="flex items-center gap-2 text-sm text-foreground-secondary cursor-pointer">
                   <input
@@ -399,7 +414,7 @@ function PlexSection() {
                     onChange={(e) => setSyncMovies(e.target.checked)}
                     className="accent-primary"
                   />
-                  Sync watched movies
+                  {t("settings.plex.syncMovies")}
                 </label>
                 <label className="flex items-center gap-2 text-sm text-foreground-secondary cursor-pointer">
                   <input
@@ -408,7 +423,7 @@ function PlexSection() {
                     onChange={(e) => setSyncEpisodes(e.target.checked)}
                     className="accent-primary"
                   />
-                  Sync watched episodes
+                  {t("settings.plex.syncEpisodes")}
                 </label>
               </div>
             </div>
@@ -418,10 +433,12 @@ function PlexSection() {
                 onClick={handleSaveServer}
                 disabled={saving || !selectedServer || !selectedUri}
               >
-                {saving ? "Connecting..." : "Connect"}
+                {saving
+                  ? t("settings.plex.connecting")
+                  : t("settings.plex.connectServer")}
               </SButton>
               <SButton variant="ghost" onClick={handleCancelConnect}>
-                Cancel
+                {t("common.cancel")}
               </SButton>
             </div>
           </div>
@@ -444,12 +461,37 @@ const FEED_FLAVORS: FeedFlavor[] = [
   { key: "streaming", labelKey: "feed.streamingAlerts", path: "streaming.ics" },
 ];
 
+/**
+ * A failed token load must not read as "no token yet": Generate would replace a
+ * live token without asking.
+ */
+function TokenLoadError({ onRetry }: { onRetry: () => void }) {
+  const { t } = useTranslation();
+  return (
+    <SMessage kind="error">
+      {t("common.error")}{" "}
+      <button
+        type="button"
+        onClick={onRetry}
+        className="underline cursor-pointer"
+      >
+        {t("common.retry")}
+      </button>
+    </SMessage>
+  );
+}
+
 function CalendarFeedSection() {
   const { t } = useTranslation();
   const qc = useQueryClient();
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
-  const { data, isLoading: loadingToken } = useQuery({
+  const {
+    data,
+    isLoading: loadingToken,
+    isLoadingError,
+    refetch,
+  } = useQuery({
     queryKey: ["feed-token"],
     queryFn: ({ signal }) => api.getFeedToken(signal),
   });
@@ -457,7 +499,7 @@ function CalendarFeedSection() {
 
   const regenerateMutation = useMutation({
     mutationFn: () => api.regenerateFeedToken(),
-    onError: () => toast.error("Failed to regenerate feed token"),
+    onError: () => toast.error(t("feed.regenerateError")),
     onSettled: () => void qc.invalidateQueries({ queryKey: ["feed-token"] }),
   });
 
@@ -471,6 +513,8 @@ function CalendarFeedSection() {
     <SCard title={t("feed.title")} subtitle={t("feed.description")}>
       {loadingToken ? (
         <p className="text-sm text-muted-foreground">{t("common.loading")}</p>
+      ) : isLoadingError ? (
+        <TokenLoadError onRetry={() => void refetch()} />
       ) : token ? (
         <div className="space-y-3">
           {FEED_FLAVORS.map((flavor) => {
@@ -503,16 +547,19 @@ function CalendarFeedSection() {
             );
           })}
           <div className="flex gap-2 pt-1">
-            <SButton
+            <ConfirmButton
               variant="ghost"
               small
-              onClick={() => regenerateMutation.mutate()}
+              title={t("feed.regenerateConfirmTitle")}
+              description={t("feed.regenerateConfirmDescription")}
+              confirmLabel={t("feed.regenerate")}
+              onConfirm={() => regenerateMutation.mutate()}
               disabled={regenerateMutation.isPending}
             >
               {regenerateMutation.isPending
                 ? t("feed.regenerating")
                 : t("feed.regenerate")}
-            </SButton>
+            </ConfirmButton>
           </div>
           <SHint kind="info">{t("feed.warning")}</SHint>
         </div>
@@ -535,7 +582,12 @@ function KioskSection() {
   const qc = useQueryClient();
   const [copied, setCopied] = useState(false);
 
-  const { data, isLoading: loadingToken } = useQuery({
+  const {
+    data,
+    isLoading: loadingToken,
+    isLoadingError,
+    refetch,
+  } = useQuery({
     queryKey: ["kiosk-token"],
     queryFn: ({ signal }) => api.getKioskToken(signal),
   });
@@ -543,13 +595,13 @@ function KioskSection() {
 
   const regenerateMutation = useMutation({
     mutationFn: () => api.regenerateKioskToken(),
-    onError: () => toast.error("Failed to regenerate kiosk token"),
+    onError: () => toast.error(t("kiosk.regenerateError")),
     onSettled: () => void qc.invalidateQueries({ queryKey: ["kiosk-token"] }),
   });
 
   const revokeMutation = useMutation({
     mutationFn: () => api.revokeKioskToken(),
-    onError: () => toast.error("Failed to revoke kiosk token"),
+    onError: () => toast.error(t("kiosk.revokeError")),
     onSettled: () => void qc.invalidateQueries({ queryKey: ["kiosk-token"] }),
   });
 
@@ -563,6 +615,8 @@ function KioskSection() {
     <SCard title={t("kiosk.title")} subtitle={t("kiosk.description")}>
       {loadingToken ? (
         <p className="text-sm text-muted-foreground">{t("common.loading")}</p>
+      ) : isLoadingError ? (
+        <TokenLoadError onRetry={() => void refetch()} />
       ) : token ? (
         <div className="space-y-3">
           <div className="flex flex-col sm:flex-row gap-2">
@@ -582,26 +636,32 @@ function KioskSection() {
               >
                 {copied ? t("kiosk.copied") : t("kiosk.copyUrl")}
               </SButton>
-              <SButton
+              <ConfirmButton
                 variant="ghost"
                 small
-                onClick={() => regenerateMutation.mutate()}
+                title={t("kiosk.regenerateConfirmTitle")}
+                description={t("kiosk.regenerateConfirmDescription")}
+                confirmLabel={t("kiosk.regenerate")}
+                onConfirm={() => regenerateMutation.mutate()}
                 disabled={regenerateMutation.isPending}
               >
                 {regenerateMutation.isPending
                   ? t("kiosk.regenerating")
                   : t("kiosk.regenerate")}
-              </SButton>
-              <SButton
+              </ConfirmButton>
+              <ConfirmButton
                 variant="ghost"
                 small
-                onClick={() => revokeMutation.mutate()}
+                title={t("kiosk.revokeConfirmTitle")}
+                description={t("kiosk.revokeConfirmDescription")}
+                confirmLabel={t("kiosk.revoke")}
+                onConfirm={() => revokeMutation.mutate()}
                 disabled={revokeMutation.isPending}
               >
                 {revokeMutation.isPending
                   ? t("kiosk.revoking")
                   : t("kiosk.revoke")}
-              </SButton>
+              </ConfirmButton>
             </div>
           </div>
           <SHint kind="info">{t("kiosk.warning")}</SHint>
@@ -625,7 +685,12 @@ function WatchlistShareSection() {
   const qc = useQueryClient();
   const [copied, setCopied] = useState(false);
 
-  const { data, isLoading: loadingToken } = useQuery({
+  const {
+    data,
+    isLoading: loadingToken,
+    isLoadingError,
+    refetch,
+  } = useQuery({
     queryKey: ["watchlist-share-token"],
     queryFn: ({ signal }) => api.getWatchlistShareToken(signal),
   });
@@ -633,14 +698,14 @@ function WatchlistShareSection() {
 
   const regenerateMutation = useMutation({
     mutationFn: () => api.regenerateWatchlistShareToken(),
-    onError: () => toast.error("Failed to regenerate watchlist share token"),
+    onError: () => toast.error(t("share.regenerateError")),
     onSettled: () =>
       void qc.invalidateQueries({ queryKey: ["watchlist-share-token"] }),
   });
 
   const revokeMutation = useMutation({
     mutationFn: () => api.revokeWatchlistShareToken(),
-    onError: () => toast.error("Failed to revoke watchlist share token"),
+    onError: () => toast.error(t("share.revokeError")),
     onSettled: () =>
       void qc.invalidateQueries({ queryKey: ["watchlist-share-token"] }),
   });
@@ -655,6 +720,8 @@ function WatchlistShareSection() {
     <SCard title={t("share.title")} subtitle={t("share.description")}>
       {loadingToken ? (
         <p className="text-sm text-muted-foreground">{t("common.loading")}</p>
+      ) : isLoadingError ? (
+        <TokenLoadError onRetry={() => void refetch()} />
       ) : token ? (
         <div className="space-y-3">
           <div className="flex flex-col sm:flex-row gap-2">
@@ -676,26 +743,32 @@ function WatchlistShareSection() {
               >
                 {copied ? t("share.copied") : t("share.copyUrl")}
               </SButton>
-              <SButton
+              <ConfirmButton
                 variant="ghost"
                 small
-                onClick={() => regenerateMutation.mutate()}
+                title={t("share.regenerateConfirmTitle")}
+                description={t("share.regenerateConfirmDescription")}
+                confirmLabel={t("share.regenerate")}
+                onConfirm={() => regenerateMutation.mutate()}
                 disabled={regenerateMutation.isPending}
               >
                 {regenerateMutation.isPending
                   ? t("share.regenerating")
                   : t("share.regenerate")}
-              </SButton>
-              <SButton
+              </ConfirmButton>
+              <ConfirmButton
                 variant="ghost"
                 small
-                onClick={() => revokeMutation.mutate()}
+                title={t("share.revokeConfirmTitle")}
+                description={t("share.revokeConfirmDescription")}
+                confirmLabel={t("share.revoke")}
+                onConfirm={() => revokeMutation.mutate()}
                 disabled={revokeMutation.isPending}
               >
                 {revokeMutation.isPending
                   ? t("share.revoking")
                   : t("share.revoke")}
-              </SButton>
+              </ConfirmButton>
             </div>
           </div>
           <SHint kind="info">{t("share.warning")}</SHint>
@@ -765,7 +838,7 @@ function WatchlistSection() {
   return (
     <SCard
       title={t("profile.watchlist")}
-      subtitle="Back up your tracked titles and watch history as JSON. Importing merges, never overwrites."
+      subtitle={t("settings.dataTransfer.subtitle")}
     >
       <div className="space-y-3">
         <div role="status">
@@ -839,12 +912,19 @@ function CsvImportSection() {
     try {
       const result = await api.importCsv(file);
       await invalidateLibrary(qc);
-      const parts: string[] = [
-        `${result.imported} title${result.imported !== 1 ? "s" : ""} imported`,
-      ];
-      if (result.failed > 0) parts.push(`${result.failed} failed`);
-      if (result.skipped > 0) parts.push(`${result.skipped} skipped`);
-      setMsg(parts.join(", ") + ".");
+      setMsg(
+        t("settings.dataTransfer.csvComplete", {
+          count: result.imported,
+          failedText:
+            result.failed > 0
+              ? t("settings.dataTransfer.csvFailed", { count: result.failed })
+              : "",
+          skippedText:
+            result.skipped > 0
+              ? t("profile.importSkipped", { count: result.skipped })
+              : "",
+        }),
+      );
     } catch (e: unknown) {
       setErr(e instanceof Error ? e.message : String(e));
     } finally {
