@@ -72,7 +72,7 @@ function DropNotePrompt({
         maxLength={MAX_NOTE_LENGTH}
         placeholder={t("tracked.dropNote.placeholder")}
         onChange={(e) => setNote(e.target.value)}
-        className="w-full min-h-10 rounded-sm border border-border bg-muted px-3 text-sm text-foreground"
+        className="w-full min-h-10 rounded-sm border border-border bg-muted px-3 text-sm font-normal text-foreground"
       />
       <div className="flex justify-end gap-2">
         <Button

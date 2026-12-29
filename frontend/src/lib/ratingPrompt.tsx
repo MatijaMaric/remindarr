@@ -77,13 +77,15 @@ function RatingPrompt({ titleId, title }: { titleId: string; title: string }) {
         titleId={titleId}
         onRated={() => closeRatingPrompt(titleId)}
       />
-      <Button
-        variant="ghost"
-        size="sm"
-        onClick={() => toast.dismiss(toastId(titleId))}
-      >
-        {t("titleDetail.ratePrompt.dismiss")}
-      </Button>
+      <div className="flex justify-end">
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => toast.dismiss(toastId(titleId))}
+        >
+          {t("titleDetail.ratePrompt.dismiss")}
+        </Button>
+      </div>
     </div>
   );
 }
