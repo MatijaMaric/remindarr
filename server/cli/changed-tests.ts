@@ -52,8 +52,8 @@ function resolveBaseRef(): string | null {
   return null;
 }
 
-function runBunTest(paths: string[], cwd: string): boolean {
-  const proc = Bun.spawnSync(["bun", "test", ...paths], {
+function runBunTest(args: string[], cwd: string): boolean {
+  const proc = Bun.spawnSync(["bun", "test", ...args], {
     cwd,
     stdout: "inherit",
     stderr: "inherit",
@@ -72,7 +72,7 @@ if (import.meta.main) {
     );
     const ok =
       runBunTest(["server/"], repoRoot) &&
-      runBunTest(["src/"], join(repoRoot, "frontend"));
+      runBunTest(["--isolate", "src/"], join(repoRoot, "frontend"));
     process.exit(ok ? 0 : 1);
   }
 
@@ -102,7 +102,9 @@ if (import.meta.main) {
 
   if (frontend.length > 0) {
     console.log(`🔍 Running ${frontend.length} frontend test file(s)…`);
-    if (!runBunTest(frontend, join(repoRoot, "frontend"))) passed = false;
+    // Same flag as test:frontend: module mocks leak between files without it.
+    if (!runBunTest(["--isolate", ...frontend], join(repoRoot, "frontend")))
+      passed = false;
   }
 
   process.exit(passed ? 0 : 1);

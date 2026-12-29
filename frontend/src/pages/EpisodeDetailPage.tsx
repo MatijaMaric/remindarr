@@ -10,6 +10,7 @@ import * as api from "../api";
 import { ApiError } from "../lib/api-error";
 import type { CastMember, CrewMember } from "../types";
 import PersonCard from "../components/PersonCard";
+import Crew from "../components/title-detail/Crew";
 import { DetailPageSkeleton } from "../components/SkeletonComponents";
 
 import { useAuth } from "../context/AuthContext";
@@ -25,7 +26,11 @@ import {
 import { useKeyboardShortcut } from "../hooks/useKeyboardShortcut";
 import SectionErrorBoundary from "../components/SectionErrorBoundary";
 import EditWatchedAtDialog from "../components/EditWatchedAtDialog";
-import { formatDate, isReleased } from "../components/title-detail/utils";
+import {
+  formatDate,
+  formatRuntime,
+  isReleased,
+} from "../components/title-detail/utils";
 
 export default function EpisodeDetailPage() {
   const { id, season, episode } = useParams<{
@@ -222,7 +227,7 @@ export default function EpisodeDetailPage() {
     <div className="max-w-4xl mx-auto space-y-8 pb-12">
       {/* Breadcrumb */}
       <nav
-        aria-label="breadcrumb"
+        aria-label={t("titleDetail.breadcrumb")}
         className="flex items-center gap-2 text-sm text-muted-foreground flex-wrap"
       >
         <Link
@@ -342,7 +347,7 @@ export default function EpisodeDetailPage() {
           {tmdb?.runtime && (
             <>
               <span className="text-muted-foreground">·</span>
-              <span>{tmdb.runtime}m</span>
+              <span>{formatRuntime(tmdb.runtime)}</span>
             </>
           )}
           {tmdb?.vote_average ? (
@@ -415,37 +420,9 @@ export default function EpisodeDetailPage() {
       </SectionErrorBoundary>
 
       {/* Key Crew */}
-      {(directors.length > 0 || writers.length > 0) && (
-        <SectionErrorBoundary label="crew">
-          <section className="space-y-2">
-            <h2 className="text-lg font-semibold text-foreground">
-              {t("episodes.crew", "Crew")}
-            </h2>
-            <div className="flex flex-wrap gap-x-6 gap-y-1 text-sm">
-              {directors.length > 0 && (
-                <div>
-                  <span className="text-muted-foreground">
-                    {t("episodes.directedBy", "Directed by:")}{" "}
-                  </span>
-                  <span className="text-foreground">
-                    {directors.map((d) => d.name).join(", ")}
-                  </span>
-                </div>
-              )}
-              {writers.length > 0 && (
-                <div>
-                  <span className="text-muted-foreground">
-                    {t("episodes.writtenBy", "Written by:")}{" "}
-                  </span>
-                  <span className="text-foreground">
-                    {writers.map((w) => w.name).join(", ")}
-                  </span>
-                </div>
-              )}
-            </div>
-          </section>
-        </SectionErrorBoundary>
-      )}
+      <SectionErrorBoundary label="crew">
+        <Crew directors={directors} writers={writers} />
+      </SectionErrorBoundary>
 
       {/* Guest Stars / Cast */}
       {allCast.length > 0 && (

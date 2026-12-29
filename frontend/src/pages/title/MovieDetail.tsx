@@ -23,7 +23,12 @@ import ProvidersSection from "../../components/title-detail/ProvidersSection";
 import RatingsSection from "../../components/title-detail/RatingsSection";
 import ReleaseDates from "../../components/title-detail/ReleaseDates";
 import { Section } from "../../components/title-detail/Section";
-import { formatCurrency } from "../../components/title-detail/utils";
+import {
+  formatCountries,
+  formatCurrency,
+  formatLanguages,
+} from "../../components/title-detail/utils";
+import { languageName } from "../../lib/languageName";
 import SectionErrorBoundary from "../../components/SectionErrorBoundary";
 import SuggestionsRow from "../../components/title-detail/SuggestionsRow";
 import CollectionRow from "../../components/title-detail/CollectionRow";
@@ -32,7 +37,7 @@ import ContentAdvisoryBanner from "../../components/ContentAdvisoryBanner";
 import { useAuth } from "../../context/AuthContext";
 
 export default function MovieDetail({ data }: { data: MovieDetailsResponse }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { title, tmdb, country } = data;
   const { user } = useAuth();
   const qc = useQueryClient();
@@ -80,7 +85,7 @@ export default function MovieDetail({ data }: { data: MovieDetailsResponse }) {
         setWatched(context.prev);
         setCachedWatched(context.prev);
       }
-      toast.error("Could not save watched status. Please retry.");
+      toast.error(t("episodes.watchedError"));
     },
     onSettled: () => {
       void invalidateLibrary(qc);
@@ -137,9 +142,11 @@ export default function MovieDetail({ data }: { data: MovieDetailsResponse }) {
         <button
           onClick={() => setHistoryOpen((o) => !o)}
           className="min-h-8 inline-flex items-center gap-1 px-3 py-1.5 rounded-sm text-xs font-medium bg-muted text-muted-foreground hover:bg-muted-hover transition-colors cursor-pointer"
-          title="Watch history"
+          title={t("titleDetail.watchHistory.title")}
         >
-          <span>Watched {playCount}x</span>
+          <span>
+            {t("titleDetail.watchHistory.playCount", { count: playCount })}
+          </span>
           <span className="text-muted-foreground">
             {historyOpen ? "▲" : "▼"}
           </span>
@@ -157,7 +164,7 @@ export default function MovieDetail({ data }: { data: MovieDetailsResponse }) {
         className="mt-3 overflow-hidden"
       >
         <div className="px-3 py-2 text-xs font-medium text-muted-foreground border-b border-border">
-          Watch History
+          {t("titleDetail.watchHistory.title")}
         </div>
         <ul>
           {watchHistory.map((entry, i) => (
@@ -220,7 +227,7 @@ export default function MovieDetail({ data }: { data: MovieDetailsResponse }) {
 
       {/* Overview */}
       {overview && (
-        <Section title="Overview">
+        <Section title={t("episodes.overview")}>
           <p className="text-foreground-secondary leading-relaxed select-text">
             {overview}
           </p>
@@ -277,37 +284,44 @@ export default function MovieDetail({ data }: { data: MovieDetailsResponse }) {
 
       {/* Additional Info */}
       {tmdb && (
-        <Section title="Details">
+        <Section title={t("titleDetail.details")}>
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 text-sm">
             {tmdb.original_language && (
               <div>
                 <span className="text-muted-foreground block">
-                  Original Language
+                  {t("titleDetail.originalLanguage")}
                 </span>
                 <span className="text-foreground-secondary">
-                  {tmdb.original_language.toUpperCase()}
+                  {languageName(tmdb.original_language, i18n.language) ??
+                    tmdb.original_language.toUpperCase()}
                 </span>
               </div>
             )}
             {tmdb.production_countries?.length > 0 && (
               <div>
-                <span className="text-muted-foreground block">Country</span>
+                <span className="text-muted-foreground block">
+                  {t("titleDetail.country")}
+                </span>
                 <span className="text-foreground-secondary">
-                  {tmdb.production_countries.map((c) => c.name).join(", ")}
+                  {formatCountries(tmdb.production_countries)}
                 </span>
               </div>
             )}
             {tmdb.spoken_languages?.length > 0 && (
               <div>
-                <span className="text-muted-foreground block">Languages</span>
+                <span className="text-muted-foreground block">
+                  {t("titleDetail.languages")}
+                </span>
                 <span className="text-foreground-secondary">
-                  {tmdb.spoken_languages.map((l) => l.english_name).join(", ")}
+                  {formatLanguages(tmdb.spoken_languages)}
                 </span>
               </div>
             )}
             {tmdb.budget > 0 && (
               <div>
-                <span className="text-muted-foreground block">Budget</span>
+                <span className="text-muted-foreground block">
+                  {t("titleDetail.budget")}
+                </span>
                 <span className="text-foreground-secondary">
                   {formatCurrency(tmdb.budget)}
                 </span>
@@ -315,7 +329,9 @@ export default function MovieDetail({ data }: { data: MovieDetailsResponse }) {
             )}
             {tmdb.revenue > 0 && (
               <div>
-                <span className="text-muted-foreground block">Revenue</span>
+                <span className="text-muted-foreground block">
+                  {t("titleDetail.revenue")}
+                </span>
                 <span className="text-foreground-secondary">
                   {formatCurrency(tmdb.revenue)}
                 </span>
@@ -323,7 +339,9 @@ export default function MovieDetail({ data }: { data: MovieDetailsResponse }) {
             )}
             {tmdb.production_companies?.length > 0 && (
               <div className="col-span-2 sm:col-span-3">
-                <span className="text-muted-foreground block">Production</span>
+                <span className="text-muted-foreground block">
+                  {t("titleDetail.production")}
+                </span>
                 <span className="text-foreground-secondary">
                   {tmdb.production_companies.map((c) => c.name).join(", ")}
                 </span>

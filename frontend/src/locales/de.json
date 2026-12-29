@@ -1057,9 +1057,87 @@
   "titleDetail": {
     "watchHistory": {
       "loadMore": "Mehr laden →",
-      "loading": "Wird geladen…"
+      "loading": "Wird geladen…",
+      "title": "Wiedergabeverlauf",
+      "playCount": "{{count}}× gesehen"
     },
-    "finishIn": "Fertig in {{eta}} bei deinem aktuellen Tempo"
+    "finishIn": "Fertig in {{eta}} bei deinem aktuellen Tempo",
+    "notFound": "Titel nicht gefunden",
+    "loadFailed": "Dieser Titel konnte nicht geladen werden.",
+    "breadcrumb": "Navigationspfad",
+    "tvShow": "TV-Serie",
+    "airingNow": "LÄUFT JETZT",
+    "nextEpisode": "Nächste Episode",
+    "runtimePerEpisode": "{{runtime}}/Ep.",
+    "avgRuntime": "Ø Laufzeit",
+    "statusLabel": "Status",
+    "status": {
+      "Rumored": "Gerücht",
+      "Planned": "Geplant",
+      "Pilot": "Pilotfolge",
+      "In Production": "In Produktion",
+      "Post Production": "Postproduktion",
+      "Released": "Veröffentlicht",
+      "Returning Series": "Wird fortgesetzt",
+      "Ended": "Beendet",
+      "Canceled": "Abgesetzt"
+    },
+    "seasons": "Staffeln",
+    "seasonCount_one": "{{count}} Staffel",
+    "seasonCount_other": "{{count}} Staffeln",
+    "networksMore": "+{{count}} weitere",
+    "networksLess": "Weniger anzeigen",
+    "yourRating": "Deine Bewertung",
+    "createdBy": "Idee von",
+    "creator": "Idee",
+    "trailer": {
+      "title": "Trailer",
+      "watch": "Trailer ansehen",
+      "hide": "Trailer ausblenden",
+      "play": "Trailer abspielen",
+      "thumbnail": "Vorschaubild des Trailers"
+    },
+    "releaseDates": {
+      "title": "Veröffentlichungstermine ({{country}})",
+      "type": "Art",
+      "date": "Datum",
+      "certification": "Altersfreigabe",
+      "note": "Hinweis",
+      "types": {
+        "1": "Premiere",
+        "2": "Kino (begrenzt)",
+        "3": "Kino",
+        "4": "Digital",
+        "5": "Physisch",
+        "6": "TV"
+      }
+    },
+    "whereToWatch": "Wo ansehen",
+    "offers": {
+      "FLATRATE": "Streamen",
+      "FREE": "Kostenlos",
+      "ADS": "Mit Werbung",
+      "RENT": "Leihen",
+      "BUY": "Kaufen"
+    },
+    "noImage": "k. A.",
+    "details": "Details",
+    "type": "Typ",
+    "showType": {
+      "Scripted": "Fiktional",
+      "Miniseries": "Miniserie",
+      "Documentary": "Dokumentation",
+      "Reality": "Reality",
+      "Talk Show": "Talkshow",
+      "News": "Nachrichten",
+      "Video": "Video"
+    },
+    "originalLanguage": "Originalsprache",
+    "country": "Land",
+    "languages": "Sprachen",
+    "budget": "Budget",
+    "revenue": "Einspielergebnis",
+    "production": "Produktion"
   },
   "suggestions": {
     "alsoLike": "Das könnte dir auch gefallen",
