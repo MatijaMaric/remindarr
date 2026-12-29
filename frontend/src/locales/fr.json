@@ -228,6 +228,12 @@
       "show": "Série",
       "movie": "Film"
     },
+    "dropNote": {
+      "question": "Pourquoi avez-vous abandonné {{title}} ?",
+      "placeholder": "Facultatif, p. ex. trop lent",
+      "skip": "Ignorer",
+      "error": "Impossible d'enregistrer votre commentaire. Veuillez réessayer."
+    },
     "bulk": {
       "updated_one": "{{count}} titre mis à jour",
       "updated_many": "{{count}} titres mis à jour",
@@ -1284,6 +1290,11 @@
     "networksMore": "+{{count}} de plus",
     "networksLess": "Afficher moins",
     "yourRating": "Votre note",
+    "yourNote": "Votre commentaire",
+    "ratePrompt": {
+      "question": "Qu'avez-vous pensé de {{title}} ?",
+      "dismiss": "Pas maintenant"
+    },
     "createdBy": "Créée par",
     "creator": "Création",
     "trailer": {

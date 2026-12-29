@@ -653,6 +653,11 @@ function TrackedTable({
                 <div className="font-mono text-[11px] text-muted-foreground mb-1.5">
                   {meta}
                 </div>
+                {title.notes && (
+                  <p className="text-xs text-foreground-secondary italic truncate mb-1.5">
+                    {title.notes}
+                  </p>
+                )}
                 {total > 0 && (
                   <div className="flex items-center gap-2">
                     <div className="flex-1 h-[3px] bg-accent rounded-full overflow-hidden">
@@ -775,7 +780,7 @@ function TrackedTable({
                 )}
               </div>
               {/* Title + meta */}
-              <div>
+              <div className="min-w-0">
                 {selectMode ? (
                   <span className="text-sm font-semibold line-clamp-1">
                     {title.title}
@@ -791,6 +796,11 @@ function TrackedTable({
                 <div className="font-mono text-[11px] text-muted-foreground mt-0.5">
                   {meta}
                 </div>
+                {title.notes && (
+                  <p className="text-xs text-foreground-secondary italic truncate mt-0.5">
+                    {title.notes}
+                  </p>
+                )}
               </div>
               {/* Status, with the next air date under it */}
               <div>

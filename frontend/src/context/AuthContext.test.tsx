@@ -10,6 +10,7 @@ import {
 import { MemoryRouter } from "react-router";
 import { createContext, useContext, useState, useEffect } from "react";
 import type { ReactNode } from "react";
+import { toast, Toaster } from "sonner";
 
 import "../i18n";
 import { resolveSession } from "../lib/sessionBootstrap";
@@ -365,6 +366,29 @@ describe("AuthContext production requests", () => {
     expect(
       screen.queryByRole("status", { name: "Loading Remindarr" }),
     ).toBeNull();
+  });
+
+  it("does not carry an open toast over to the next account (#1494)", async () => {
+    render(
+      <ProductionAuthProvider>
+        <SubscriptionState />
+        <Toaster />
+      </ProductionAuthProvider>,
+    );
+    await screen.findByTestId("subscriptions-status");
+    act(() => void toast("private note", { duration: Infinity }));
+    await screen.findByText("private note");
+
+    sessionSpy.mockResolvedValue({
+      verdict: "authenticated",
+      data: { user: { id: "other-user", username: "other-user" } },
+    });
+    fireEvent.focus(window);
+    await waitFor(() =>
+      expect(screen.queryByText("private note") === null).toBe(true),
+    );
+    await screen.findByTestId("subscriptions-status");
+    expect(toast.getToasts()).toEqual([]);
   });
 
   it("exposes preference failure and recovers after retry without reloading the session", async () => {

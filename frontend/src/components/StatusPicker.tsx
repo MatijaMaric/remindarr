@@ -4,6 +4,8 @@ import { toast } from "sonner";
 import { useTranslation } from "react-i18next";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import * as api from "../api";
+import { closeDropNotePrompt, promptForDropNote } from "../lib/dropNotePrompt";
+import { closeRatingPrompt, promptForRating } from "../lib/ratingPrompt";
 
 type UserStatus =
   | "plan_to_watch"
@@ -14,6 +16,9 @@ type UserStatus =
 
 interface Props {
   titleId: string;
+  title: string;
+  /** Existing note, prefilled when the show is dropped. */
+  notes: string | null | undefined;
   objectType: "MOVIE" | "SHOW";
   currentStatus: UserStatus | null | undefined;
   onStatusChange: (status: UserStatus | null) => void;
@@ -62,6 +67,8 @@ const MOVIE_OPTIONS: StatusOption[] = [
 
 export default function StatusPicker({
   titleId,
+  title,
+  notes,
   objectType,
   currentStatus,
   onStatusChange,
@@ -77,7 +84,16 @@ export default function StatusPicker({
   const statusMutation = useMutation({
     mutationFn: (status: UserStatus | null) =>
       api.updateTrackedStatus(titleId, status),
-    onSuccess: (_data, status) => onStatusChange(status),
+    onSuccess: (_data, status) => {
+      onStatusChange(status);
+      if (status === "dropped") promptForDropNote(titleId, title, notes);
+      else closeDropNotePrompt(titleId);
+      // The server marks a movie watched when it is completed, and unwatched
+      // for every other status.
+      if (objectType === "MOVIE" && status === "completed")
+        void promptForRating(qc, titleId, title);
+      else closeRatingPrompt(titleId);
+    },
     onError: () => toast.error("Failed to update status"),
     onSettled: () => void qc.invalidateQueries({ queryKey: ["tracked"] }),
   });

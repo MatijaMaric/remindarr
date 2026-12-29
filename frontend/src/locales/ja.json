@@ -222,6 +222,12 @@
       "show": "番組",
       "movie": "映画"
     },
+    "dropNote": {
+      "question": "「{{title}}」の視聴をやめた理由は？",
+      "placeholder": "任意（例：展開が遅い）",
+      "skip": "スキップ",
+      "error": "メモを保存できませんでした。もう一度お試しください。"
+    },
     "bulk": {
       "updated_other": "{{count}} 作品を更新しました",
       "failed": "一括操作に失敗しました。もう一度お試しください",
@@ -1238,6 +1244,11 @@
     "networksMore": "他 {{count}} 件",
     "networksLess": "表示を減らす",
     "yourRating": "あなたの評価",
+    "yourNote": "あなたのメモ",
+    "ratePrompt": {
+      "question": "「{{title}}」はいかがでしたか？",
+      "dismiss": "後で"
+    },
     "createdBy": "原案・制作",
     "creator": "クリエイター",
     "trailer": {
