@@ -16,7 +16,14 @@ import RatingSparkline from "../../components/RatingSparkline";
 import ShowHero from "../../components/title-detail/ShowHero";
 import { Section } from "../../components/title-detail/Section";
 import { posterUrl as mkPosterUrl } from "../../lib/tmdb-images";
-import { formatDate, isToday } from "../../components/title-detail/utils";
+import {
+  formatCountries,
+  formatDate,
+  formatLanguages,
+  formatRuntime,
+  isToday,
+} from "../../components/title-detail/utils";
+import { languageName } from "../../lib/languageName";
 import SectionErrorBoundary from "../../components/SectionErrorBoundary";
 import SuggestionsRow from "../../components/title-detail/SuggestionsRow";
 import { useAuth } from "../../context/AuthContext";
@@ -26,7 +33,7 @@ import ContentAdvisoryBanner from "../../components/ContentAdvisoryBanner";
 export default function ShowDetail({ data }: { data: ShowDetailsResponse }) {
   const { title, tmdb, country } = data;
   const { user } = useAuth();
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const overview = tmdb?.overview || title.short_description;
 
   const { data: pacingData } = useQuery({
@@ -62,27 +69,41 @@ export default function ShowDetail({ data }: { data: ShowDetailsResponse }) {
           fields inline. Type, provider and IMDb are already in the phone hero. */}
       <div className="sm:hidden bg-card -mx-4 px-6 py-5 flex flex-wrap gap-x-8 gap-y-3 border-b border-border">
         {[
-          tmdb?.status ? { label: "STATUS", value: tmdb.status } : null,
+          tmdb?.status
+            ? {
+                label: t("titleDetail.statusLabel"),
+                value: t(`titleDetail.status.${tmdb.status}`, tmdb.status),
+              }
+            : null,
           tmdb?.number_of_seasons != null
-            ? { label: "SEASONS", value: String(tmdb.number_of_seasons) }
+            ? {
+                label: t("titleDetail.seasons"),
+                value: String(tmdb.number_of_seasons),
+              }
             : null,
           tmdb?.number_of_episodes != null
-            ? { label: "EPISODES", value: String(tmdb.number_of_episodes) }
+            ? {
+                label: t("season.episodes"),
+                value: String(tmdb.number_of_episodes),
+              }
             : null,
           title.next_episode_air_date
             ? {
-                label: "NEXT EP",
+                label: t("titleDetail.nextEpisode"),
                 value: formatDate(title.next_episode_air_date),
               }
             : null,
           tmdb?.episode_run_time?.[0]
-            ? { label: "AVG RUNTIME", value: `${tmdb.episode_run_time[0]} min` }
+            ? {
+                label: t("titleDetail.avgRuntime"),
+                value: formatRuntime(tmdb.episode_run_time[0]),
+              }
             : null,
         ]
           .filter(Boolean)
           .map((cell) => (
             <div key={cell!.label}>
-              <div className="text-xs text-muted-foreground mb-1">
+              <div className="text-xs text-muted-foreground mb-1 uppercase">
                 {cell!.label}
               </div>
               <div className="font-mono text-[13px] font-semibold text-foreground">
@@ -94,7 +115,7 @@ export default function ShowDetail({ data }: { data: ShowDetailsResponse }) {
 
       {/* Overview */}
       {overview && (
-        <Section title="Overview">
+        <Section title={t("episodes.overview")}>
           <p className="text-foreground-secondary leading-relaxed select-text">
             {overview}
           </p>
@@ -106,7 +127,7 @@ export default function ShowDetail({ data }: { data: ShowDetailsResponse }) {
         <section className="space-y-4">
           <div className="flex items-center justify-between gap-3 flex-wrap">
             <h2 className="text-[18px] font-semibold text-foreground tracking-tight leading-tight">
-              Seasons
+              {t("titleDetail.seasons")}
             </h2>
             <BackdateWatchedButton
               scope="title"
@@ -139,7 +160,7 @@ export default function ShowDetail({ data }: { data: ShowDetailsResponse }) {
                       />
                     ) : (
                       <div className="w-full h-full flex items-center justify-center text-muted-foreground text-sm">
-                        Season {s.season_number}
+                        {t("home.season", { number: s.season_number })}
                       </div>
                     )}
                   </div>
@@ -150,13 +171,12 @@ export default function ShowDetail({ data }: { data: ShowDetailsResponse }) {
                       </h3>
                       {airingToday && (
                         <span className="text-[11px] text-primary-text tracking-[0.12em] shrink-0">
-                          AIRING NOW
+                          {t("titleDetail.airingNow")}
                         </span>
                       )}
                     </div>
                     <p className="text-xs text-muted-foreground mt-0.5">
-                      {s.episode_count} episode
-                      {s.episode_count !== 1 ? "s" : ""}
+                      {t("season.episodeCount", { count: s.episode_count })}
                       {s.air_date && ` · ${s.air_date.slice(0, 4)}`}
                     </p>
                   </div>
@@ -178,14 +198,14 @@ export default function ShowDetail({ data }: { data: ShowDetailsResponse }) {
       {/* Creators & Cast */}
       {creators.length > 0 && (
         <SectionErrorBoundary label="creators">
-          <Section title="Created By">
+          <Section title={t("titleDetail.createdBy")}>
             <div className="flex gap-4">
               {creators.map((c) => (
                 <PersonCard
                   key={c.id}
                   id={c.id}
                   name={c.name}
-                  role="Creator"
+                  role={t("titleDetail.creator")}
                   profilePath={c.profile_path}
                 />
               ))}
@@ -224,43 +244,54 @@ export default function ShowDetail({ data }: { data: ShowDetailsResponse }) {
 
       {/* Additional Info */}
       {tmdb && (
-        <Section title="Details">
+        <Section title={t("titleDetail.details")}>
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 text-sm">
             {tmdb.type && (
               <div>
-                <span className="text-muted-foreground block">Type</span>
-                <span className="text-foreground-secondary">{tmdb.type}</span>
+                <span className="text-muted-foreground block">
+                  {t("titleDetail.type")}
+                </span>
+                <span className="text-foreground-secondary">
+                  {t(`titleDetail.showType.${tmdb.type}`, tmdb.type)}
+                </span>
               </div>
             )}
             {tmdb.original_language && (
               <div>
                 <span className="text-muted-foreground block">
-                  Original Language
+                  {t("titleDetail.originalLanguage")}
                 </span>
                 <span className="text-foreground-secondary">
-                  {tmdb.original_language.toUpperCase()}
+                  {languageName(tmdb.original_language, i18n.language) ??
+                    tmdb.original_language.toUpperCase()}
                 </span>
               </div>
             )}
             {tmdb.production_countries?.length > 0 && (
               <div>
-                <span className="text-muted-foreground block">Country</span>
+                <span className="text-muted-foreground block">
+                  {t("titleDetail.country")}
+                </span>
                 <span className="text-foreground-secondary">
-                  {tmdb.production_countries.map((c) => c.name).join(", ")}
+                  {formatCountries(tmdb.production_countries)}
                 </span>
               </div>
             )}
             {tmdb.spoken_languages?.length > 0 && (
               <div>
-                <span className="text-muted-foreground block">Languages</span>
+                <span className="text-muted-foreground block">
+                  {t("titleDetail.languages")}
+                </span>
                 <span className="text-foreground-secondary">
-                  {tmdb.spoken_languages.map((l) => l.english_name).join(", ")}
+                  {formatLanguages(tmdb.spoken_languages)}
                 </span>
               </div>
             )}
             {tmdb.production_companies?.length > 0 && (
               <div className="col-span-2 sm:col-span-3">
-                <span className="text-muted-foreground block">Production</span>
+                <span className="text-muted-foreground block">
+                  {t("titleDetail.production")}
+                </span>
                 <span className="text-foreground-secondary">
                   {tmdb.production_companies.map((c) => c.name).join(", ")}
                 </span>

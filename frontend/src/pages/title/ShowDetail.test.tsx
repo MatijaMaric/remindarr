@@ -6,7 +6,7 @@ import type { ComponentProps } from "react";
 import { resetApiMock } from "../../test-utils/apiMock";
 import { AuthContext } from "../../context/AuthContext";
 import type { ShowDetailsResponse, Title } from "../../types";
-import "../../i18n";
+import { setLanguage } from "../../i18n";
 import ShowDetail from "./ShowDetail";
 
 afterEach(() => {
@@ -98,11 +98,12 @@ function renderShow() {
 describe("ShowDetail", () => {
   it("phone metadata strip leaves out facts the hero already shows", () => {
     renderShow();
-    expect(screen.getByText("STATUS")).toBeTruthy();
-    expect(screen.getByText("SEASONS")).toBeTruthy();
+    expect(screen.getByText("Status")).toBeTruthy();
+    // Strip label plus the section heading.
+    expect(screen.getAllByText("Seasons")).toHaveLength(2);
     // "NETWORK" showed the first streaming offer, not the network.
     expect(screen.queryByText("NETWORK")).toBeNull();
-    expect(screen.queryByText("TYPE")).toBeNull();
+    expect(screen.queryByText("Type")).toBeNull();
     expect(screen.queryByText("IMDB")).toBeNull();
   });
 
@@ -124,5 +125,38 @@ describe("ShowDetail", () => {
       .getByRole("heading", { name: "Details" })
       .closest("section")!;
     expect(details.querySelector('a[href*="imdb.com"]')).not.toBeNull();
+  });
+
+  it("shows no English headings or labels in German (#1492)", async () => {
+    await setLanguage("de");
+    try {
+      const { container } = renderShow();
+      const text = container.textContent ?? "";
+      for (const de of [
+        "TV-Serie",
+        "Wird fortgesetzt",
+        "2 Staffeln",
+        "15 Episoden",
+        "Handlung",
+        "8 Episoden",
+        "Idee von",
+        "Deine Bewertung",
+        "Wo ansehen",
+      ])
+        expect(text).toContain(de);
+      for (const en of [
+        "TV Show",
+        "Returning Series",
+        "Seasons",
+        "episodes",
+        "Created By",
+        "Your rating",
+        "Where to Watch",
+      ])
+        expect(text).not.toContain(en);
+    } finally {
+      cleanup();
+      await setLanguage("en");
+    }
   });
 });

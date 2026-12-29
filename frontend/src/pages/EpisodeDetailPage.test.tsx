@@ -179,6 +179,33 @@ describe("EpisodeDetailPage", () => {
     );
   });
 
+  it("lists a writer once when TMDB credits them for several jobs (#1492)", async () => {
+    const credit = (id: number, name: string, job: string) => ({
+      id,
+      name,
+      job,
+      department: "Writing",
+      profile_path: null,
+    });
+    apiMock.getEpisodeDetails.mockImplementation(() =>
+      Promise.resolve({
+        ...EPISODE_DETAILS_DEFAULT,
+        tmdb: {
+          ...EPISODE_DETAILS_DEFAULT.tmdb,
+          crew: [
+            credit(1, "Ann Writer", "Writer"),
+            credit(1, "Ann Writer", "Story"),
+            credit(2, "Bob Writer", "Teleplay"),
+          ],
+        },
+      }),
+    );
+    render(<EpisodeDetailPage />, { wrapper: Wrapper });
+    await waitFor(() =>
+      expect(screen.getByText("Ann Writer, Bob Writer")).toBeDefined(),
+    );
+  });
+
   it("shows the overview before the discussion", async () => {
     render(<EpisodeDetailPage />, { wrapper: Wrapper });
     await waitFor(() =>
