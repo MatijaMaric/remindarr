@@ -12,7 +12,7 @@ import type { ComponentProps } from "react";
 import { apiMock, resetApiMock } from "../../test-utils/apiMock";
 import { AuthContext } from "../../context/AuthContext";
 import type { MovieDetailsResponse, Title } from "../../types";
-import "../../i18n";
+import { setLanguage } from "../../i18n";
 import MovieDetail from "./MovieDetail";
 
 afterEach(() => {
@@ -176,5 +176,29 @@ describe("MovieDetail", () => {
         .getByRole("button", { name: "📌 Pinned" })
         .getAttribute("aria-pressed"),
     ).toBe("true");
+  });
+
+  it("shows no English headings or labels in German (#1492)", async () => {
+    await setLanguage("de");
+    try {
+      const { container } = renderMovie({ signedIn: false });
+      const text = container.textContent ?? "";
+      for (const de of [
+        "Film",
+        "Veröffentlicht",
+        "2 Std. 44 Min.",
+        "Handlung",
+        "Deine Bewertung",
+        "Wo ansehen",
+        "Streamen",
+        "Details",
+      ])
+        expect(text).toContain(de);
+      for (const en of ["Movie ·", "Released", "Your rating", "Where to Watch"])
+        expect(text).not.toContain(en);
+    } finally {
+      cleanup();
+      await setLanguage("en");
+    }
   });
 });

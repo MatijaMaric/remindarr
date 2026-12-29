@@ -1,21 +1,17 @@
-export const RELEASE_TYPE_LABELS: Record<number, string> = {
-  1: "Premiere",
-  2: "Theatrical (Limited)",
-  3: "Theatrical",
-  4: "Digital",
-  5: "Physical",
-  6: "TV",
-};
+import i18n, { currentLanguage } from "../../i18n";
+import { languageName } from "../../lib/languageName";
+import type { SpokenLanguage } from "../../types";
 
+/** Offer types in display order; labels live under `titleDetail.offers`. */
 export const MONETIZATION_ORDER = [
-  { type: "FLATRATE", label: "Stream" },
-  { type: "FREE", label: "Free" },
-  { type: "ADS", label: "Ads" },
-  { type: "RENT", label: "Rent" },
-  { type: "BUY", label: "Buy" },
+  "FLATRATE",
+  "FREE",
+  "ADS",
+  "RENT",
+  "BUY",
 ] as const;
 
-export type MonetizationType = (typeof MONETIZATION_ORDER)[number]["type"];
+export type MonetizationType = (typeof MONETIZATION_ORDER)[number];
 
 export interface FormatDateOptions {
   withTime?: boolean;
@@ -49,7 +45,28 @@ export function formatRuntime(minutes: number | null | undefined): string {
   if (!minutes) return "";
   const h = Math.floor(minutes / 60);
   const m = minutes % 60;
-  return h > 0 ? `${h}h ${m}m` : `${m}m`;
+  return h > 0
+    ? i18n.t("stats.time.hoursMinutes", { h, m })
+    : i18n.t("stats.time.minutes", { m });
+}
+
+/** TMDB sends country names in English only; name them in the UI language. */
+export function formatCountries(
+  countries: { iso_3166_1: string; name: string }[],
+): string {
+  // fallback "none": TMDB also uses historical codes Intl cannot name (XC).
+  const names = new Intl.DisplayNames([currentLanguage()], {
+    type: "region",
+    fallback: "none",
+  });
+  return countries.map((c) => names.of(c.iso_3166_1) ?? c.name).join(", ");
+}
+
+/** Same for languages, falling back to TMDB's English name. */
+export function formatLanguages(languages: SpokenLanguage[]): string {
+  return languages
+    .map((l) => languageName(l.iso_639_1, currentLanguage()) ?? l.english_name)
+    .join(", ");
 }
 
 export function formatCurrency(value: number): string {

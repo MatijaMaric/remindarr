@@ -18,6 +18,8 @@ import { MemoryRouter, Routes, Route, useNavigate } from "react-router";
 import { useState, type ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import * as api from "../api";
+import { ApiError } from "../lib/api-error";
+import "../i18n";
 import type { MovieDetailsResponse, ShowDetailsResponse } from "../types";
 
 // Mock MovieDetail and ShowDetail to avoid complex data requirements
@@ -130,14 +132,32 @@ describe("TitleDetailPage", () => {
     });
   });
 
-  test("renders error message on failure", async () => {
-    getMovieSpy.mockRejectedValue(new Error("Not found"));
-    const Wrapper = makeWrapper("movie-1");
-    render(<TitleDetailPage />, { wrapper: Wrapper });
+  test("shows not-found for a 404 with no retry button (#1492)", async () => {
+    getMovieSpy.mockRejectedValue(new ApiError("raw 404", 404));
+    render(<TitleDetailPage />, { wrapper: makeWrapper("movie-1") });
 
-    await waitFor(() => {
-      expect(screen.getByText("Not found")).toBeDefined();
-    });
+    await waitFor(() =>
+      expect(screen.getByText("Title not found")).toBeDefined(),
+    );
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+    expect(screen.queryByText("raw 404")).toBeNull();
+  });
+
+  test("shows a load error for other failures and Retry refetches (#1492)", async () => {
+    getMovieSpy
+      .mockRejectedValueOnce(new Error("raw network error"))
+      .mockResolvedValue(movieResponse);
+    render(<TitleDetailPage />, { wrapper: makeWrapper("movie-1") });
+
+    await waitFor(() =>
+      expect(screen.getByText("Couldn't load this title.")).toBeDefined(),
+    );
+    expect(screen.queryByText("raw network error")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() =>
+      expect(screen.getByTestId("movie-detail")).toBeDefined(),
+    );
+    expect(getMovieSpy).toHaveBeenCalledTimes(2);
   });
 
   test("does not carry watched state over between movies (#1443)", async () => {

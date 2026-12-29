@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useTranslation } from "react-i18next";
 import { logoUrl } from "../../lib/tmdb-images";
 
 const NETWORK_DISPLAY_LIMIT = 5;
@@ -8,6 +9,7 @@ export function NetworkList({
 }: {
   networks: { id: number; name: string; logo_path: string | null }[];
 }) {
+  const { t } = useTranslation();
   const [expanded, setExpanded] = useState(false);
   const hasMore = networks.length > NETWORK_DISPLAY_LIMIT;
   const visible = expanded
@@ -36,8 +38,10 @@ export function NetworkList({
           className="text-sm text-primary-text hover:text-primary-text transition-colors"
         >
           {expanded
-            ? "Show less"
-            : `+${networks.length - NETWORK_DISPLAY_LIMIT} more`}
+            ? t("titleDetail.networksLess")
+            : t("titleDetail.networksMore", {
+                count: networks.length - NETWORK_DISPLAY_LIMIT,
+              })}
         </button>
       )}
     </div>

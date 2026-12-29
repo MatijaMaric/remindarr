@@ -1,5 +1,41 @@
-import { describe, it, expect } from "bun:test";
-import { formatDate } from "./utils";
+import { afterEach, describe, it, expect } from "bun:test";
+import { setLanguage } from "../../i18n";
+import {
+  formatCountries,
+  formatDate,
+  formatLanguages,
+  formatRuntime,
+} from "./utils";
+
+afterEach(() => setLanguage("en"));
+
+describe("active-language formatting (#1492)", () => {
+  const countries = [
+    { iso_3166_1: "DE", name: "Germany" },
+    { iso_3166_1: "XC", name: "Czechoslovakia" },
+  ];
+  const languages = [
+    { iso_639_1: "ja", english_name: "Japanese", name: "日本語" },
+    { iso_639_1: "", english_name: "Unknown", name: "" },
+  ];
+
+  it("formats runtimes", async () => {
+    expect(formatRuntime(null)).toBe("");
+    expect(formatRuntime(45)).toBe("45m");
+    expect(formatRuntime(164)).toBe("2h 44m");
+    await setLanguage("de");
+    expect(formatRuntime(45)).toBe("45 Min.");
+    expect(formatRuntime(164)).toBe("2 Std. 44 Min.");
+  });
+
+  it("names countries and languages, falling back to TMDB's name", async () => {
+    expect(formatCountries(countries)).toBe("Germany, Czechoslovakia");
+    expect(formatLanguages(languages)).toBe("Japanese, Unknown");
+    await setLanguage("de");
+    expect(formatCountries(countries)).toBe("Deutschland, Czechoslovakia");
+    expect(formatLanguages(languages)).toBe("Japanisch, Unknown");
+  });
+});
 
 describe("formatDate", () => {
   it("returns em-dash for null", () => {

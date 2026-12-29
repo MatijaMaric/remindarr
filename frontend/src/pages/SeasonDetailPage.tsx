@@ -29,6 +29,7 @@ import SectionErrorBoundary from "../components/SectionErrorBoundary";
 import RatingSparkline from "../components/RatingSparkline";
 import {
   formatDate,
+  formatRuntime,
   isReleased,
   isAiringToday,
 } from "../components/title-detail/utils";
@@ -307,7 +308,7 @@ export default function SeasonDetailPage() {
     <div className="space-y-8 pb-12 overflow-x-hidden">
       {/* Breadcrumb */}
       <nav
-        aria-label="breadcrumb"
+        aria-label={t("titleDetail.breadcrumb")}
         className="flex items-center gap-2 text-sm text-muted-foreground"
       >
         <Link
@@ -519,7 +520,7 @@ export default function SeasonDetailPage() {
                           </h3>
                           {airingToday && (
                             <span className="text-[11px] font-mono font-semibold tracking-[0.15em] text-primary-text">
-                              AIRING NOW
+                              {t("titleDetail.airingNow")}
                             </span>
                           )}
                         </div>
@@ -536,7 +537,7 @@ export default function SeasonDetailPage() {
                           {ep.runtime && (
                             <>
                               <span className="text-muted-foreground">·</span>
-                              <span>{ep.runtime} min</span>
+                              <span>{formatRuntime(ep.runtime)}</span>
                             </>
                           )}
                           {ep.vote_average > 0 && (
@@ -558,7 +559,7 @@ export default function SeasonDetailPage() {
 
                     {/* Desktop: runtime + rating column */}
                     <div className="hidden sm:block shrink-0 w-[100px] text-xs font-mono text-muted-foreground">
-                      <div>{ep.runtime ? `${ep.runtime} min` : "—"}</div>
+                      <div>{formatRuntime(ep.runtime) || "—"}</div>
                       {ep.vote_average > 0 && (
                         <div className="text-primary-text mt-0.5">
                           ★ {ep.vote_average.toFixed(1)}
