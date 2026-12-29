@@ -16,7 +16,7 @@ Your profile country is biographical; it does not change streaming availability.
 - **Library** — Tracking, title status, tags, owned copies, watched episodes, watch history and ratings.
 - **Calendar and stats** — Release calendar, calendar subscription feeds, viewing statistics, achievements and yearly Wrapped reviews. Watchlist links and year-specific review links can be revoked separately.
 - **Social** — Follow people and other users, recommend titles, and control profile/activity visibility. Private profiles hide pinned favorites and named ratings; friends-only means mutual following. Anonymous rating totals remain public.
-- **Notifications** — Discord, Telegram, ntfy, Gotify, webhooks and browser push, with timezone, schedule, digest and streaming-alert settings. Delivery requires a working destination; test it explicitly.
+- **Notifications** — Discord, Telegram, ntfy, Gotify, webhooks, browser push and [Apprise](docs/configuration.md#apprise) (email, Matrix, Slack, Pushover and 100+ more), with timezone, schedule, digest and streaming-alert settings. Delivery requires a working destination; test it explicitly.
 - **Integrations and data** — Plex connection/sync, JSON watchlist export/import and CSV imports. A watchlist export is not a full instance backup.
 - **Authentication** — Local accounts, configurable OIDC and passkeys. External IdP/device combinations still require deployment validation ([#1173](https://github.com/MatijaMaric/remindarr/issues/1173)).
 - **PWA** — Installable app. Durable offline mutations and offline reload coverage remain tracked in [#1186](https://github.com/MatijaMaric/remindarr/issues/1186) and [#1187](https://github.com/MatijaMaric/remindarr/issues/1187).

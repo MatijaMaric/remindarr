@@ -67,7 +67,7 @@ lets us assert the exact card without a seeded database.
 - `page.route()` intercepts `GET **/api/notifiers/providers` and returns:
 
 ```json
-{ "providers": ["discord", "telegram", "ntfy", "gotify", "webhook"] }
+{ "providers": ["discord", "telegram", "ntfy", "gotify", "webhook", "apprise"] }
 ```
 
 - `page.route()` intercepts `GET **/api/user/settings/departure-alerts` and returns:
@@ -179,7 +179,7 @@ made until save. Mocking prevents side effects during the form-open interaction.
 **Expected**:
 
 - A form card with heading `"Add a notifier"` appears.
-- Provider selector buttons are visible: Discord, Telegram, ntfy, Gotify, Webhook.
+- Provider selector buttons are visible: Discord, Telegram, ntfy, Gotify, Webhook, Apprise.
 - The Discord provider button is selected by default (highlighted amber).
 - A "Webhook URL" field (labelled and `type="url"`) is visible.
 - A "Notification time" field (`type="time"`) is visible.

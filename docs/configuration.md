@@ -97,7 +97,7 @@ Enables direct "Watch on Netflix/Disney+" links. Requires a [RapidAPI](https://r
 
 ### Outbound integration destinations
 
-Custom webhook, ntfy, Gotify, Plex and push-service origins must be approved by
+Custom webhook, ntfy, Gotify, Apprise, Plex and push-service origins must be approved by
 the operator. Set comma-separated **exact origins**, including a non-default port:
 
 ```dotenv
@@ -119,6 +119,24 @@ allowlist entry after upgrading. Allow only origins and DNS zones you trust:
 the public-address check is a DNS preflight, not connection-level DNS pinning.
 Use network egress controls when untrusted DNS or compromised allowed services
 are in the deployment's threat model.
+
+### Apprise
+
+The Apprise notifier posts to your own
+[Apprise API](https://github.com/caronc/apprise-api) server, which forwards to
+email, Matrix, Slack, Pushover, Signal and 100+ other services. Add the server's
+origin to one of the settings above, then use either:
+
+- a **configuration key** saved on the Apprise server (`/notify/<key>`), with
+  optional **tags**: `family, admin` means either tag, `family admin` means both.
+  Without tags, Apprise only notifies services that have no tag; use `all` for
+  every service.
+- **service URLs** (`/notify`), such as `mailto://user:password@example.com`,
+  stored in Remindarr like any other notifier credential.
+
+If Apprise reports that some services failed (HTTP 424), the notifier is turned
+off instead of retried, because a retry would notify the working services again.
+Fix the failing service, then enable the notifier in Settings.
 
 ### Offline access
 

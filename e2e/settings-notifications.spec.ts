@@ -27,7 +27,14 @@ const MOCK_NOTIFIER = {
   updated_at: "2024-01-01T00:00:00Z",
 };
 
-const MOCK_PROVIDERS = ["discord", "telegram", "ntfy", "gotify", "webhook"];
+const MOCK_PROVIDERS = [
+  "discord",
+  "telegram",
+  "ntfy",
+  "gotify",
+  "webhook",
+  "apprise",
+];
 
 const MOCK_DEPARTURE_ALERTS = {
   streamingDeparturesEnabled: false,
@@ -141,6 +148,7 @@ test.describe("Settings — Notifications tab", () => {
     await expect(page.getByRole("button", { name: "ntfy" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Gotify" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Webhook" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Apprise" })).toBeVisible();
 
     // Discord form fields
     await expect(page.getByLabel(/webhook url/i)).toBeVisible();

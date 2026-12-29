@@ -34,6 +34,25 @@ test("redacts Sentry request URLs, transaction/span URLs, headers and breadcrumb
   expect(event.request.url).toContain(token);
 });
 
+test("redacts the Apprise configuration key from outbound span URLs", () => {
+  const event = {
+    spans: [
+      {
+        description: "POST /notify/my-secret-key",
+        data: { "http.url": "https://apprise.test/sub/notify/my-secret-key" },
+      },
+    ],
+  };
+  expect(redactTelemetry(event)).toEqual({
+    spans: [
+      {
+        description: "POST /notify/[redacted]",
+        data: { "http.url": "https://apprise.test/sub/notify/[redacted]" },
+      },
+    ],
+  });
+});
+
 test("real Drizzle failures cannot export a bound share token through logs or Sentry", async () => {
   const token = "ab0123456789cd0123456789ef01234567";
   const db = drizzle(
