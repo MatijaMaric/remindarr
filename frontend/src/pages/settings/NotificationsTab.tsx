@@ -478,7 +478,13 @@ function NotificationsSection() {
   const [formAchievements, setFormAchievements] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  const { data: notifiersData, isLoading: notifiersLoading } = useQuery({
+  const { t } = useTranslation();
+  const {
+    data: notifiersData,
+    isLoading: notifiersLoading,
+    isError: notifiersError,
+    refetch: refetchNotifiers,
+  } = useQuery({
     queryKey: ["notifiers"],
     queryFn: ({ signal }) => api.getNotifiers(signal),
   });
@@ -732,7 +738,21 @@ function NotificationsSection() {
           {msg && <SMessage kind="success">{msg}</SMessage>}
           {err && <SMessage kind="error">{err}</SMessage>}
 
-          {notifiers.length === 0 && !showForm && (
+          {/* A failed load must not read as "none configured", or users add duplicates. */}
+          {notifiersError && (
+            <SMessage kind="error">
+              {t("common.error")}{" "}
+              <button
+                type="button"
+                onClick={() => void refetchNotifiers()}
+                className="underline cursor-pointer"
+              >
+                {t("common.retry")}
+              </button>
+            </SMessage>
+          )}
+
+          {!notifiersError && notifiers.length === 0 && !showForm && (
             <p className="text-muted-foreground text-sm py-1">
               No notifiers configured.
             </p>
