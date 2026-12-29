@@ -215,7 +215,37 @@ describe("DiscoveryPage", () => {
     render(<DiscoveryPage />, { wrapper: Wrapper });
 
     expect(await screen.findByText("Title movie-1")).toBeDefined();
-    expect(screen.queryByText("Failed to load recommendations")).toBeNull();
+    expect(
+      screen.getByText("Some recommendations couldn't be loaded."),
+    ).toBeDefined();
+  });
+
+  it("keeps friend picks when suggestions fail, and retries only the failed feed (#1478)", async () => {
+    apiMock.getRecommendations.mockImplementation(() =>
+      Promise.resolve({
+        recommendations: [makeRecommendation("r1")],
+        count: 1,
+      }),
+    );
+    apiMock.getSuggestionsAggregate.mockImplementation(() =>
+      Promise.reject(new Error("boom")),
+    );
+
+    render(<DiscoveryPage />, { wrapper: Wrapper });
+
+    expect(await screen.findByText("Movie r1")).toBeDefined();
+    expect(screen.getByRole("alert").textContent).toContain(
+      "Some recommendations couldn't be loaded.",
+    );
+
+    apiMock.getSuggestionsAggregate.mockImplementation(() =>
+      Promise.resolve(makeAggregate({ flat: [makeSearchTitle("movie-1")] })),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+    expect(await screen.findByText("Title movie-1")).toBeDefined();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(apiMock.getRecommendations).toHaveBeenCalledTimes(1);
   });
 
   it("shows the error when nothing loaded and a request failed", async () => {
@@ -301,12 +331,21 @@ describe("Friends are recommending row", () => {
     render(<DiscoveryPage />, { wrapper: Wrapper });
     await screen.findByText("Friends are recommending");
 
-    fireEvent.click(screen.getByText("Track"));
+    expect(
+      screen.getByRole("button", { name: "Dismiss Movie r1" }),
+    ).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Track Movie r1" }));
 
     await waitFor(() => {
       expect(apiMock.trackTitle.mock.calls[0]?.[0]).toBe("title-r1");
     });
     expect(apiMock.deleteRecommendation).not.toHaveBeenCalled();
+
+    // The tracked state is not an action: clicking it must not track again.
+    const tracked = screen.getByRole("button", { name: "✓ Tracked" });
+    expect((tracked as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(tracked);
+    expect(apiMock.trackTitle).toHaveBeenCalledTimes(1);
   });
 });
 

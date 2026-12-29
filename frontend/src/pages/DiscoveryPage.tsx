@@ -19,6 +19,7 @@ import { Card } from "../components/ui/card";
 import { PageHeader, Kicker, Chip } from "../components/design";
 import ScrollableRow from "../components/ScrollableRow";
 import { MediaCard } from "../components/MediaCard";
+import QueryError from "../components/QueryError";
 import { posterUrl } from "../lib/tmdb-images";
 
 // ─── Utilities ────────────────────────────────────────────────────────────────
@@ -204,11 +205,9 @@ function SuggestionCard({
           <div className="flex gap-1.5">
             {isTracked ? (
               <button
-                onClick={(e) => {
-                  e.preventDefault();
-                  onTrack();
-                }}
-                className="flex-1 flex items-center justify-center px-3 py-1.5 rounded-md text-xs font-semibold bg-primary-soft text-primary-text border border-primary-border cursor-pointer"
+                disabled
+                aria-pressed="true"
+                className="flex-1 flex items-center justify-center px-3 py-1.5 rounded-md text-xs font-semibold bg-primary-soft text-primary-text border border-primary-border"
               >
                 ✓ {t("discovery.trackedBadge")}
               </button>
@@ -218,6 +217,7 @@ function SuggestionCard({
                   e.preventDefault();
                   onTrack();
                 }}
+                aria-label={t("discovery.trackTitle", { title: item.title })}
                 className="flex-1 flex items-center justify-center px-3 py-1.5 rounded-md text-xs font-semibold bg-primary text-primary-foreground hover:bg-primary/90 transition-colors cursor-pointer"
               >
                 {t("discovery.track")}
@@ -229,6 +229,7 @@ function SuggestionCard({
                   e.preventDefault();
                   onUndismiss();
                 }}
+                aria-label={t("discovery.undoTitle", { title: item.title })}
                 className="flex-1 flex items-center justify-center px-3 py-1.5 rounded-md text-xs font-medium bg-fill-subtle text-muted-foreground border border-border hover:bg-accent transition-colors cursor-pointer"
               >
                 {t("discovery.undo")}
@@ -239,6 +240,7 @@ function SuggestionCard({
                   e.preventDefault();
                   onDismiss();
                 }}
+                aria-label={t("discovery.dismissTitle", { title: item.title })}
                 className="flex-1 flex items-center justify-center px-3 py-1.5 rounded-md text-xs font-medium bg-muted text-foreground-secondary hover:bg-muted-hover transition-colors cursor-pointer"
               >
                 {t("discovery.dismiss")}
@@ -498,6 +500,7 @@ function DiscoveryHero({
         <div className="flex flex-wrap gap-2.5 mt-auto">
           <button
             onClick={onTrack}
+            aria-label={t("discovery.trackTitle", { title: hero.title })}
             className="inline-flex items-center justify-center px-5 py-2.5 rounded-md text-sm font-bold bg-primary text-primary-foreground hover:bg-primary/90 transition-colors cursor-pointer"
           >
             {t("discovery.track")}
@@ -600,6 +603,7 @@ export default function DiscoveryPage() {
     isLoading: recsLoading,
     isError: recsError,
     data: recsData,
+    refetch: refetchRecs,
   } = useQuery({
     queryKey: ["recommendations"],
     queryFn: ({ signal }) =>
@@ -614,6 +618,7 @@ export default function DiscoveryPage() {
     isLoading: aggLoading,
     isError: aggError,
     data: aggregate,
+    refetch: refetchAggregate,
   } = useQuery({
     queryKey: ["suggestions", 60],
     queryFn: ({ signal }) => api.getSuggestionsAggregate({ limit: 60 }, signal),
@@ -797,6 +802,11 @@ export default function DiscoveryPage() {
 
   // ─── Render ───────────────────────────────────────────────────────────────
 
+  const loadFailed = recsError || aggError;
+  const retryFailed = () => {
+    if (recsError) void refetchRecs();
+    if (aggError) void refetchAggregate();
+  };
   const friendEntries = Object.entries(recsByTitle);
   const isEmpty =
     !hero && friendEntries.length === 0 && becauseRows.length === 0;
@@ -823,10 +833,11 @@ export default function DiscoveryPage() {
       {recsLoading || aggLoading ? (
         <DiscoverySkeleton />
       ) : isEmpty ? (
-        recsError || aggError ? (
-          <div className="bg-destructive-soft border border-destructive/40 text-destructive px-4 py-2 rounded-md text-sm">
-            {t("discovery.loadFailed")}
-          </div>
+        loadFailed ? (
+          <QueryError
+            message={t("discovery.loadFailed")}
+            onRetry={retryFailed}
+          />
         ) : (
           <p className="text-muted-foreground text-sm py-8 text-center">
             {t("discovery.empty")}{" "}
@@ -837,6 +848,13 @@ export default function DiscoveryPage() {
         )
       ) : (
         <div className="space-y-8">
+          {loadFailed && (
+            <QueryError
+              message={t("discovery.partialFailed")}
+              onRetry={retryFailed}
+            />
+          )}
+
           {/* Hero — combined algo + friends */}
           {hero && (
             <DiscoveryHero

@@ -1,4 +1,6 @@
 import { useState, useEffect } from "react";
+import { useTranslation } from "react-i18next";
+import type { TFunction } from "i18next";
 
 interface Props {
   airDate: string | null | undefined;
@@ -8,7 +10,10 @@ interface Props {
  * Compute the human-readable countdown string for a given airDate.
  * Returns null when airDate is absent or more than 15 minutes in the past.
  */
-function getCountdownText(airDate: string | null | undefined): string | null {
+function getCountdownText(
+  airDate: string | null | undefined,
+  t: TFunction,
+): string | null {
   if (!airDate) return null;
   const diff = new Date(airDate).getTime() - Date.now();
   // Treat episodes that aired more than 15 minutes ago as "past"
@@ -20,10 +25,14 @@ function getCountdownText(airDate: string | null | undefined): string | null {
   const minutes = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
   const seconds = Math.floor((diff % (1000 * 60)) / 1000);
 
-  if (days > 0) return `${days}d ${hours}h ${minutes}m`;
-  if (hours > 0) return `${hours}h ${minutes}m ${seconds}s`;
-  if (minutes > 0) return `${minutes}m ${seconds}s`;
-  return `${seconds}s`;
+  const d = t("stats.time.days", { d: days });
+  const hm = t("stats.time.hoursMinutes", { h: hours, m: minutes });
+  const m = t("stats.time.minutes", { m: minutes });
+  const s = t("stats.time.seconds", { s: seconds });
+  if (days > 0) return `${d} ${hm}`;
+  if (hours > 0) return `${hm} ${s}`;
+  if (minutes > 0) return `${m} ${s}`;
+  return s;
 }
 
 /**
@@ -34,6 +43,7 @@ function getCountdownText(airDate: string | null | undefined): string | null {
  * then derives the display text from `airDate` at render time.
  */
 export default function EpisodeCountdown({ airDate }: Props) {
+  const { t } = useTranslation();
   // Ticker is incremented every second to force a re-render; the actual
   // countdown text is computed from airDate at render time (no stale state).
   const [_ticker, setTicker] = useState(0);
@@ -45,7 +55,7 @@ export default function EpisodeCountdown({ airDate }: Props) {
     return () => clearInterval(id);
   }, []);
 
-  const text = getCountdownText(airDate);
+  const text = getCountdownText(airDate, t);
 
   if (!text) {
     return (

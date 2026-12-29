@@ -43,11 +43,6 @@ interface Props {
   showProviderBadge?: boolean;
   showRating?: boolean;
   showActionsMenu?: boolean;
-  /** Limit grid display to N rows. Uses the largest breakpoint column count to calculate the slice size. */
-  maxRows?: number;
-  /** Optional link shown when maxRows truncates the list */
-  viewAllHref?: string;
-  viewAllLabel?: string;
   /** Hide titles above the user's content advisory threshold (Browse). */
   applyContentAdvisory?: boolean;
 }
@@ -66,9 +61,6 @@ function TitleListImpl({
   showProviderBadge,
   showRating,
   showActionsMenu,
-  maxRows,
-  viewAllHref,
-  viewAllLabel,
   applyContentAdvisory = false,
 }: Props) {
   const { t } = useTranslation();
@@ -80,15 +72,7 @@ function TitleListImpl({
     );
   }, [titles, applyContentAdvisory, actionFor]);
 
-  // Limit items to fill maxRows at the largest breakpoint (xl columns)
-  const maxItems = maxRows ? maxRows * BREAKPOINT_COLS.xl : undefined;
-  // Memoize the slice so a referentially-stable list doesn't produce a new array each render.
-  const displayTitles = useMemo(
-    () => (maxItems ? visibleTitles.slice(0, maxItems) : visibleTitles),
-    [visibleTitles, maxItems],
-  );
-  const isTruncated = maxItems ? visibleTitles.length > maxItems : false;
-  const shouldVirtualize = !maxRows && displayTitles.length > VIRTUAL_THRESHOLD;
+  const shouldVirtualize = visibleTitles.length > VIRTUAL_THRESHOLD;
 
   // Virtual scrolling — hooks must be called unconditionally
   const containerRef = useRef<HTMLDivElement>(null);
@@ -120,15 +104,15 @@ function TitleListImpl({
     return () => window.removeEventListener("resize", update);
   }, [shouldVirtualize]);
 
-  // Group display titles into rows of columnCount
+  // Group titles into rows of columnCount
   const rows = useMemo(() => {
     if (!shouldVirtualize) return [] as Title[][];
     const result: Title[][] = [];
-    for (let i = 0; i < displayTitles.length; i += columnCount) {
-      result.push(displayTitles.slice(i, i + columnCount));
+    for (let i = 0; i < visibleTitles.length; i += columnCount) {
+      result.push(visibleTitles.slice(i, i + columnCount));
     }
     return result;
-  }, [shouldVirtualize, displayTitles, columnCount]);
+  }, [shouldVirtualize, visibleTitles, columnCount]);
 
   const rowVirtualizer = useWindowVirtualizer({
     count: shouldVirtualize ? rows.length : 0,
@@ -221,7 +205,7 @@ function TitleListImpl({
           data-testid="title-grid"
           className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-7 gap-2 sm:gap-4"
         >
-          {displayTitles.map((title) => (
+          {visibleTitles.map((title) => (
             <TitleCard
               key={title.id}
               title={title}
@@ -232,16 +216,6 @@ function TitleListImpl({
               {...cardProps}
             />
           ))}
-        </div>
-      )}
-      {isTruncated && viewAllHref && (
-        <div className="mt-3 text-center">
-          <a
-            href={viewAllHref}
-            className="text-sm text-primary-text hover:text-primary-text transition-colors"
-          >
-            {viewAllLabel ?? t("common.viewAll")}
-          </a>
         </div>
       )}
     </div>
