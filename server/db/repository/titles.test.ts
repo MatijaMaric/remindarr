@@ -23,11 +23,12 @@ import {
   parseDiscoverTv,
   parseSearchResult,
 } from "../../tmdb/parser";
+import type { ParsedTitle } from "../../tmdb/parser";
 import {
   upsertTitles,
   insertTitlesIfAbsent,
   upsertProviderRows,
-  upsertTitleRow,
+  upsertTitleRows,
   upsertTitleGenres,
   mergeOffers,
   upsertScores,
@@ -39,6 +40,7 @@ import { getDb } from "../schema";
 import { titles, providers, offers, scores, titleGenres } from "../schema";
 import { eq } from "drizzle-orm";
 import * as tracing from "../../tracing";
+import { getRawDb } from "../bun-db";
 
 beforeEach(() => {
   setupTestDb();
@@ -218,6 +220,163 @@ describe("upsertTitles", () => {
   });
 });
 
+describe("multi-row writes", () => {
+  // Offer counts straddle the 11-row insert chunk; 13 titles span three batches.
+  const OFFER_COUNTS = [0, 1, 5, 11, 12, 15, 25, 3, 3, 3, 3, 3, 0];
+
+  function makeBatch(version: string, offerShift: number) {
+    const batch = OFFER_COUNTS.map((count, i) => {
+      const id = `movie-${i}`;
+      return makeParsedTitle({
+        id,
+        title: `${version} ${i}`,
+        tmdbId: String(i),
+        genres: i === 4 ? undefined : [version, "Drama", "Drama", `G${i}`],
+        offersFetched: i === 12,
+        offers: Array.from({ length: count }, (_, n) =>
+          makeParsedOffer({
+            titleId: id,
+            // Repeats providers within a title, with and without the same type.
+            providerId: ((n + offerShift) % 7) + 1,
+            monetizationType: n % 2 ? "RENT" : "FLATRATE",
+            priceValue: n,
+            url: `https://example.com/${version}/${i}/${n}`,
+          }),
+        ),
+        scores: { imdbScore: i, imdbVotes: null, tmdbScore: offerShift },
+      });
+    });
+    // The same titles again: the later entry wins, but an entry without offer
+    // data must not clear the offers written by the earlier one.
+    batch.splice(
+      3,
+      0,
+      makeParsedTitle({ ...batch[2], title: `${version} again`, offers: [] }),
+    );
+    batch.push(
+      makeParsedTitle({
+        ...batch[1],
+        genres: ["Late"],
+        offers: [
+          makeParsedOffer({ titleId: "movie-1", providerId: 384 }),
+          makeParsedOffer({ titleId: "movie-1", providerId: 9 }),
+        ],
+      }),
+    );
+    return batch;
+  }
+
+  const TABLES = {
+    titles: "SELECT * FROM titles ORDER BY rowid",
+    providers: "SELECT * FROM providers ORDER BY id",
+    title_genres: "SELECT * FROM title_genres ORDER BY title_id, rowid",
+    offers: "SELECT * FROM offers ORDER BY title_id, id",
+    scores: "SELECT * FROM scores ORDER BY title_id",
+  };
+  const dump = () =>
+    Object.fromEntries(
+      Object.entries(TABLES).map(([table, query]) => [
+        table,
+        (getRawDb().prepare(query).all() as Record<string, unknown>[]).map(
+          ({ updated_at: _updatedAt, ...row }) => {
+            // Offer ids depend on how many rows were ever written.
+            if (table === "offers") delete row.id;
+            return row;
+          },
+        ),
+      ]),
+    );
+
+  async function run(write: (batch: ParsedTitle[]) => Promise<unknown>) {
+    setupTestDb();
+    await write(makeBatch("old", 0));
+    const inserted = dump();
+
+    // movie-12 has an offer to clear and movie-1 a link on a remapped provider.
+    const raw = getRawDb();
+    raw.run(
+      "INSERT INTO offers (title_id, provider_id, monetization_type) VALUES ('movie-12', 1, 'BUY')",
+    );
+    raw.run("INSERT INTO providers (id, name) VALUES (1899, 'HBO Max')");
+    raw.run("UPDATE offers SET provider_id = 1899 WHERE provider_id = 384");
+    raw.run(
+      "UPDATE offers SET deep_link = 'app://' || title_id || '/' || provider_id || '/' || monetization_type",
+    );
+    await write(makeBatch("new", 2));
+    return { inserted, updated: dump() };
+  }
+
+  it("stores the same rows as writing one title at a time", async () => {
+    const single = await run(async (batch) => {
+      for (const title of batch) await upsertTitles([title]);
+    });
+    const multi = await run(upsertTitles);
+    expect(multi).toEqual(single);
+
+    const offersOf = (id: string, rows = multi.updated.offers) =>
+      rows.filter((o) => o.title_id === id);
+    expect(offersOf("movie-6")).toHaveLength(25);
+    expect(offersOf("movie-2")).toHaveLength(5);
+    expect(offersOf("movie-12", multi.inserted.offers)).toHaveLength(0);
+    expect(offersOf("movie-12")).toHaveLength(0);
+    // movie-10 keeps its own links, not those of the titles written with it.
+    expect(offersOf("movie-10").map((o) => o.deep_link)).toEqual([
+      "app://movie-10/3/FLATRATE",
+      null,
+      null,
+    ]);
+  });
+
+  it("keeps statements under D1's parameter cap and refills offers right after clearing them", async () => {
+    await upsertTitles(makeBatch("old", 0));
+    const prepare = spyOn(getRawDb(), "prepare");
+    let statements: string[];
+    try {
+      await upsertTitles(makeBatch("new", 2));
+      await insertTitlesIfAbsent(
+        Array.from({ length: 7 }, (_, i) =>
+          makeParsedTitle({ id: `movie-fresh-${i}` }),
+        ),
+      );
+      statements = prepare.mock.calls.map(([query]) => String(query));
+    } finally {
+      prepare.mockRestore();
+    }
+
+    for (const query of statements) {
+      expect(query.split("?").length - 1).toBeLessThanOrEqual(100);
+    }
+    const deletes = statements.flatMap((query, i) =>
+      query.startsWith('delete from "offers"') ? [i] : [],
+    );
+    expect(deletes.length).toBeGreaterThan(0);
+    for (const i of deletes) {
+      expect(statements[i - 1]).toContain('from "offers"');
+      expect(statements[i + 1]).toStartWith('insert into "offers"');
+    }
+  });
+
+  it("writes an import batch of 10 titles with 15 offers in 49 statements", async () => {
+    const batch = Array.from({ length: 10 }, (_, i) =>
+      makeParsedTitle({
+        id: `movie-${i}`,
+        offers: Array.from({ length: 15 }, (_, n) =>
+          makeParsedOffer({ titleId: `movie-${i}`, providerId: n + 1 }),
+        ),
+      }),
+    );
+    const prepare = spyOn(getRawDb(), "prepare");
+    try {
+      await upsertTitles(batch);
+      // 1 providers + 2 × (titles, genre delete, genre insert, scores)
+      // + 10 × (link read, delete, 2 inserts)
+      expect(prepare).toHaveBeenCalledTimes(49);
+    } finally {
+      prepare.mockRestore();
+    }
+  });
+});
+
 describe("upsertProviderRows", () => {
   it("inserts new providers", async () => {
     const db = getDb();
@@ -272,11 +431,11 @@ describe("upsertProviderRows", () => {
   });
 });
 
-describe("upsertTitleRow", () => {
+describe("upsertTitleRows", () => {
   it("inserts a new title row", async () => {
     const db = getDb();
     const title = makeParsedTitle({ id: "movie-row-1", title: "Row Test" });
-    await upsertTitleRow(title, db);
+    await upsertTitleRows([title], db);
 
     const row = await db
       .select()
@@ -289,20 +448,24 @@ describe("upsertTitleRow", () => {
 
   it("updates an existing title on conflict and refreshes mutable fields", async () => {
     const db = getDb();
-    await upsertTitleRow(
-      makeParsedTitle({
-        id: "movie-row-2",
-        title: "Original",
-        shortDescription: "old",
-      }),
+    await upsertTitleRows(
+      [
+        makeParsedTitle({
+          id: "movie-row-2",
+          title: "Original",
+          shortDescription: "old",
+        }),
+      ],
       db,
     );
-    await upsertTitleRow(
-      makeParsedTitle({
-        id: "movie-row-2",
-        title: "Renamed",
-        shortDescription: "new",
-      }),
+    await upsertTitleRows(
+      [
+        makeParsedTitle({
+          id: "movie-row-2",
+          title: "Renamed",
+          shortDescription: "new",
+        }),
+      ],
       db,
     );
 
@@ -319,8 +482,11 @@ describe("upsertTitleRow", () => {
 describe("upsertTitleGenres", () => {
   it("inserts genres for a title", async () => {
     const db = getDb();
-    await upsertTitleRow(makeParsedTitle({ id: "movie-g-1" }), db);
-    await upsertTitleGenres("movie-g-1", ["Action", "Drama"], db);
+    await upsertTitleRows([makeParsedTitle({ id: "movie-g-1" })], db);
+    await upsertTitleGenres(
+      [{ id: "movie-g-1", genres: ["Action", "Drama"] }],
+      db,
+    );
 
     const rows = await db
       .select({ genre: titleGenres.genre })
@@ -332,9 +498,12 @@ describe("upsertTitleGenres", () => {
 
   it("replaces existing genres rather than appending", async () => {
     const db = getDb();
-    await upsertTitleRow(makeParsedTitle({ id: "movie-g-2" }), db);
-    await upsertTitleGenres("movie-g-2", ["Action"], db);
-    await upsertTitleGenres("movie-g-2", ["Comedy", "Romance"], db);
+    await upsertTitleRows([makeParsedTitle({ id: "movie-g-2" })], db);
+    await upsertTitleGenres([{ id: "movie-g-2", genres: ["Action"] }], db);
+    await upsertTitleGenres(
+      [{ id: "movie-g-2", genres: ["Comedy", "Romance"] }],
+      db,
+    );
 
     const rows = await db
       .select({ genre: titleGenres.genre })
@@ -346,9 +515,9 @@ describe("upsertTitleGenres", () => {
 
   it("clears all genres when given an empty list", async () => {
     const db = getDb();
-    await upsertTitleRow(makeParsedTitle({ id: "movie-g-3" }), db);
-    await upsertTitleGenres("movie-g-3", ["Action"], db);
-    await upsertTitleGenres("movie-g-3", [], db);
+    await upsertTitleRows([makeParsedTitle({ id: "movie-g-3" })], db);
+    await upsertTitleGenres([{ id: "movie-g-3", genres: ["Action"] }], db);
+    await upsertTitleGenres([{ id: "movie-g-3", genres: [] }], db);
 
     const rows = await db
       .select({ genre: titleGenres.genre })
@@ -360,9 +529,9 @@ describe("upsertTitleGenres", () => {
 
   it("treats undefined genres the same as an empty list", async () => {
     const db = getDb();
-    await upsertTitleRow(makeParsedTitle({ id: "movie-g-4" }), db);
-    await upsertTitleGenres("movie-g-4", ["Action"], db);
-    await upsertTitleGenres("movie-g-4", undefined, db);
+    await upsertTitleRows([makeParsedTitle({ id: "movie-g-4" })], db);
+    await upsertTitleGenres([{ id: "movie-g-4", genres: ["Action"] }], db);
+    await upsertTitleGenres([{ id: "movie-g-4", genres: undefined }], db);
 
     const rows = await db
       .select({ genre: titleGenres.genre })
@@ -380,14 +549,14 @@ describe("mergeOffers", () => {
       [{ id: 8, name: "Netflix", technicalName: "netflix", iconUrl: "n.png" }],
       db,
     );
-    await upsertTitleRow(makeParsedTitle({ id: "movie-o-1" }), db);
+    await upsertTitleRows([makeParsedTitle({ id: "movie-o-1" })], db);
 
     const offer = makeParsedOffer({
       titleId: "movie-o-1",
       providerId: 8,
       monetizationType: "FLATRATE",
     });
-    await mergeOffers("movie-o-1", [offer], db);
+    await mergeOffers([{ id: "movie-o-1", offers: [offer] }], db);
 
     const rows = await db
       .select()
@@ -405,14 +574,14 @@ describe("mergeOffers", () => {
       [{ id: 8, name: "Netflix", technicalName: "netflix", iconUrl: "n.png" }],
       db,
     );
-    await upsertTitleRow(makeParsedTitle({ id: "movie-o-2" }), db);
+    await upsertTitleRows([makeParsedTitle({ id: "movie-o-2" })], db);
 
     const offer = makeParsedOffer({
       titleId: "movie-o-2",
       providerId: 8,
       monetizationType: "FLATRATE",
     });
-    await mergeOffers("movie-o-2", [offer], db);
+    await mergeOffers([{ id: "movie-o-2", offers: [offer] }], db);
 
     // Stamp a deep link as if the SA enrichment had filled it in
     const rawDb = (await import("../bun-db")).getRawDb();
@@ -423,7 +592,7 @@ describe("mergeOffers", () => {
       .run();
 
     // Re-merge with the same offer payload — deep link must survive
-    await mergeOffers("movie-o-2", [offer], db);
+    await mergeOffers([{ id: "movie-o-2", offers: [offer] }], db);
 
     const row = rawDb
       .prepare("SELECT deep_link FROM offers WHERE title_id = 'movie-o-2'")
@@ -446,14 +615,14 @@ describe("mergeOffers", () => {
       ],
       db,
     );
-    await upsertTitleRow(makeParsedTitle({ id: "movie-o-3" }), db);
+    await upsertTitleRows([makeParsedTitle({ id: "movie-o-3" })], db);
 
     const dupOffer = makeParsedOffer({
       titleId: "movie-o-3",
       providerId: 1899,
       monetizationType: "FLATRATE",
     });
-    await mergeOffers("movie-o-3", [dupOffer], db);
+    await mergeOffers([{ id: "movie-o-3", offers: [dupOffer] }], db);
 
     const rawDb = (await import("../bun-db")).getRawDb();
     rawDb
@@ -468,7 +637,7 @@ describe("mergeOffers", () => {
       providerId: 384,
       monetizationType: "FLATRATE",
     });
-    await mergeOffers("movie-o-3", [canonicalOffer], db);
+    await mergeOffers([{ id: "movie-o-3", offers: [canonicalOffer] }], db);
 
     const row = rawDb
       .prepare("SELECT deep_link FROM offers WHERE title_id = 'movie-o-3'")
@@ -482,11 +651,11 @@ describe("mergeOffers", () => {
       [{ id: 8, name: "Netflix", technicalName: "netflix", iconUrl: "n.png" }],
       db,
     );
-    await upsertTitleRow(makeParsedTitle({ id: "movie-o-4" }), db);
+    await upsertTitleRows([makeParsedTitle({ id: "movie-o-4" })], db);
     const offer = makeParsedOffer({ titleId: "movie-o-4", providerId: 8 });
-    await mergeOffers("movie-o-4", [offer], db);
+    await mergeOffers([{ id: "movie-o-4", offers: [offer] }], db);
 
-    await mergeOffers("movie-o-4", [], db);
+    await mergeOffers([{ id: "movie-o-4", offers: [] }], db);
 
     const rows = await db
       .select()
@@ -500,10 +669,14 @@ describe("mergeOffers", () => {
 describe("upsertScores", () => {
   it("inserts a new score row", async () => {
     const db = getDb();
-    await upsertTitleRow(makeParsedTitle({ id: "movie-s-1" }), db);
+    await upsertTitleRows([makeParsedTitle({ id: "movie-s-1" })], db);
     await upsertScores(
-      "movie-s-1",
-      { imdbScore: 7.5, imdbVotes: 100, tmdbScore: 6.9 },
+      [
+        {
+          id: "movie-s-1",
+          scores: { imdbScore: 7.5, imdbVotes: 100, tmdbScore: 6.9 },
+        },
+      ],
       db,
     );
 
@@ -519,15 +692,23 @@ describe("upsertScores", () => {
 
   it("updates existing scores on conflict", async () => {
     const db = getDb();
-    await upsertTitleRow(makeParsedTitle({ id: "movie-s-2" }), db);
+    await upsertTitleRows([makeParsedTitle({ id: "movie-s-2" })], db);
     await upsertScores(
-      "movie-s-2",
-      { imdbScore: 6.0, imdbVotes: 50, tmdbScore: 5.5 },
+      [
+        {
+          id: "movie-s-2",
+          scores: { imdbScore: 6.0, imdbVotes: 50, tmdbScore: 5.5 },
+        },
+      ],
       db,
     );
     await upsertScores(
-      "movie-s-2",
-      { imdbScore: 8.1, imdbVotes: 999, tmdbScore: 8.0 },
+      [
+        {
+          id: "movie-s-2",
+          scores: { imdbScore: 8.1, imdbVotes: 999, tmdbScore: 8.0 },
+        },
+      ],
       db,
     );
 
@@ -543,10 +724,14 @@ describe("upsertScores", () => {
 
   it("accepts null score values", async () => {
     const db = getDb();
-    await upsertTitleRow(makeParsedTitle({ id: "movie-s-3" }), db);
+    await upsertTitleRows([makeParsedTitle({ id: "movie-s-3" })], db);
     await upsertScores(
-      "movie-s-3",
-      { imdbScore: null, imdbVotes: null, tmdbScore: null },
+      [
+        {
+          id: "movie-s-3",
+          scores: { imdbScore: null, imdbVotes: null, tmdbScore: null },
+        },
+      ],
       db,
     );
 
