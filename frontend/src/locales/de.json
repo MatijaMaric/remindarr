@@ -225,6 +225,12 @@
       "show": "Serie",
       "movie": "Film"
     },
+    "dropNote": {
+      "question": "Warum hast du {{title}} abgebrochen?",
+      "placeholder": "Optional, z. B. zu langsam",
+      "skip": "Überspringen",
+      "error": "Deine Notiz konnte nicht gespeichert werden. Bitte versuche es erneut."
+    },
     "bulk": {
       "updated_one": "{{count}} Titel aktualisiert",
       "updated_other": "{{count}} Titel aktualisiert",
@@ -551,6 +557,15 @@
     "previousMonth": "Vorheriger Monat",
     "nextMonth": "Nächster Monat",
     "loadMonth": "{{month}} anzeigen",
+    "items_one": "{{count}} Eintrag",
+    "items_other": "{{count}} Einträge",
+    "goToToday": "Zu heute springen",
+    "noItemsForPeriod": "Keine Einträge für diesen Zeitraum.",
+    "noReleasesBetween": "{{from}} – {{to}}: Keine Veröffentlichungen",
+    "crowdedWeek": "Volle Woche",
+    "loadMonthError": "{{month}} konnte nicht geladen werden.",
+    "monthView": "Monatsansicht",
+    "moreItems": "+{{count}} weitere",
     "movie": "Film",
     "show": "Serie"
   },
@@ -1258,6 +1273,11 @@
     "networksMore": "+{{count}} weitere",
     "networksLess": "Weniger anzeigen",
     "yourRating": "Deine Bewertung",
+    "yourNote": "Deine Notiz",
+    "ratePrompt": {
+      "question": "Wie war {{title}}?",
+      "dismiss": "Nicht jetzt"
+    },
     "createdBy": "Idee von",
     "creator": "Idee",
     "trailer": {

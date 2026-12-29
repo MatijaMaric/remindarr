@@ -41,6 +41,8 @@ export default function TrackedActionsMenu({ title, onChange }: Props) {
               </p>
               <StatusPicker
                 titleId={title.id}
+                title={title.title}
+                notes={title.notes}
                 objectType={title.object_type}
                 currentStatus={title.user_status}
                 onStatusChange={onChange}

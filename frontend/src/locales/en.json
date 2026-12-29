@@ -225,6 +225,12 @@
       "show": "Show",
       "movie": "Movie"
     },
+    "dropNote": {
+      "question": "Why did you drop {{title}}?",
+      "placeholder": "Optional, e.g. too slow",
+      "skip": "Skip",
+      "error": "Could not save your note. Please try again."
+    },
     "bulk": {
       "updated_one": "Updated {{count}} title",
       "updated_other": "Updated {{count}} titles",
@@ -551,6 +557,15 @@
     "previousMonth": "Previous month",
     "nextMonth": "Next month",
     "loadMonth": "Show {{month}}",
+    "items_one": "{{count}} item",
+    "items_other": "{{count}} items",
+    "goToToday": "Go to today",
+    "noItemsForPeriod": "No items for this period.",
+    "noReleasesBetween": "{{from}} – {{to}}: No releases",
+    "crowdedWeek": "Crowded week",
+    "loadMonthError": "Couldn't load {{month}}.",
+    "monthView": "Month view",
+    "moreItems": "+{{count}} more",
     "movie": "Movie",
     "show": "Show"
   },
@@ -1258,6 +1273,11 @@
     "networksMore": "+{{count}} more",
     "networksLess": "Show less",
     "yourRating": "Your rating",
+    "yourNote": "Your note",
+    "ratePrompt": {
+      "question": "How was {{title}}?",
+      "dismiss": "Not now"
+    },
     "createdBy": "Created By",
     "creator": "Creator",
     "trailer": {

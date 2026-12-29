@@ -192,6 +192,7 @@ export default function ShowDetail({ data }: { data: ShowDetailsResponse }) {
         <RatingsSection
           titleId={title.id}
           shareTitle={tmdb?.name || title.title}
+          note={title.notes}
         />
       </SectionErrorBoundary>
 

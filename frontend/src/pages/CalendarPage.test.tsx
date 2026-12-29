@@ -28,7 +28,7 @@ function newTestClient() {
 }
 
 // Initialize i18n before anything else (avoids mock.module leak)
-import "../i18n";
+import { setLanguage } from "../i18n";
 
 // The agenda's scroll-spy needs an IntersectionObserver; a no-op is enough.
 if (!("IntersectionObserver" in globalThis)) {
@@ -186,6 +186,46 @@ describe("CalendarPage", () => {
       await screen.findByText("Failed to load calendar. Please try again."),
     ).toBeDefined();
     expect(screen.queryByText("Mon")).toBeNull();
+
+    apiSpies[0].mockResolvedValue({
+      titles: [],
+      episodes: [],
+      count: 0,
+    } as any);
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("Mon")).toBeDefined();
+  });
+
+  it("renders the grid and day panel in German", async () => {
+    await setLanguage("de");
+    try {
+      apiSpies[0].mockResolvedValue({
+        titles: [gridTitle("movie-1", "MOVIE", "2024-03-11", "Big Movie")],
+        // Monday and Sunday of the same ISO week
+        episodes: [
+          ...[1, 2, 3].map((id) => gridEpisode(id, `tv-${id}`, "2024-03-11")),
+          ...[4, 5].map((id) => gridEpisode(id, `tv-${id}`, "2024-03-17")),
+        ],
+        count: 6,
+      } as any);
+      render(
+        <Providers path="/?month=2024-03&date=2024-03-11">
+          <CalendarPage />
+        </Providers>,
+      );
+
+      // Month total and crowded-week badge
+      expect((await screen.findAllByText("5 Episoden")).length).toBe(2);
+      expect(screen.getByText("+1 weitere")).toBeDefined();
+      expect(screen.getByText("4 Einträge")).toBeDefined();
+      expect(screen.getByText(/^Monatsansicht/)).toBeDefined();
+      for (const name of ["Alle", "Filme", "Serien"]) {
+        expect(screen.getByRole("button", { name })).toBeDefined();
+      }
+    } finally {
+      await setLanguage("en");
+      localStorage.removeItem("remindarr:language");
+    }
   });
 
   it("opens a labelled day dialog and restores its invoking day on Escape or close", async () => {

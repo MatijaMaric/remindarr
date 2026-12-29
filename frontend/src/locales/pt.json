@@ -228,6 +228,12 @@
       "show": "Série",
       "movie": "Filme"
     },
+    "dropNote": {
+      "question": "Por que você abandonou {{title}}?",
+      "placeholder": "Opcional, p. ex., lenta demais",
+      "skip": "Pular",
+      "error": "Não foi possível salvar sua anotação. Tente novamente."
+    },
     "bulk": {
       "updated_one": "{{count}} título atualizado",
       "updated_many": "{{count}} títulos atualizados",
@@ -564,6 +570,16 @@
     "previousMonth": "Mês anterior",
     "nextMonth": "Próximo mês",
     "loadMonth": "Mostrar {{month}}",
+    "items_one": "{{count}} item",
+    "items_many": "{{count}} itens",
+    "items_other": "{{count}} itens",
+    "goToToday": "Ir para hoje",
+    "noItemsForPeriod": "Nenhum item neste período.",
+    "noReleasesBetween": "{{from}} – {{to}}: Sem lançamentos",
+    "crowdedWeek": "Semana cheia",
+    "loadMonthError": "Não foi possível carregar {{month}}.",
+    "monthView": "Visualização mensal",
+    "moreItems": "+{{count}} mais",
     "movie": "Filme",
     "show": "Série"
   },
@@ -1280,6 +1296,11 @@
     "networksMore": "+{{count}} mais",
     "networksLess": "Mostrar menos",
     "yourRating": "Sua avaliação",
+    "yourNote": "Sua anotação",
+    "ratePrompt": {
+      "question": "O que você achou de {{title}}?",
+      "dismiss": "Agora não"
+    },
     "createdBy": "Criada por",
     "creator": "Criação",
     "trailer": {

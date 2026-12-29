@@ -368,6 +368,11 @@ const TitleCard = memo(function TitleCard({
                 ? ` \u00B7 ${t("stats.time.minutes", { m: title.runtime_minutes })}`
                 : ""}
           </p>
+          {showActionsMenu && title.notes && (
+            <p className="text-xs text-foreground-secondary mt-1 line-clamp-2 italic break-words">
+              {title.notes}
+            </p>
+          )}
         </div>
 
         {/* Buttons — always anchored at bottom */}
@@ -389,6 +394,8 @@ const TitleCard = memo(function TitleCard({
             (showProgressBar || showStatusPicker) && (
               <StatusPicker
                 titleId={title.id}
+                title={title.title}
+                notes={title.notes}
                 objectType={title.object_type}
                 currentStatus={
                   userStatus as

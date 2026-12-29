@@ -9,6 +9,7 @@ import {
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MemoryRouter } from "react-router";
 import type { ComponentProps } from "react";
+import { Toaster } from "sonner";
 import { apiMock, resetApiMock } from "../../test-utils/apiMock";
 import { AuthContext } from "../../context/AuthContext";
 import type { MovieDetailsResponse, Title } from "../../types";
@@ -61,14 +62,18 @@ const title: Title = {
 function renderMovie({
   signedIn,
   pinned,
+  notes,
+  toaster,
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
 }: {
   signedIn: boolean;
   pinned?: boolean;
+  notes?: string;
+  toaster?: boolean;
   client?: QueryClient;
 }) {
   const data = {
-    title: { ...title, is_pinned: pinned },
+    title: { ...title, is_pinned: pinned, notes },
     tmdb: {
       id: 603,
       title: "Test Movie",
@@ -92,6 +97,7 @@ function renderMovie({
       <AuthContext value={auth}>
         <MemoryRouter>
           <MovieDetail data={data} />
+          {toaster && <Toaster />}
         </MemoryRouter>
       </AuthContext>
     </QueryClientProvider>,
@@ -122,6 +128,29 @@ describe("MovieDetail", () => {
 
     reject(new Error("boom"));
     await waitFor(() => expect(cached()).toBe(false));
+  });
+
+  it("asks for a rating after watching and withdraws it on unwatch (#1494)", async () => {
+    apiMock.getTitleRating.mockResolvedValue({
+      user_rating: null,
+      aggregated: {},
+      friends_ratings: [],
+    });
+    renderMovie({ signedIn: true, toaster: true });
+    const prompts = () =>
+      screen.queryAllByRole("group", { name: "How was Test Movie?" }).length;
+
+    fireEvent.click(screen.getByRole("button", { name: "Mark as watched" }));
+    await waitFor(() => expect(prompts()).toBe(1));
+    fireEvent.click(screen.getByRole("button", { name: "Mark as unwatched" }));
+    await waitFor(() => expect(prompts()).toBe(0));
+    expect(apiMock.unwatchMovie).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the user's note", () => {
+    renderMovie({ signedIn: true, notes: "too slow" });
+    expect(screen.getByText("Your note")).toBeTruthy();
+    expect(screen.getByText("too slow")).toBeTruthy();
   });
 
   it("does not request watch history when signed out (#1405)", async () => {

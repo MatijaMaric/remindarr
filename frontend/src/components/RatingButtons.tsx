@@ -7,6 +7,8 @@ import { useAuth } from "../context/AuthContext";
 
 interface RatingButtonsProps {
   titleId: string;
+  /** Called once a rating is saved. */
+  onRated?: () => void;
 }
 
 const RATING_CONFIG: {
@@ -49,7 +51,10 @@ const RATING_CONFIG: {
   },
 ];
 
-export default function RatingButtons({ titleId }: RatingButtonsProps) {
+export default function RatingButtons({
+  titleId,
+  onRated,
+}: RatingButtonsProps) {
   const { user } = useAuth();
   const qc = useQueryClient();
 
@@ -61,7 +66,10 @@ export default function RatingButtons({ titleId }: RatingButtonsProps) {
   const rateMutation = useMutation({
     mutationFn: ({ value }: { value: RatingValue }) =>
       api.rateTitle(titleId, value),
-    onSuccess: () => toast.success("Rating saved"),
+    onSuccess: () => {
+      toast.success("Rating saved");
+      onRated?.();
+    },
     onError: () => toast.error("Failed to update rating"),
     onSettled: () =>
       qc.invalidateQueries({ queryKey: ["title-rating", titleId] }),
