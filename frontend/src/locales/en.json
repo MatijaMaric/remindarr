@@ -150,6 +150,7 @@
     "today": "Today",
     "comingUp": "Coming Up",
     "recommendedForYou": "Recommended for You",
+    "fromUser": "from @{{username}}",
     "seeAll": "See all",
     "airingSoon": {
       "title": "Airing Soon"
@@ -168,6 +169,7 @@
     "upcomingMovies": "Upcoming Movies",
     "calendar": "Calendar",
     "errors": {
+      "episodes": "Couldn't load your episodes.",
       "watchedStatus": "Failed to update watched status — please try again",
       "markEpisodes": "Failed to mark episodes as watched — please try again"
     }
@@ -231,6 +233,7 @@
       "setStatus": "Set Status",
       "addTag": "Add Tag",
       "tagPlaceholder": "Tag name…",
+      "tagLabel": "Tag name",
       "add": "Add",
       "mute": "Mute Notifications",
       "confirmTitle_one": "Untrack {{count}} title?",
@@ -926,6 +929,10 @@
     "trackFailed": "Failed to track title",
     "dismissFailed": "Failed to dismiss recommendation",
     "loadFailed": "Failed to load recommendations",
+    "partialFailed": "Some recommendations couldn't be loaded.",
+    "trackTitle": "Track {{title}}",
+    "dismissTitle": "Dismiss {{title}}",
+    "undoTitle": "Undo dismissing {{title}}",
     "because": {
       "loved": "Because you loved",
       "liked": "Because you liked",
@@ -1001,7 +1008,6 @@
     "cancel": "Cancel",
     "optional": "optional",
     "retry": "Retry",
-    "viewAll": "View all",
     "noTitlesFound": "No titles found",
     "relative": {
       "justNow": "just now",
@@ -1248,6 +1254,8 @@
       "months_other": "~{{count}}mo"
     },
     "time": {
+      "days": "{{d}}d",
+      "seconds": "{{s}}s",
       "hours": "{{h}}h",
       "minutes": "{{m}}m",
       "hoursMinutes": "{{h}}h {{m}}m"

@@ -131,7 +131,8 @@ describe("App search trigger", () => {
     const input = await screen.findByRole("textbox", {
       name: "Search titles or paste IMDB link",
     });
-    await waitFor(() => expect(document.activeElement).toBe(input));
+    // Compare with ===: a failed toBe() pretty-prints both DOM nodes, which blocks for seconds.
+    await waitFor(() => expect(document.activeElement === input).toBe(true));
   });
 
   it("focuses and selects existing search text on Browse", async () => {

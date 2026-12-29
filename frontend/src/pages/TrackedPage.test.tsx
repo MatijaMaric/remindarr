@@ -243,6 +243,28 @@ describe("TrackedPage", () => {
     await waitFor(() =>
       expect(screen.getByText("An error occurred")).toBeDefined(),
     );
+    // A failed load must not read as an empty library (#1478).
+    expect(screen.queryByText(/0 titles/)).toBeNull();
+    expect(screen.queryByRole("tablist")).toBeNull();
+
+    apiMock.getTrackedTitles.mockResolvedValue({
+      titles: [makeMovie("m1")],
+      count: 1,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("link", { name: "Movie m1" })).toBeDefined();
+  });
+
+  it("colours status and rating text with theme tokens, not fixed colours", async () => {
+    apiMock.getTrackedTitles.mockResolvedValue({
+      titles: [makeShow("s1", "watching", { imdb_score: 8.1 })],
+      count: 1,
+    });
+    render(<TrackedPage />, { wrapper: Wrapper });
+    const row = (await screen.findByRole("link", { name: "Show s1" }))
+      .parentElement!.parentElement!;
+    expect(within(row).getByText("★ 8.1").style.color).toBe("");
+    expect(within(row).getByText("Watching").style.color).toBe("");
   });
 
   it("shows empty message when no tracked titles", async () => {

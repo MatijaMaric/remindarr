@@ -236,6 +236,21 @@ describe("TitleCard", () => {
     expect(screen.getByText(/142m/)).toBeDefined();
   });
 
+  it("has one tab stop to the title page, which j/k navigation also uses", () => {
+    render(<TitleCard title={makeTitle({ id: "movie-42" })} />, {
+      wrapper: NoUserWrapper,
+    });
+
+    const links = [
+      ...document.querySelectorAll<HTMLElement>('a[href="/title/movie-42"]'),
+    ];
+    expect(links).toHaveLength(2); // the poster stays clickable
+    const tabbable = links.filter((link) => link.tabIndex >= 0);
+    expect(tabbable).toHaveLength(1);
+    expect(tabbable[0].textContent).toBe("Test Movie");
+    expect(tabbable[0].hasAttribute("data-title-link")).toBe(true);
+  });
+
   it("renders streaming provider button", () => {
     const title = makeTitle({
       offers: [
@@ -744,6 +759,14 @@ describe("TitleCard refreshed server state", () => {
       expect(screen.getByText("Kein Poster")).toBeDefined();
       expect(screen.getByText("Serie")).toBeDefined();
       expect(screen.queryByText("Completed")).toBeNull();
+    });
+
+    it("renders the runtime unit in the active language", async () => {
+      await setLanguage("ja");
+      render(<TitleCard title={makeTitle({ runtime_minutes: 142 })} />, {
+        wrapper: Wrapper,
+      });
+      expect(screen.getByText(/142 分/)).toBeDefined();
     });
   });
 });
