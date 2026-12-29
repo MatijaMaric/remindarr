@@ -35,6 +35,7 @@ import SuggestedForYouRow from "../components/SuggestedForYouRow";
 import MovieRow from "../components/MovieRow";
 import TrendingSection from "../components/TrendingSection";
 import { MediaCard } from "../components/MediaCard";
+import QueryError from "../components/QueryError";
 import type { MovieTrackResponse } from "../api";
 
 // Module-scope stable empty defaults so downstream memo/effect deps don't see
@@ -81,6 +82,8 @@ export function buildUnwatchedCards(episodes: Episode[]): UnwatchedCardEntry[] {
 }
 
 type AuthHomeData = {
+  /** The episodes request failed; the lists below are the last known ones. */
+  episodesFailed: boolean;
   today: Episode[];
   upcoming: Episode[];
   unwatched: Episode[];
@@ -118,20 +121,20 @@ export default function HomePage() {
     data: authData,
     isLoading: authDataLoading,
     isError: authDataError,
-    error: authError,
+    refetch: refetchAuthData,
   } = useQuery<AuthHomeData>({
     queryKey: ["home", "auth"],
     enabled: !authLoading && !!user,
     queryFn: async ({ signal }) => {
       const [
-        episodeData,
+        episodeResult,
         recData,
         layoutData,
         friendsLovedData,
         streakResult,
         moviesResult,
       ] = await Promise.all([
-        api.getUpcomingEpisodes(signal),
+        api.getUpcomingEpisodes(signal).catch(() => null),
         api
           .getRecommendations(6, undefined, signal)
           .catch(() => ({ recommendations: [] as Recommendation[], count: 0 })),
@@ -147,7 +150,14 @@ export default function HomePage() {
           .getMovieTracking(signal)
           .catch(() => ({ to_watch: [], upcoming: [] }) as MovieTrackResponse),
       ]);
+      const episodeData = episodeResult ??
+        qc.getQueryData<AuthHomeData>(["home", "auth"]) ?? {
+          today: [],
+          upcoming: [],
+          unwatched: [],
+        };
       return {
+        episodesFailed: episodeResult === null,
         today: episodeData.today,
         upcoming: episodeData.upcoming,
         unwatched: episodeData.unwatched,
@@ -353,11 +363,7 @@ export default function HomePage() {
   }
 
   if (authDataError) {
-    return (
-      <div className="bg-destructive-soft border border-destructive/40 text-destructive px-4 py-2 rounded-md text-sm">
-        {authError instanceof Error ? authError.message : String(authError)}
-      </div>
-    );
+    return <QueryError onRetry={() => void refetchAuthData()} />;
   }
 
   function renderSection(sectionId: string) {
@@ -452,7 +458,9 @@ export default function HomePage() {
                     titleClamp={2}
                     subtitle={
                       <span className="text-muted-foreground">
-                        from @{rec.from_user.username}
+                        {t("home.fromUser", {
+                          username: rec.from_user.username,
+                        })}
                       </span>
                     }
                   />
@@ -618,6 +626,12 @@ export default function HomePage() {
   return (
     <div className="space-y-8">
       <FirstSetup />
+      {authData?.episodesFailed && (
+        <QueryError
+          message={t("home.errors.episodes")}
+          onRetry={() => void refetchAuthData()}
+        />
+      )}
       {layout.filter((s) => s.enabled).map((s) => renderSection(s.id))}
     </div>
   );

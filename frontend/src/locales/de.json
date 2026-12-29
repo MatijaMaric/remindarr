@@ -150,6 +150,7 @@
     "today": "Heute",
     "comingUp": "Demnächst",
     "recommendedForYou": "Empfohlen für dich",
+    "fromUser": "von @{{username}}",
     "seeAll": "Alle anzeigen",
     "airingSoon": {
       "title": "Bald im Programm"
@@ -168,6 +169,7 @@
     "upcomingMovies": "Kommende Filme",
     "calendar": "Kalender",
     "errors": {
+      "episodes": "Deine Episoden konnten nicht geladen werden.",
       "watchedStatus": "Gesehen-Status konnte nicht aktualisiert werden – bitte erneut versuchen",
       "markEpisodes": "Episoden konnten nicht als gesehen markiert werden – bitte erneut versuchen"
     }
@@ -231,6 +233,7 @@
       "setStatus": "Status setzen",
       "addTag": "Tag hinzufügen",
       "tagPlaceholder": "Tag-Name…",
+      "tagLabel": "Tag-Name",
       "add": "Hinzufügen",
       "mute": "Benachrichtigungen stummschalten",
       "confirmTitle_one": "{{count}} Titel entfernen?",
@@ -917,6 +920,10 @@
     "trackFailed": "Titel konnte nicht gemerkt werden",
     "dismissFailed": "Empfehlung konnte nicht verworfen werden",
     "loadFailed": "Empfehlungen konnten nicht geladen werden",
+    "partialFailed": "Einige Empfehlungen konnten nicht geladen werden.",
+    "trackTitle": "{{title}} merken",
+    "dismissTitle": "{{title}} verwerfen",
+    "undoTitle": "{{title}}: Verwerfen rückgängig machen",
     "because": {
       "loved": "Weil du es geliebt hast",
       "liked": "Weil es dir gefallen hat",
@@ -992,7 +999,6 @@
     "cancel": "Abbrechen",
     "optional": "optional",
     "retry": "Erneut versuchen",
-    "viewAll": "Alle anzeigen",
     "noTitlesFound": "Keine Titel gefunden",
     "relative": {
       "justNow": "gerade eben",
@@ -1239,6 +1245,8 @@
       "months_other": "~{{count}} Mon."
     },
     "time": {
+      "days": "{{d}} T.",
+      "seconds": "{{s}} Sek.",
       "hours": "{{h}} Std.",
       "minutes": "{{m}} Min.",
       "hoursMinutes": "{{h}} Std. {{m}} Min."

@@ -148,6 +148,7 @@
     "today": "今日",
     "comingUp": "近日公開",
     "recommendedForYou": "あなたへのおすすめ",
+    "fromUser": "@{{username}} さんから",
     "seeAll": "すべて表示",
     "airingSoon": {
       "title": "まもなく放送"
@@ -166,6 +167,7 @@
     "upcomingMovies": "公開予定の映画",
     "calendar": "カレンダー",
     "errors": {
+      "episodes": "エピソードを読み込めませんでした。",
       "watchedStatus": "視聴状態を更新できませんでした。もう一度お試しください",
       "markEpisodes": "エピソードを視聴済みにできませんでした。もう一度お試しください"
     }
@@ -227,6 +229,7 @@
       "setStatus": "ステータスを設定",
       "addTag": "タグを追加",
       "tagPlaceholder": "タグ名…",
+      "tagLabel": "タグ名",
       "add": "追加",
       "mute": "通知をミュート",
       "confirmTitle_other": "{{count}} 作品をリストから削除しますか？",
@@ -904,6 +907,10 @@
     "trackFailed": "作品を登録できませんでした",
     "dismissFailed": "おすすめを非表示にできませんでした",
     "loadFailed": "おすすめを読み込めませんでした",
+    "partialFailed": "一部のおすすめを読み込めませんでした。",
+    "trackTitle": "{{title}} を登録",
+    "dismissTitle": "{{title}} を非表示",
+    "undoTitle": "{{title}} の非表示を元に戻す",
     "because": {
       "loved": "大好きな作品から",
       "liked": "好きな作品から",
@@ -976,7 +983,6 @@
     "cancel": "キャンセル",
     "optional": "任意",
     "retry": "再試行",
-    "viewAll": "すべて表示",
     "noTitlesFound": "作品が見つかりません",
     "relative": {
       "justNow": "たった今",
@@ -1212,6 +1218,8 @@
       "months_other": "約 {{count}} か月"
     },
     "time": {
+      "days": "{{d}} 日",
+      "seconds": "{{s}} 秒",
       "hours": "{{h}} 時間",
       "minutes": "{{m}} 分",
       "hoursMinutes": "{{h}} 時間 {{m}} 分"

@@ -7,7 +7,14 @@ import {
   afterEach,
   beforeEach,
 } from "bun:test";
-import { render, screen, cleanup, waitFor } from "@testing-library/react";
+import {
+  act,
+  render,
+  screen,
+  cleanup,
+  fireEvent,
+  waitFor,
+} from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
@@ -512,6 +519,65 @@ describe("HomePage — authenticated recommendations", () => {
 
     // Recommendations section should not appear
     expect(screen.queryByText("Recommended for You")).toBeNull();
+  });
+});
+
+describe("HomePage — episodes request fails (#1478)", () => {
+  beforeEach(() => {
+    mockUser = {
+      id: "u1",
+      username: "testuser",
+      display_name: null,
+      auth_provider: "local",
+      is_admin: false,
+    };
+    apiMock.getRecommendations.mockImplementation(() =>
+      Promise.resolve({
+        recommendations: [makeRecommendation("r1")],
+        count: 1,
+      }),
+    );
+  });
+
+  it("keeps the other sections, hides the raw error, and recovers on Retry", async () => {
+    apiMock.getUpcomingEpisodes.mockImplementation(() =>
+      Promise.reject(new Error("SQLITE_BUSY")),
+    );
+
+    render(<HomePage />, { wrapper: Wrapper });
+
+    expect(await screen.findByText("Rec Movie r1")).toBeDefined();
+    expect(screen.getByText("from @alice")).toBeDefined();
+    expect(screen.getByText("Couldn't load your episodes.")).toBeDefined();
+    expect(screen.queryByText(/SQLITE_BUSY/)).toBeNull();
+
+    apiMock.getUpcomingEpisodes.mockImplementation(() =>
+      Promise.resolve({ today: [makeEpisode()], upcoming: [], unwatched: [] }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+
+    expect(await screen.findByText("Today")).toBeDefined();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("keeps the last known episodes when a refetch fails", async () => {
+    const client = newTestClient();
+    render(
+      <QueryClientProvider client={client}>
+        <MemoryRouter>
+          <HomePage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText("Today")).toBeDefined();
+
+    apiMock.getUpcomingEpisodes.mockImplementation(() =>
+      Promise.reject(new Error("boom")),
+    );
+    await act(() => client.invalidateQueries({ queryKey: ["home", "auth"] }));
+
+    expect(await screen.findByRole("alert")).toBeDefined();
+    expect(screen.getByText("Today")).toBeDefined();
   });
 });
 

@@ -152,6 +152,7 @@
     "today": "Aujourd'hui",
     "comingUp": "À venir",
     "recommendedForYou": "Recommandé pour vous",
+    "fromUser": "de @{{username}}",
     "seeAll": "Tout voir",
     "airingSoon": {
       "title": "Bientôt diffusé"
@@ -170,6 +171,7 @@
     "upcomingMovies": "Films à venir",
     "calendar": "Calendrier",
     "errors": {
+      "episodes": "Impossible de charger vos épisodes.",
       "watchedStatus": "Impossible de mettre à jour le statut vu. Veuillez réessayer",
       "markEpisodes": "Impossible de marquer les épisodes comme vus. Veuillez réessayer"
     }
@@ -235,6 +237,7 @@
       "setStatus": "Changer le statut",
       "addTag": "Ajouter un tag",
       "tagPlaceholder": "Nom du tag…",
+      "tagLabel": "Nom du tag",
       "add": "Ajouter",
       "mute": "Couper les notifications",
       "confirmTitle_one": "Ne plus suivre {{count}} titre ?",
@@ -930,6 +933,10 @@
     "trackFailed": "Impossible de suivre le titre",
     "dismissFailed": "Impossible d'ignorer la recommandation",
     "loadFailed": "Impossible de charger les recommandations",
+    "partialFailed": "Certaines recommandations n'ont pas pu être chargées.",
+    "trackTitle": "Suivre {{title}}",
+    "dismissTitle": "Ignorer {{title}}",
+    "undoTitle": "Annuler : ne plus ignorer {{title}}",
     "because": {
       "loved": "Parce que vous avez adoré",
       "liked": "Parce que vous avez aimé",
@@ -1008,7 +1015,6 @@
     "cancel": "Annuler",
     "optional": "facultatif",
     "retry": "Réessayer",
-    "viewAll": "Tout voir",
     "noTitlesFound": "Aucun titre trouvé",
     "relative": {
       "justNow": "à l'instant",
@@ -1266,6 +1272,8 @@
       "months_other": "~{{count}} mois"
     },
     "time": {
+      "days": "{{d}} j",
+      "seconds": "{{s}} s",
       "hours": "{{h}} h",
       "minutes": "{{m}} min",
       "hoursMinutes": "{{h}} h {{m}} min"

@@ -1,6 +1,7 @@
 import { describe, it, expect, afterEach, beforeEach } from "bun:test";
 import { render, cleanup, screen, act } from "@testing-library/react";
 import EpisodeCountdown from "./EpisodeCountdown";
+import i18n, { setLanguage, LANGUAGE_STORAGE_KEY } from "../i18n";
 
 afterEach(cleanup);
 
@@ -56,6 +57,26 @@ describe("EpisodeCountdown", () => {
       render(<EpisodeCountdown airDate={future} />);
       const badge = document.querySelector("span");
       expect(badge?.textContent).toMatch(/\d+s/);
+    });
+  });
+
+  describe("in another language", () => {
+    afterEach(async () => {
+      localStorage.removeItem(LANGUAGE_STORAGE_KEY);
+      await i18n.changeLanguage("en");
+    });
+
+    it("translates every unit", async () => {
+      await setLanguage("ja");
+      const hour = 60 * 60 * 1000;
+      render(
+        <>
+          <EpisodeCountdown airDate={msFromNow(51 * hour + 90_000)} />
+          <EpisodeCountdown airDate={msFromNow(45_500)} />
+        </>,
+      );
+      expect(screen.getByText(/2 日 3 時間 1 分/)).toBeDefined();
+      expect(screen.getByText(/4\d 秒/)).toBeDefined();
     });
   });
 

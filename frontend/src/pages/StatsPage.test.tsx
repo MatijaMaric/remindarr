@@ -1,5 +1,11 @@
 import { describe, it, expect, afterEach } from "bun:test";
-import { render, screen, cleanup, waitFor } from "@testing-library/react";
+import {
+  render,
+  screen,
+  cleanup,
+  fireEvent,
+  waitFor,
+} from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
@@ -40,7 +46,7 @@ const baseStats: StatsResponse = {
 
 apiMock.getStats.mockImplementation(() => Promise.resolve(baseStats));
 
-const { StatsView, formatEta } = await import("./StatsPage");
+const { StatsView, formatEta, formatTime } = await import("./StatsPage");
 
 function Wrapper({ children }: { children: ReactNode }) {
   return (
@@ -105,6 +111,10 @@ describe("StatsView", () => {
         screen.getByText("Failed to load stats. Please try again."),
       ).toBeDefined(),
     );
+
+    apiMock.getStats.mockImplementation(() => Promise.resolve(baseStats));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText("Watch Time")).toBeDefined();
   });
 
   it("renders the Watchlist ETA tile with dash when pace is undefined", async () => {
@@ -167,5 +177,18 @@ describe("formatEta", () => {
   it("returns months for 30+ days", () => {
     expect(formatEta(30)).toBe("~1mo");
     expect(formatEta(90)).toBe("~3mo");
+  });
+});
+
+describe("formatTime", () => {
+  it("formats exact hours", () => {
+    expect(formatTime(0)).toBe("0h");
+    expect(formatTime(60)).toBe("1h");
+    expect(formatTime(600)).toBe("10h");
+  });
+
+  it("formats leftover minutes", () => {
+    expect(formatTime(45)).toBe("45m");
+    expect(formatTime(90)).toBe("1h 30m");
   });
 });

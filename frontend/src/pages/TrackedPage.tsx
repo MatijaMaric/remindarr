@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import * as api from "../api";
 import type { Title } from "../types";
 import TitleList from "../components/TitleList";
+import QueryError from "../components/QueryError";
 import { TitleGridSkeleton } from "../components/SkeletonComponents";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { groupShowsByStatus, STATUS_ORDER } from "../lib/groupShows";
@@ -88,6 +89,7 @@ export default function TrackedPage() {
     data,
     isLoading: loading,
     isError,
+    refetch: retryLoad,
   } = useQuery({
     queryKey: ["tracked"],
     queryFn: ({ signal }) => api.getTrackedTitles(signal),
@@ -280,7 +282,9 @@ export default function TrackedPage() {
       className={`space-y-4 ${selectMode ? "pb-48 md:pb-28" : ""}`}
     >
       <PageHeader
-        kicker={t("tracked.kicker", { count: allTitles.length })}
+        kicker={
+          isError ? undefined : t("tracked.kicker", { count: allTitles.length })
+        }
         title={t("tracked.heading")}
         right={
           <div className="flex items-center gap-2 flex-wrap justify-end">
@@ -312,7 +316,7 @@ export default function TrackedPage() {
         }
       />
 
-      {view !== "stats" && allTitles.length > 0 && (
+      {view !== "stats" && !isError && allTitles.length > 0 && (
         <details
           className="rounded-md border border-border p-2"
           open={hasPanelFilters || undefined}
@@ -368,7 +372,7 @@ export default function TrackedPage() {
         </details>
       )}
 
-      {view !== "stats" && (
+      {view !== "stats" && !isError && (
         <div className="flex flex-col sm:flex-row sm:items-center gap-2 border-b border-border mb-4">
           <div
             role="tablist"
@@ -422,6 +426,8 @@ export default function TrackedPage() {
 
       {view === "stats" ? (
         <StatsView />
+      ) : isError ? (
+        <QueryError onRetry={() => void retryLoad()} />
       ) : (
         <div
           role="tabpanel"
@@ -430,10 +436,6 @@ export default function TrackedPage() {
         >
           {loading ? (
             <TitleGridSkeleton />
-          ) : isError ? (
-            <p className="text-muted-foreground text-sm py-12 text-center">
-              {t("common.error")}
-            </p>
           ) : filteredTitles.length === 0 && allTitles.length > 0 ? (
             <div className="py-8 text-center">
               <p>{t("tracked.filters.noMatches")}</p>
@@ -797,10 +799,7 @@ function TrackedTable({
                     className="w-2 h-2 rounded-full shrink-0"
                     style={{ background: statusColor }}
                   />
-                  <span
-                    className="text-[12px] font-semibold"
-                    style={{ color: statusColor }}
-                  >
+                  <span className="text-[12px] font-semibold text-foreground-secondary">
                     {statusText(statusKey)}
                   </span>
                 </div>
@@ -839,8 +838,7 @@ function TrackedTable({
               )}
               {/* Rating */}
               <div
-                className="font-mono text-[13px] font-semibold"
-                style={{ color: score ? "#fbbf24" : "#52525b" }}
+                className={`font-mono text-[13px] font-semibold ${score ? "text-primary-text" : "text-muted-foreground"}`}
               >
                 {score ? `★ ${score.toFixed(1)}` : "—"}
               </div>
@@ -1045,6 +1043,7 @@ function BulkActionBar({ selectedIds, onDone, onCancel }: BulkActionBarProps) {
                           if (e.key === "Enter") void handleAddTag();
                           if (e.key === "Escape") setTagOpen(false);
                         }}
+                        aria-label={t("tracked.bulk.tagLabel")}
                         placeholder={t("tracked.bulk.tagPlaceholder")}
                         maxLength={30}
                         className="flex-1 bg-card border border-border rounded-sm px-2 py-1.5 text-xs text-foreground-secondary placeholder-foreground-disabled outline-none focus-visible:ring-1 focus-visible:ring-primary"

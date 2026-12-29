@@ -219,12 +219,13 @@ const TitleCard = memo(function TitleCard({
       aria-label={title.title}
       className={`bg-card rounded-lg overflow-hidden hover:scale-[1.02] transition-transform duration-200 flex flex-col${effectiveStatus === "completed" ? " opacity-75" : ""}`}
     >
-      {/* Poster — clickable link to detail page */}
+      {/* Poster — clickable, but the title link below is the card's one tab stop */}
       <div className="aspect-[2/3] bg-muted relative">
         <Link
           to={`/title/${title.id}`}
-          data-title-link
-          className="block w-full h-full focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/70 focus-visible:ring-inset"
+          tabIndex={-1}
+          aria-hidden="true"
+          className="block w-full h-full"
         >
           {title.poster_url && !posterError ? (
             <img
@@ -347,6 +348,7 @@ const TitleCard = memo(function TitleCard({
         <div className="select-text">
           <Link
             to={`/title/${title.id}`}
+            data-title-link
             className="hover:text-primary-text transition-colors"
           >
             <h3 className="font-semibold text-sm leading-tight line-clamp-2">
@@ -363,7 +365,7 @@ const TitleCard = memo(function TitleCard({
             {showRating && title.genres?.[0]
               ? ` \u00B7 ${title.genres[0]}`
               : title.runtime_minutes
-                ? ` \u00B7 ${title.runtime_minutes}m`
+                ? ` \u00B7 ${t("stats.time.minutes", { m: title.runtime_minutes })}`
                 : ""}
           </p>
         </div>
