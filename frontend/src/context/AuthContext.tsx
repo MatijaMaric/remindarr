@@ -8,6 +8,7 @@ import {
 } from "react";
 import type { ReactNode } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { ReactQueryDevtools } from "@tanstack/react-query-devtools";
 import { authClient } from "../lib/auth-client";
 import { createQueryClient } from "../lib/queryClient";
@@ -128,6 +129,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     subscriptionsRequest.current?.abort();
     void current.current.client.cancelQueries();
     current.current.client.clear();
+    // Open toasts outlive the remount below and may hold private text.
+    toast.dismiss();
     const next = {
       user,
       client: createQueryClient(user?.id ?? null),

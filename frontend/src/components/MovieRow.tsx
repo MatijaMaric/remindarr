@@ -7,6 +7,7 @@ import * as api from "../api";
 import FullBleedCarousel from "./FullBleedCarousel";
 import { posterUrl as buildPosterUrl } from "../lib/tmdb-images";
 import { MediaCard } from "./MediaCard";
+import { promptForRating } from "../lib/ratingPrompt";
 
 export interface MovieTrackItem {
   id: string;
@@ -75,9 +76,10 @@ export default function MovieRow({ variant, movies }: MovieRowProps) {
   const [dismissed, setDismissed] = useState<Set<string>>(new Set());
 
   const watchMutation = useMutation({
-    mutationFn: (id: string) => api.watchMovie(id),
-    onMutate: (id) => setDismissed((prev) => new Set([...prev, id])),
-    onError: (_err, id) => {
+    mutationFn: ({ id }: MovieTrackItem) => api.watchMovie(id),
+    onMutate: ({ id }) => setDismissed((prev) => new Set([...prev, id])),
+    onSuccess: (_data, { id, title }) => void promptForRating(qc, id, title),
+    onError: (_err, { id }) => {
       setDismissed((prev) => {
         const next = new Set(prev);
         next.delete(id);
@@ -124,7 +126,7 @@ export default function MovieRow({ variant, movies }: MovieRowProps) {
                 <button
                   onClick={(e) => {
                     e.preventDefault();
-                    watchMutation.mutate(movie.id);
+                    watchMutation.mutate(movie);
                   }}
                   className="w-full flex items-center justify-center gap-1.5 px-3 py-1.5 bg-fill-subtle hover:bg-accent text-foreground text-xs font-medium rounded-md transition-colors cursor-pointer"
                 >

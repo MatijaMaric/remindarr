@@ -29,6 +29,7 @@ import {
   formatLanguages,
 } from "../../components/title-detail/utils";
 import { languageName } from "../../lib/languageName";
+import { closeRatingPrompt, promptForRating } from "../../lib/ratingPrompt";
 import SectionErrorBoundary from "../../components/SectionErrorBoundary";
 import SuggestionsRow from "../../components/title-detail/SuggestionsRow";
 import CollectionRow from "../../components/title-detail/CollectionRow";
@@ -79,6 +80,10 @@ export default function MovieDetail({ data }: { data: MovieDetailsResponse }) {
       setWatched(!currentlyWatched);
       setCachedWatched(!currentlyWatched);
       return { prev: currentlyWatched };
+    },
+    onSuccess: (_data, currentlyWatched) => {
+      if (currentlyWatched) closeRatingPrompt(title.id);
+      else void promptForRating(qc, title.id, tmdb?.title || title.title);
     },
     onError: (_err, _vars, context) => {
       if (context) {
@@ -239,6 +244,7 @@ export default function MovieDetail({ data }: { data: MovieDetailsResponse }) {
         <RatingsSection
           titleId={title.id}
           shareTitle={tmdb?.title || title.title}
+          note={title.notes}
         />
       </SectionErrorBoundary>
 

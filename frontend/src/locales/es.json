@@ -228,6 +228,12 @@
       "show": "Serie",
       "movie": "Película"
     },
+    "dropNote": {
+      "question": "¿Por qué has abandonado {{title}}?",
+      "placeholder": "Opcional, p. ej., demasiado lenta",
+      "skip": "Omitir",
+      "error": "No se pudo guardar tu nota. Inténtalo de nuevo."
+    },
     "bulk": {
       "updated_one": "{{count}} título actualizado",
       "updated_many": "{{count}} títulos actualizados",
@@ -1114,6 +1120,11 @@
     "networksMore": "+{{count}} más",
     "networksLess": "Mostrar menos",
     "yourRating": "Tu valoración",
+    "yourNote": "Tu nota",
+    "ratePrompt": {
+      "question": "¿Qué te ha parecido {{title}}?",
+      "dismiss": "Ahora no"
+    },
     "createdBy": "Creada por",
     "creator": "Creación",
     "trailer": {

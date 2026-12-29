@@ -80,7 +80,8 @@ export interface Title {
   /** Whether the current user pinned this title; only present on title detail. */
   is_pinned?: boolean;
   tracked_at?: string;
-  notes?: string;
+  /** The current user's private note; never present for other viewers. */
+  notes?: string | null;
   tags?: string[];
   remaining_minutes?: number | null;
   eta_days?: number | null;

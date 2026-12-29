@@ -7,11 +7,14 @@ import { Kicker } from "../design";
 export interface RatingsSectionProps {
   titleId: string;
   shareTitle: string;
+  /** The user's private note on this title. */
+  note?: string | null;
 }
 
 export default function RatingsSection({
   titleId,
   shareTitle,
+  note,
 }: RatingsSectionProps) {
   const { t } = useTranslation();
   return (
@@ -25,6 +28,14 @@ export default function RatingsSection({
         <ShareButton title={shareTitle} />
         <RecommendButton titleId={titleId} />
       </div>
+      {note && (
+        <div className="w-full space-y-1">
+          <Kicker className="mb-0">{t("titleDetail.yourNote")}</Kicker>
+          <p className="text-sm text-foreground-secondary break-words whitespace-pre-line select-text">
+            {note}
+          </p>
+        </div>
+      )}
     </div>
   );
 }

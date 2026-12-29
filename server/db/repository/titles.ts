@@ -472,6 +472,7 @@ export async function getTitleById(titleId: string, userId?: string) {
           ? sql<number>`CASE WHEN ${tracked.titleId} IS NOT NULL THEN 1 ELSE 0 END`
           : sql<number>`0`,
         is_public: userId ? tracked.public : sql<number | null>`NULL`,
+        notes: userId ? tracked.notes : sql<string | null>`NULL`,
         is_watched: userId
           ? sql<number>`EXISTS(SELECT 1 FROM watched_titles wt WHERE wt.title_id = ${titles.id} AND wt.user_id = ${userId})`
           : sql<number>`0`,

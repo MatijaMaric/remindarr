@@ -225,6 +225,12 @@
       "show": "Show",
       "movie": "Movie"
     },
+    "dropNote": {
+      "question": "Why did you drop {{title}}?",
+      "placeholder": "Optional, e.g. too slow",
+      "skip": "Skip",
+      "error": "Could not save your note. Please try again."
+    },
     "bulk": {
       "updated_one": "Updated {{count}} title",
       "updated_other": "Updated {{count}} titles",
@@ -1094,6 +1100,11 @@
     "networksMore": "+{{count}} more",
     "networksLess": "Show less",
     "yourRating": "Your rating",
+    "yourNote": "Your note",
+    "ratePrompt": {
+      "question": "How was {{title}}?",
+      "dismiss": "Not now"
+    },
     "createdBy": "Created By",
     "creator": "Creator",
     "trailer": {

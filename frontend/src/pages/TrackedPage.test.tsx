@@ -661,6 +661,27 @@ describe("TrackedPage trimmed layout", () => {
     }
   });
 
+  it("shows the user's note on list rows, phone rows and grid cards", async () => {
+    apiMock.getTrackedTitles.mockResolvedValue({
+      titles: [makeShow("s1", "dropped", { notes: "too slow" })],
+      count: 1,
+    });
+    for (const view of ["list", "grid"]) {
+      renderAt(`/tracked?view=${view}`);
+      expect(await screen.findByText("too slow")).toBeDefined();
+      cleanup();
+    }
+    const mobile = spyOn(useIsMobileModule, "useIsMobile").mockReturnValue(
+      true,
+    );
+    try {
+      renderAt("/tracked");
+      expect(await screen.findByText("too slow")).toBeDefined();
+    } finally {
+      mobile.mockRestore();
+    }
+  });
+
   it("puts grid card status, reminder and tag controls in the actions menu", async () => {
     apiMock.getTrackedTitles.mockResolvedValue({
       titles: [makeShow("s1", "watching"), makeMovie("m1")],

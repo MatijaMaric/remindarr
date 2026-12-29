@@ -48,6 +48,8 @@ describe("StatusPicker", () => {
     render(
       <StatusPicker
         titleId="t-1"
+        title="Lost"
+        notes={null}
         objectType="SHOW"
         currentStatus="watching"
         onStatusChange={() => {}}
@@ -61,6 +63,8 @@ describe("StatusPicker", () => {
     render(
       <StatusPicker
         titleId="t-1"
+        title="Lost"
+        notes={null}
         objectType="SHOW"
         currentStatus={null}
         onStatusChange={() => {}}
@@ -74,6 +78,8 @@ describe("StatusPicker", () => {
     render(
       <StatusPicker
         titleId="t-1"
+        title="Lost"
+        notes={null}
         objectType="SHOW"
         currentStatus={null}
         onStatusChange={() => {}}
@@ -89,6 +95,8 @@ describe("StatusPicker", () => {
     render(
       <StatusPicker
         titleId="t-1"
+        title="Lost"
+        notes={null}
         objectType="SHOW"
         currentStatus={null}
         onStatusChange={onStatusChange}
@@ -112,6 +120,8 @@ describe("StatusPicker", () => {
     render(
       <StatusPicker
         titleId="t-1"
+        title="Lost"
+        notes={null}
         objectType="SHOW"
         currentStatus={null}
         onStatusChange={(s) => {
@@ -135,6 +145,8 @@ describe("StatusPicker", () => {
     render(
       <StatusPicker
         titleId="t-1"
+        title="Lost"
+        notes={null}
         objectType="SHOW"
         currentStatus={null}
         onStatusChange={() => {}}
@@ -156,6 +168,8 @@ describe("StatusPicker", () => {
     render(
       <StatusPicker
         titleId="t-1"
+        title="Lost"
+        notes={null}
         objectType="MOVIE"
         currentStatus={null}
         onStatusChange={() => {}}
@@ -175,6 +189,8 @@ it("moves focus, announces selection, dismisses with Escape and selects status b
   render(
     <StatusPicker
       titleId="t-1"
+      title="Lost"
+      notes={null}
       objectType="SHOW"
       currentStatus="watching"
       onStatusChange={() => {}}
@@ -226,6 +242,8 @@ it("restores focus after selection while saving and prevents reopening", async (
   render(
     <StatusPicker
       titleId="t-1"
+      title="Lost"
+      notes={null}
       objectType="SHOW"
       currentStatus={null}
       onStatusChange={() => {}}

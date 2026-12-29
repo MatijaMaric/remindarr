@@ -975,6 +975,23 @@ describe("GET /details — is_pinned (#1405)", () => {
     expect(show.title.is_pinned).toBe(false);
   });
 
+  it("returns the tracked note to its owner only (#1494)", async () => {
+    const userId = await repository.createUser("noter", "hash");
+    const otherId = await repository.createUser("other", "hash");
+    await upsertTitles([
+      makeParsedTitle({ id: "tv-2", objectType: "SHOW", tmdbId: "2" }),
+    ]);
+    await repository.trackTitle("tv-2", userId);
+    await repository.trackTitle("tv-2", otherId);
+    await repository.updateTrackedNotes("tv-2", userId, "too slow");
+
+    const notes = async (a: Pick<Hono, "request">) =>
+      (await (await a.request("/details/show/tv-2")).json()).title.notes;
+    expect(await notes(authedApp(userId) as never)).toBe("too slow");
+    expect(await notes(authedApp(otherId) as never)).toBeNull();
+    expect(await notes(app as never)).toBeNull();
+  });
+
   it("omits is_pinned when signed out", async () => {
     await upsertTitles([makeParsedTitle({ id: "movie-1", tmdbId: "1" })]);
     const body = await (await app.request("/details/movie/movie-1")).json();
