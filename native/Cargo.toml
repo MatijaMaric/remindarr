@@ -8,7 +8,7 @@ publish = false
 [dependencies]
 anyhow = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "serde"] }
-rusqlite = { version = "0.39", features = ["bundled", "serde_json", "backup"] }
+rusqlite = { version = "0.44", features = ["bundled", "serde_json", "backup"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 
