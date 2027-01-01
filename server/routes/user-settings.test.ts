@@ -131,7 +131,7 @@ describe("Jellyfin profile settings", () => {
     expect(enqueue).toHaveBeenCalledWith("sync-jellyfin-favorites", {
       userId,
     });
-    expect(enqueue).toHaveBeenCalledTimes(2);
+    expect(enqueue).toHaveBeenCalledTimes(3);
     enqueue.mockRestore();
   });
 
