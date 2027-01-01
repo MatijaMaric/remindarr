@@ -1,12 +1,12 @@
 # syntax=docker/dockerfile:1
-FROM rust:1.95-slim-bookworm AS engine
+FROM rust:1.101-slim-bookworm AS engine
 WORKDIR /build
 COPY native/Cargo.toml native/Cargo.lock ./
 COPY native/src ./src
 RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
     cargo build --locked --release && cp target/release/remindarr-engine /remindarr-engine
 
-FROM oven/bun:1.4.2 AS dependencies
+FROM oven/bun:1.5.0 AS dependencies
 WORKDIR /app
 COPY package.json bun.lock bunfig.toml ./
 COPY frontend/package.json ./frontend/
@@ -25,7 +25,7 @@ COPY server/ ./server/
 COPY drizzle/ ./drizzle/
 COPY tsconfig.json ./
 
-FROM oven/bun:1.4.2-slim
+FROM oven/bun:1.5.0-slim
 WORKDIR /app
 COPY --from=server /app/ ./
 COPY --from=engine /remindarr-engine ./native/target/release/remindarr-engine
