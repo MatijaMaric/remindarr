@@ -6,7 +6,7 @@ Track movies and TV shows, see where they stream, and get notified when somethin
 
 ## Quick start
 
-For a fresh installation, run these commands in the repository root with Docker and the Compose plugin installed. The first build downloads dependencies. There is no required `.env` file.
+For a fresh installation, run these commands in the repository root with Docker and Compose 2.24.0 or later. This version supports the [optional `.env` file](https://docs.docker.com/compose/how-tos/environment-variables/set-environment-variables/#additional-information). The first build downloads dependencies.
 
 ```sh
 docker compose up -d --build --wait

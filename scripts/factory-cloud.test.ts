@@ -11,7 +11,10 @@ const message = (text: string) => ({
   item: { type: "agent_message", text },
 });
 
-function fake(workers: unknown[] = [edit, review], text = "done") {
+const base = "a".repeat(40);
+const verified = `BASE ${base}\ndone`;
+
+function fake(workers: unknown[] = [edit, review], text = verified) {
   const calls: string[][] = [];
   const logs: string[] = [];
   const saved = new Map<string, string>();
@@ -22,7 +25,7 @@ function fake(workers: unknown[] = [edit, review], text = "done") {
       brief: "Synthetic",
       workers,
     }),
-    head: () => "a".repeat(40),
+    head: () => base,
     log: (s: string) => logs.push(s),
     prepare() {
       prepared = true;
@@ -65,6 +68,11 @@ test("dry run pins both prompts with no side effects", async () => {
   assert.equal(f.prepared(), false);
   assert.ok(f.logs.every((s) => s.includes(f.io.head())));
   assert.ok(f.logs.every((s) => s.includes("example/project")));
+  for (const prompt of f.logs) {
+    assert.match(prompt, /leave it untouched/);
+    assert.match(prompt, /connected GitHub integration/);
+    assert.ok(prompt.includes(`BASE ${base}`));
+  }
   assert.match(f.logs[0], /only these paths.*demo/);
   assert.match(f.logs[1], /Read-only review/);
 });
@@ -121,14 +129,34 @@ test("passes one literal prompt and retains only final messages", async () => {
     "--json",
   ]);
   assert.ok(f.calls[0][6].includes("$(demo)"));
-  assert.equal(f.saved.get("edit"), "done");
+  assert.equal(f.saved.get("edit"), verified);
   assert.equal(f.saved.size, 2);
   assert.ok(f.logs.includes("review thread id-1"));
   assert.doesNotMatch(f.logs.join(" "), /hidden|intermediate|done/);
 });
 
+test("a missing or mismatched base keeps the report and fails the run", async () => {
+  for (const text of [
+    "BLOCKED checkout missing",
+    "no revision confirmed",
+    `BASE ${"b".repeat(40)}\nother branch`,
+    `BASE ${base}\n`,
+    `unverified report\nBASE ${base}\ndone`,
+  ]) {
+    const f = fake([review], text);
+    assert.equal(await run(launch, f.io), false);
+    assert.equal(f.saved.get("review"), text);
+    assert.ok(f.logs.some((s) => s.includes("did not confirm")));
+  }
+});
+
+test("a verified response can use Windows line endings", async () => {
+  const f = fake([review], `BASE ${base}\r\nChecked the pinned commit.\r\n`);
+  assert.equal(await run(launch, f.io), true);
+});
+
 test("one failure preserves bounded sibling result", async () => {
-  const f = fake(undefined, "a".repeat(40000));
+  const f = fake(undefined, verified + "a".repeat(40000));
   const ok = await run(launch, {
     ...f.io,
     spawn(argv) {

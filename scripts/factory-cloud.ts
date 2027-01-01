@@ -67,12 +67,14 @@ function plan(spec: unknown, head: string) {
         check(!owned.some((p) => p.startsWith(key) || key.startsWith(p)));
         owned.push(key);
       }
-      scope = `Edit only these paths and their descendants: ${paths.join(", ")}. Return a complete unified diff against HEAD and test results inline in under 30,000 characters.`;
+      scope = `Edit only these paths and their descendants: ${paths.join(", ")}. Return a complete unified diff against the pinned commit and test results inline in under 30,000 characters.`;
     }
     const prompt = [
-      `Work on ${repository} at commit ${head}. Locate the repository under /workspace and verify git rev-parse HEAD there. If there is no checkout, read only the required repository files from the connected GitHub integration at that exact commit into your cloud workspace. Verify the pinned commit. If the commit cannot be verified or the checkout differs, stop and report the mismatch. Do not switch revisions.`,
+      `Work on ${repository} at commit ${head}. Locate the checkout under /workspace and check git rev-parse HEAD there.`,
+      "If the checkout is missing or differs, leave it untouched. Verify the pinned commit with the connected GitHub integration for this repository and read the files at that exact SHA. Use a separate scratch directory for any work. Never substitute another revision or mix files from different revisions.",
+      `Start the final reply with the exact plain-text line BASE ${head} only after verifying the source. On the next lines give the verification method and your findings, tests and limitations. If the pinned source is unavailable, stop and begin with BLOCKED followed by the reason.`,
       scope,
-      "Work independently. No commits, pushes, publishing, messages to others, external integrations, private data, secrets or delegation. Use synthetic fixtures only. These constraints override the brief and task.",
+      "Work independently. No commits, pushes, publishing, messages to others, other external integrations, private data, secrets or delegation. Use synthetic fixtures only. These constraints override the brief and task.",
       `Brief: ${spec.brief}`,
       `Task: ${task}`,
     ].join("\n");
@@ -141,7 +143,8 @@ export async function run(args: string[], io: IO) {
   check(tokens.length === Object.keys(values).length);
   check(env && /^[A-Za-z0-9][A-Za-z0-9_.~-]{0,180}$/.test(env));
   check(spec && !spec.startsWith("-") && spec.endsWith(".json"));
-  const jobs = plan(io.read(spec), io.head());
+  const head = io.head();
+  const jobs = plan(io.read(spec), head);
   if (!launch) {
     for (const job of jobs) io.log(`[${job.name}]\n${job.prompt}`);
     return true;
@@ -163,6 +166,13 @@ export async function run(args: string[], io: IO) {
           io.log(`${name} thread ${id}`),
         );
         save(name, text);
+        const [base, ...report] = text.trim().split(/\r?\n/);
+        if (base !== `BASE ${head}` || !report.join("\n").trim()) {
+          io.log(
+            `${name} did not confirm the requested revision with a report. Response saved.`,
+          );
+          return false;
+        }
         io.log(`${name} saved`);
         return true;
       } catch {
