@@ -15,7 +15,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
-import { UX_DB_PATH, UX_BASE_URL } from "./constants";
+import { UX_SERVER_ENV } from "./constants";
 
 const args = process.argv.slice(2);
 function getArg(name: string): string {
@@ -32,10 +32,8 @@ const extraUserIds = (
   .split(",")
   .filter(Boolean);
 
-process.env.DB_PATH ??= path.resolve(UX_DB_PATH);
-process.env.BETTER_AUTH_SECRET = "ux-review-better-auth-secret";
-process.env.TMDB_API_KEY = "ux-review-placeholder";
-process.env.BASE_URL = UX_BASE_URL;
+// Never seed the database configured in a developer's local environment.
+Object.assign(process.env, UX_SERVER_ENV);
 
 const MOVIE_ID_1 = "movie-603";
 const MOVIE_ID_2 = "movie-680";
@@ -45,8 +43,13 @@ const KIOSK_TOKEN = "uxreviewkiosk00000000000000000000";
 const SHARE_TOKEN = "uxreviewshare0000000000000000000";
 const ACHIEVEMENT_KEY = "movies_10";
 
-const { initBunDb } = await import("../server/db/bun-db");
+const { initBunDb, resetDb } = await import("../server/db/bun-db");
+const { shutdownNative } = await import("../server/native");
 initBunDb();
+// The seeder is a short-lived Bun subprocess. Drain the engine before closing
+// SQLite on success or error so Playwright can continue past global setup.
+using _database = { [Symbol.dispose]: resetDb };
+await using _engine = { [Symbol.asyncDispose]: shutdownNative };
 
 const { upsertTitles } = await import("../server/db/repository/titles");
 const {

@@ -47,12 +47,16 @@ const backendEnv: Record<string, string> = {
   // must match the frontend origin so better-auth's issued URLs (OIDC
   // redirect_uri, passkey RP ID/origin) line up.
   BASE_URL: "http://localhost:5173",
-  BETTER_AUTH_SECRET: "e2e-better-auth-secret-pinned",
+  // Use the per-install signing key beside the temporary database.
+  BETTER_AUTH_SECRET: "",
 
-  // Tests use local fixtures and never call external services.
+  // An API key, even a placeholder, makes browse and trending call TMDB.
+  // Use the local catalog and keep any developer integrations out of CI.
   ENABLE_BACKGROUND_JOBS: "false",
   SENTRY_DSN: "",
-  TMDB_API_KEY: "e2e-placeholder-tmdb-key",
+  TMDB_API_KEY: "",
+  STREAMING_AVAILABILITY_API_KEY: "",
+  CACHE_BACKEND: "memory",
   OUTBOUND_PRIVATE_ORIGINS: MOCK_WEBHOOK_URL,
 
   // Raise the auth rate-limit so high-volume flows (passkey enrol +

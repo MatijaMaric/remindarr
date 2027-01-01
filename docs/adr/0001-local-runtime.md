@@ -8,7 +8,7 @@ Remindarr should boot with an empty volume, keep an existing library intact, and
 
 ## Decision
 
-- Ship a non-root container with Bun and a local Rust executable. Expose one HTTP port. Bun serves the Vite build, handles the Hono API, runs Better Auth and talks to external integrations. Local password login is always available. See [homelab setup](../homelab.md) for the optional OIDC and proxy settings.
+- Ship a non-root container with Bun and a local Rust executable. Expose one HTTP port. Bun serves the Vite build, handles the Hono API, runs Better Auth and talks to external integrations. Local login is the default. Operators can require Pocket ID using `OIDC_ONLY=true`. See [homelab setup](../homelab.md) for the login policy and proxy settings.
 - Give Bun ownership of startup, the Drizzle migration ledger and the SQLite job queue. A successful health check exercises both database clients. Attach the scheduler only when enabled. Recover interrupted work at startup and stop claiming new jobs before draining on shutdown.
 - Keep the data and generated login secret together on a persistent local volume. Use one server instance per database. SQLite WAL relies on local file locking. Do not mount the live database over a network filesystem or scale out replicas against one volume.
 - Send named operations to a persistent Rust process through stdin and stdout. It receives the database path from the server at startup and opens existing files only. Each line is a JSON request or response with an ID. The server correlates out-of-order replies and limits outstanding work. There is no public SQL endpoint or extra TCP port.

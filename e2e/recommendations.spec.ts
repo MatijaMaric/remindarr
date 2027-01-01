@@ -1,5 +1,10 @@
 import { test, expect } from "@playwright/test";
-import { mockLoggedOut, mockLoggedIn } from "./helpers";
+import {
+  mockLoggedOut,
+  mockLoggedIn,
+  mockTitleSections,
+  mockTitleDestination,
+} from "./helpers";
 import { RecommendationsPage } from "./pages/recommendations-page";
 
 test.describe.configure({ mode: "serial" });
@@ -15,7 +20,7 @@ const RECOMMENDATIONS_RESPONSE = {
         image: null,
       },
       title: {
-        id: "tt9999001",
+        id: "tv-9999001",
         title: "Recommended Show",
         object_type: "SHOW",
         poster_url: null,
@@ -30,7 +35,7 @@ const RECOMMENDATIONS_RESPONSE = {
 };
 
 const MOVIE_TITLE = {
-  id: "tt1234567",
+  id: "movie-12345",
   object_type: "MOVIE",
   title: "Test Movie",
   original_title: "Test Movie",
@@ -120,19 +125,11 @@ test.describe("Recommendations", () => {
     // Stateful: after POST, check returns recommended: true
     let recommended = false;
     await page.route("**/api/**", (route) => route.fulfill({ json: {} }));
-    await page.route("**/api/ratings/**", (route) =>
-      route.fulfill({
-        json: {
-          user_rating: null,
-          aggregated: { LOVE: 0, LIKE: 0, DISLIKE: 0, SKIP: 0 },
-          friends_ratings: [],
-        },
-      }),
-    );
+    await mockTitleSections(page);
     await page.route("**/api/recommendations/count", (route) =>
       route.fulfill({ json: { count: 0 } }),
     );
-    await page.route("**/api/recommendations/check/tt1234567", (route) =>
+    await page.route("**/api/recommendations/check/movie-12345", (route) =>
       route.fulfill({
         json: { recommended, id: recommended ? "rec-new-1" : null },
       }),
@@ -141,13 +138,13 @@ test.describe("Recommendations", () => {
       recommended = true;
       route.fulfill({ json: { id: "rec-new-1" } });
     });
-    await page.route("**/api/details/movie/tt1234567", (route) =>
+    await page.route("**/api/details/movie/movie-12345", (route) =>
       route.fulfill({
         json: { title: MOVIE_TITLE, tmdb: null, country: "US" },
       }),
     );
     await mockLoggedIn(page);
-    await rp.gotoTitle("tt1234567");
+    await rp.gotoTitle("movie-12345");
     await rp.waitForVisible(page.getByRole("heading", { level: 1 }));
 
     // Click Recommend button
@@ -198,14 +195,18 @@ test.describe("Recommendations", () => {
     await rp.gotoDiscovery();
     await rp.waitForVisible(rp.forYouHeading());
 
+    await mockTitleDestination(page, "tv-9999001", "Recommended Show");
     const link = rp
       .friendsRow()
       .getByRole("link", { name: "Recommended Show" });
     await rp.waitForVisible(link);
     await link.click();
-    await page.waitForURL("**/title/tt9999001**", { waitUntil: "commit" });
+    await page.waitForURL("**/title/tv-9999001**", { waitUntil: "commit" });
 
-    expect(page.url()).toContain("/title/tt9999001");
+    expect(page.url()).toContain("/title/tv-9999001");
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Recommended Show" }),
+    ).toBeVisible();
     await expect(rp.forYouHeading()).not.toBeVisible();
   });
 });

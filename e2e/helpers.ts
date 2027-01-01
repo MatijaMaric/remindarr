@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import type { TitleRatingResponse } from "../frontend/src/types";
 
 // ─── Mock data ────────────────────────────────────────────────────────────────
 
@@ -265,6 +266,71 @@ export async function mockLoggedIn(page: Page) {
 }
 
 // ─── API helpers ──────────────────────────────────────────────────────────────
+
+/** Register after catch-all routes so a partial title page cannot pass on its heading alone. */
+export async function mockTitleSections(page: Page) {
+  const ratings: TitleRatingResponse = {
+    user_rating: null,
+    aggregated: { LOVE: 0, LIKE: 0, DISLIKE: 0, HATE: 0 },
+    friends_ratings: [],
+  };
+  await page.route("**/api/ratings/*", (route) =>
+    route.fulfill({ json: ratings }),
+  );
+  await page.route("**/api/ratings/show/*", (route) =>
+    route.fulfill({ json: { user_ratings: [] } }),
+  );
+  await page.route("**/api/details/*/*/suggestions?*", (route) =>
+    route.fulfill({
+      json: {
+        titles: [
+          {
+            ...MOCK_SEARCH_TITLE,
+            id: "movie-7654321",
+            tmdbId: 7654321,
+            title: "Suggested movie",
+            releaseYear: 2025,
+          },
+        ],
+        page: 1,
+        totalPages: 1,
+        totalResults: 1,
+      },
+    }),
+  );
+}
+
+/** Exercise the linked page with the same movie-/tv- ID contract as the API. */
+export async function mockTitleDestination(
+  page: Page,
+  id: `movie-${number}` | `tv-${number}`,
+  title: string,
+) {
+  const movie = id.startsWith("movie-");
+  const type = movie ? "movie" : "show";
+  const details = movie ? MOCK_MOVIE_DETAILS : MOCK_SHOW_DETAILS;
+  const tmdbId = Number(id.split("-")[1]);
+  await mockTitleSections(page);
+  await page.route(`**/api/details/${type}/${id}`, (route) =>
+    route.fulfill({
+      json: {
+        title: {
+          ...details.title,
+          id,
+          title,
+          original_title: title,
+          tmdb_id: tmdbId,
+        },
+        tmdb: {
+          ...details.tmdb,
+          id: tmdbId,
+          ...(movie ? { title } : { name: title }),
+        },
+        country: "US",
+      },
+    }),
+  );
+}
 
 /**
  * Mocks common title list endpoints.

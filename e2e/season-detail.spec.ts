@@ -1,12 +1,12 @@
 import { test, expect } from "@playwright/test";
-import { mockLoggedOut, mockLoggedIn } from "./helpers";
+import { mockLoggedOut, mockLoggedIn, mockTitleDestination } from "./helpers";
 import { SeasonDetailPage } from "./pages/season-detail-page";
 
 test.describe.configure({ mode: "serial" });
 
 const SEASON_DETAILS = {
   title: {
-    id: "tv-tt9876543",
+    id: "tv-98765",
     object_type: "SHOW",
     title: "Test Show",
     original_title: "Test Show",
@@ -92,7 +92,7 @@ async function setupSeasonMocks(page: SeasonDetailPage["page"]) {
   await page.route("**/api/ratings/**", (route) =>
     route.fulfill({ json: { ratings: {} } }),
   );
-  await page.route("**/api/details/show/tv-tt9876543/season/1", (route) =>
+  await page.route("**/api/details/show/tv-98765/season/1", (route) =>
     route.fulfill({ json: SEASON_DETAILS }),
   );
 }
@@ -109,7 +109,7 @@ test.describe("Season detail page", () => {
     const sdp = new SeasonDetailPage(page);
     await setupSeasonMocks(page);
     await mockLoggedOut(page);
-    await sdp.gotoSeason("tv-tt9876543", 1);
+    await sdp.gotoSeason("tv-98765", 1);
     await sdp.waitForVisible(sdp.heading());
 
     await expect(sdp.heading()).toHaveText("Season 1");
@@ -134,7 +134,7 @@ test.describe("Season detail page", () => {
     const sdp = new SeasonDetailPage(page);
     await setupSeasonMocks(page);
     await mockLoggedOut(page);
-    await sdp.gotoSeason("tv-tt9876543", 1);
+    await sdp.gotoSeason("tv-98765", 1);
     await sdp.waitForVisible(sdp.heading());
 
     // Episode number badges
@@ -155,10 +155,10 @@ test.describe("Season detail page", () => {
     const sdp = new SeasonDetailPage(page);
     await setupSeasonMocks(page);
     await mockLoggedOut(page);
-    await sdp.gotoSeason("tv-tt9876543", 1);
+    await sdp.gotoSeason("tv-98765", 1);
     await sdp.waitForVisible(sdp.heading());
 
-    expect(page.url()).toContain("/title/tv-tt9876543/season/1");
+    expect(page.url()).toContain("/title/tv-98765/season/1");
     await expect(sdp.heading()).toHaveText("Season 1");
     // No watched-pill buttons (hasStatus is false for logged-out users)
     await expect(
@@ -177,16 +177,16 @@ test.describe("Season detail page", () => {
     await page.route("**/api/ratings/**", (route) =>
       route.fulfill({ json: { ratings: {} } }),
     );
-    await page.route("**/api/episodes/status/tv-tt9876543/1", (route) =>
+    await page.route("**/api/episodes/status/tv-98765/1", (route) =>
       route.fulfill({ json: EPISODE_STATUS_RESPONSE }),
     );
     await page.route("**/api/watched/**", (route) =>
       route.fulfill({ status: 200, json: {} }),
     );
-    await page.route("**/api/details/show/tv-tt9876543/season/1", (route) =>
+    await page.route("**/api/details/show/tv-98765/season/1", (route) =>
       route.fulfill({ json: SEASON_DETAILS }),
     );
-    await sdp.gotoSeason("tv-tt9876543", 1);
+    await sdp.gotoSeason("tv-98765", 1);
     await sdp.waitForVisible(sdp.heading());
 
     // Watched pill buttons should appear for released episodes
@@ -215,7 +215,7 @@ test.describe("Season detail page", () => {
     await page.route("**/api/ratings/**", (route) =>
       route.fulfill({ json: { ratings: {} } }),
     );
-    await page.route("**/api/episodes/status/tv-tt9876543/1", (route) =>
+    await page.route("**/api/episodes/status/tv-98765/1", (route) =>
       route.fulfill({
         json: {
           episodes: [
@@ -229,10 +229,10 @@ test.describe("Season detail page", () => {
       allWatched = true;
       route.fulfill({ status: 200, json: {} });
     });
-    await page.route("**/api/details/show/tv-tt9876543/season/1", (route) =>
+    await page.route("**/api/details/show/tv-98765/season/1", (route) =>
       route.fulfill({ json: SEASON_DETAILS }),
     );
-    await sdp.gotoSeason("tv-tt9876543", 1);
+    await sdp.gotoSeason("tv-98765", 1);
     await sdp.waitForVisible(sdp.heading());
     await sdp.waitForVisible(sdp.markAllWatchedButton());
 
@@ -253,14 +253,15 @@ test.describe("Season detail page", () => {
     const sdp = new SeasonDetailPage(page);
     await setupSeasonMocks(page);
     await mockLoggedOut(page);
-    await sdp.gotoSeason("tv-tt9876543", 1);
+    await sdp.gotoSeason("tv-98765", 1);
     await sdp.waitForVisible(sdp.heading());
 
+    await mockTitleDestination(page, "tv-98765", "Test Show");
     await sdp.showBreadcrumb("Test Show").click();
-    await page.waitForURL("**/title/tv-tt9876543**", { waitUntil: "commit" });
+    await page.waitForURL("**/title/tv-98765**", { waitUntil: "commit" });
 
-    expect(page.url()).toContain("/title/tv-tt9876543");
-    await expect(sdp.heading()).not.toHaveText("Season 1");
+    expect(page.url()).toContain("/title/tv-98765");
+    await expect(sdp.heading()).toHaveText("Test Show");
   });
 
   test("TC-07: error state when season is not found (404)", async ({
@@ -269,10 +270,10 @@ test.describe("Season detail page", () => {
     const sdp = new SeasonDetailPage(page);
     await page.route("**/api/**", (route) => route.fulfill({ json: {} }));
     await mockLoggedOut(page);
-    await page.route("**/api/details/show/tv-tt9876543/season/99", (route) =>
+    await page.route("**/api/details/show/tv-98765/season/99", (route) =>
       route.fulfill({ status: 404, json: { error: "Season not found" } }),
     );
-    await sdp.gotoSeason("tv-tt9876543", 99);
+    await sdp.gotoSeason("tv-98765", 99);
     await page.waitForTimeout(1000);
 
     await expect(page.getByText("Season not found")).toBeVisible();

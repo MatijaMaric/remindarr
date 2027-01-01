@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { mockLoggedIn, mockLoggedOut } from "./helpers";
+import { mockLoggedIn, mockLoggedOut, mockTitleDestination } from "./helpers";
 import { DiscoveryPage } from "./pages/discovery-page";
 
 test.describe.configure({ mode: "serial" });
@@ -344,10 +344,14 @@ test.describe("Discovery", () => {
     await dp.goto();
     await dp.waitForVisible(dp.heading());
     await dp.waitForVisible(dp.viewDetailsLink());
+    await mockTitleDestination(page, "movie-42001", "Suggested Movie");
     await dp.viewDetailsLink().click();
     await page.waitForURL("**/title/movie-42001**");
 
     expect(page.url()).toContain("/title/movie-42001");
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Suggested Movie" }),
+    ).toBeVisible();
   });
 
   test("TC-08: tracking a hero suggestion removes it from hero and updates count", async ({

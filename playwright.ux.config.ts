@@ -1,12 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import {
-  UX_DB_DIR,
-  UX_DB_PATH,
-  UX_PORT,
-  UX_BASE_URL,
-} from "./ux-review/constants";
+import { UX_DB_DIR, UX_SERVER_ENV, UX_BASE_URL } from "./ux-review/constants";
 
 // Wipe and recreate the isolated UX-review DB dir before the server boots.
 // Same sentinel pattern as playwright.config.ts to handle multi-worker reloads.
@@ -24,24 +19,6 @@ if (!process.env.__PW_UX_DB_READY) {
 } else {
   fs.mkdirSync(absDbDir, { recursive: true });
 }
-
-const serverEnv: Record<string, string> = {
-  DB_PATH: path.resolve(UX_DB_PATH),
-  PORT: String(UX_PORT),
-  BASE_URL: UX_BASE_URL,
-  OIDC_ONLY: "false",
-  BETTER_AUTH_SECRET: "ux-review-better-auth-secret",
-  TMDB_API_KEY: "ux-review-placeholder",
-  AUTH_RATE_LIMIT_PER_MINUTE: "1000",
-  LOG_LEVEL: "warn",
-  // Disable all cron jobs — this instance is for UI review only.
-  SYNC_TITLES_CRON: "",
-  SYNC_EPISODES_CRON: "",
-  BACKUP_CRON: "",
-  SYNC_DEEP_LINKS_CRON: "",
-  SYNC_PLEX_CRON: "",
-  SYNC_PLEX_LIBRARY_CRON: "",
-};
 
 export default defineConfig({
   testDir: "./ux-review",
@@ -76,6 +53,6 @@ export default defineConfig({
     timeout: 60_000,
     stdout: "pipe",
     stderr: "pipe",
-    env: serverEnv,
+    env: UX_SERVER_ENV,
   },
 });

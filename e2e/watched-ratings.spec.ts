@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { mockLoggedOut, mockLoggedIn } from "./helpers";
+import { mockLoggedOut, mockLoggedIn, mockTitleDestination } from "./helpers";
 import { WatchedRatingsPage } from "./pages/watched-ratings-page";
 
 test.describe.configure({ mode: "serial" });
@@ -7,7 +7,7 @@ test.describe.configure({ mode: "serial" });
 const TRACKED_TITLES_RESPONSE = {
   titles: [
     {
-      id: "tt9876543",
+      id: "tv-98765",
       object_type: "SHOW",
       title: "Test Show",
       original_title: "Test Show",
@@ -132,9 +132,13 @@ test.describe("Watched / Ratings (TrackedPage)", () => {
     await wrp.waitForVisible(wrp.heading());
     await wrp.waitForVisible(page.getByText("Test Show").first());
 
+    await mockTitleDestination(page, "tv-98765", "Test Show");
     await page.getByRole("link", { name: "Test Show" }).first().click();
-    await page.waitForURL("**/title/tt9876543**", { waitUntil: "commit" });
+    await page.waitForURL("**/title/tv-98765**", { waitUntil: "commit" });
 
-    expect(page.url()).toContain("/title/tt9876543");
+    expect(page.url()).toContain("/title/tv-98765");
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Test Show" }),
+    ).toBeVisible();
   });
 });
