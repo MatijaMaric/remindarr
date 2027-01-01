@@ -11,6 +11,12 @@ function getBaseURL(): string {
   return "http://localhost:3000";
 }
 
+export function getSignupFetchOptions(invitationCode?: string) {
+  return invitationCode
+    ? { headers: { "x-remindarr-invite-code": invitationCode } }
+    : undefined;
+}
+
 export const authClient = createAuthClient({
   baseURL: getBaseURL(),
   basePath: "/api/auth",

@@ -1,4 +1,4 @@
-import { eq, and, sql, count, desc, inArray } from "drizzle-orm";
+import { eq, and, sql, count, desc, inArray, isNotNull } from "drizzle-orm";
 import { getDb } from "../schema";
 import { users, sessions, account } from "../schema";
 import { logger } from "../../logger";
@@ -96,6 +96,49 @@ export async function getUserById(id: string) {
         .from(users)
         .where(eq(users.id, id))
         .get()) ?? null
+    );
+  });
+}
+
+export async function getJellyfinUsername(
+  userId: string,
+): Promise<string | null> {
+  return traceDbQuery("getJellyfinUsername", async () => {
+    const db = getDb();
+    const row = await db
+      .select({ jellyfinUsername: users.jellyfinUsername })
+      .from(users)
+      .where(eq(users.id, userId))
+      .get();
+    return row?.jellyfinUsername ?? null;
+  });
+}
+
+export async function setJellyfinUsername(
+  userId: string,
+  username: string | null,
+): Promise<void> {
+  return traceDbQuery("setJellyfinUsername", async () => {
+    await getDb()
+      .update(users)
+      .set({ jellyfinUsername: username })
+      .where(eq(users.id, userId))
+      .run();
+  });
+}
+
+export async function getUsersWithJellyfinUsername(): Promise<
+  { id: string; jellyfinUsername: string }[]
+> {
+  return traceDbQuery("getUsersWithJellyfinUsername", async () => {
+    const rows = await getDb()
+      .select({ id: users.id, jellyfinUsername: users.jellyfinUsername })
+      .from(users)
+      .where(isNotNull(users.jellyfinUsername))
+      .all();
+    return rows.filter(
+      (row): row is { id: string; jellyfinUsername: string } =>
+        row.jellyfinUsername !== null && row.jellyfinUsername.trim() !== "",
     );
   });
 }

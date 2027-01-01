@@ -1,4 +1,4 @@
-import { eq, and, sql, desc, inArray } from "drizzle-orm";
+import { eq, and, sql, desc, inArray, isNull, or } from "drizzle-orm";
 import { getDb } from "../schema";
 import { invitations, users } from "../schema";
 import { traceDbQuery } from "../../tracing";
@@ -48,29 +48,101 @@ export async function redeemInvitation(
 ): Promise<boolean> {
   return traceDbQuery("redeemInvitation", async () => {
     const db = getDb();
-
-    // Find the invitation
-    const invitation = await db
-      .select({
-        id: invitations.id,
-        usedById: invitations.usedById,
-        expiresAt: invitations.expiresAt,
-      })
-      .from(invitations)
-      .where(eq(invitations.code, code))
-      .get();
-
-    if (!invitation) return false;
-    if (invitation.usedById !== null) return false;
-    if (new Date(invitation.expiresAt) < new Date()) return false;
-
-    await db
+    const redeemed = await db
       .update(invitations)
       .set({ usedById, usedAt: sql`(datetime('now'))` })
-      .where(eq(invitations.id, invitation.id))
-      .run();
+      .where(
+        and(
+          eq(invitations.code, code),
+          isNull(invitations.usedById),
+          sql`julianday(${invitations.expiresAt}) > julianday('now')`,
+          or(
+            eq(invitations.signupClaimToken, ""),
+            sql`julianday(${invitations.signupClaimExpiresAt}) <= julianday('now')`,
+          ),
+        ),
+      )
+      .returning({ id: invitations.id })
+      .get();
+    return Boolean(redeemed);
+  });
+}
 
-    return true;
+export async function claimInvitationForSignup(
+  code: string,
+  claimToken: string,
+): Promise<string | null> {
+  return traceDbQuery("claimInvitationForSignup", async () => {
+    const db = getDb();
+    const claimExpiresAt = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+    const claimed = await db
+      .update(invitations)
+      .set({
+        signupClaimToken: claimToken,
+        signupClaimExpiresAt: claimExpiresAt,
+      })
+      .where(
+        and(
+          eq(invitations.code, code),
+          isNull(invitations.usedById),
+          sql`julianday(${invitations.expiresAt}) > julianday('now')`,
+          or(
+            eq(invitations.signupClaimToken, ""),
+            sql`julianday(${invitations.signupClaimExpiresAt}) <= julianday('now')`,
+          ),
+        ),
+      )
+      .returning({ createdById: invitations.createdById })
+      .get();
+    return claimed?.createdById ?? null;
+  });
+}
+
+export async function completeSignupInvitation(
+  code: string,
+  claimToken: string,
+  userId: string,
+): Promise<string | null> {
+  return traceDbQuery("completeSignupInvitation", async () => {
+    const db = getDb();
+    const completed = await db
+      .update(invitations)
+      .set({
+        usedById: userId,
+        usedAt: sql`(datetime('now'))`,
+        signupClaimToken: "",
+        signupClaimExpiresAt: "",
+      })
+      .where(
+        and(
+          eq(invitations.code, code),
+          eq(invitations.signupClaimToken, claimToken),
+          isNull(invitations.usedById),
+          sql`julianday(${invitations.signupClaimExpiresAt}) > julianday('now')`,
+        ),
+      )
+      .returning({ createdById: invitations.createdById })
+      .get();
+    return completed?.createdById ?? null;
+  });
+}
+
+export async function releaseSignupInvitationClaim(
+  code: string,
+  claimToken: string,
+): Promise<void> {
+  return traceDbQuery("releaseSignupInvitationClaim", async () => {
+    const db = getDb();
+    await db
+      .update(invitations)
+      .set({ signupClaimToken: "", signupClaimExpiresAt: "" })
+      .where(
+        and(
+          eq(invitations.code, code),
+          eq(invitations.signupClaimToken, claimToken),
+        ),
+      )
+      .run();
   });
 }
 

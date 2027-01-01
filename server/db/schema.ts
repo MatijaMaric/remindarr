@@ -216,6 +216,7 @@ export const users = sqliteTable(
     onlyMineFilter: integer("only_mine_filter").notNull().default(0),
     advisoryLevel: text("advisory_level").notNull().default("none"),
     advisoryAllowlist: text("advisory_allowlist").notNull().default("[]"),
+    jellyfinUsername: text("jellyfin_username"),
     // Set when the user asks to delete their account; purged after the grace period.
     deletionRequestedAt: text("deletion_requested_at"),
   },
@@ -532,6 +533,8 @@ export const invitations = sqliteTable(
     createdAt: text("created_at").default(sql`(datetime('now'))`),
     usedAt: text("used_at"),
     expiresAt: text("expires_at").notNull(),
+    signupClaimToken: text("signup_claim_token").notNull().default(""),
+    signupClaimExpiresAt: text("signup_claim_expires_at").notNull().default(""),
   },
   (table) => [index("idx_invitations_code").on(table.code)],
 );

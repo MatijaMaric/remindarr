@@ -27,6 +27,7 @@ import {
   updateTrackedStatusBulk,
   updateNotificationModeBulk,
   trackTitlesBulk,
+  trackTitleFromIntegration,
   MAX_TRACKED_LOAD,
 } from "./tracked";
 import { getDb, tracked } from "../schema";
@@ -43,6 +44,55 @@ beforeEach(async () => {
 
 afterAll(() => {
   teardownTestDb();
+});
+
+describe("trackTitleFromIntegration", () => {
+  it("enables release reminders for new titles without overwriting existing tracking", async () => {
+    await upsertTitles([
+      makeParsedTitle({
+        id: "movie-jellyfin-new",
+        objectType: "MOVIE",
+      }),
+      makeParsedTitle({
+        id: "movie-jellyfin-existing",
+        objectType: "MOVIE",
+      }),
+    ]);
+    await trackTitleFromIntegration("movie-jellyfin-new", userId, true);
+    await trackTitle("movie-jellyfin-existing", userId, "keep this note");
+    await getDb()
+      .update(tracked)
+      .set({ remindOnRelease: 0 })
+      .where(
+        and(
+          eq(tracked.titleId, "movie-jellyfin-existing"),
+          eq(tracked.userId, userId),
+        ),
+      )
+      .run();
+
+    await trackTitleFromIntegration("movie-jellyfin-existing", userId, true);
+    const rows = await getDb()
+      .select({
+        titleId: tracked.titleId,
+        remindOnRelease: tracked.remindOnRelease,
+        notes: tracked.notes,
+      })
+      .from(tracked)
+      .all();
+    expect(rows.find((row) => row.titleId === "movie-jellyfin-new")).toEqual({
+      titleId: "movie-jellyfin-new",
+      remindOnRelease: 1,
+      notes: null,
+    });
+    expect(
+      rows.find((row) => row.titleId === "movie-jellyfin-existing"),
+    ).toEqual({
+      titleId: "movie-jellyfin-existing",
+      remindOnRelease: 0,
+      notes: "keep this note",
+    });
+  });
 });
 
 // Helper: insert episodes for a title and return their DB ids

@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { CONFIG } from "../config";
-import { isOidcConfigured } from "../db/repository";
+import { getSetting, isOidcConfigured } from "../db/repository";
 import { logger } from "../logger";
 import Sentry from "../sentry";
 import type { AppEnv } from "../types";
@@ -23,6 +23,7 @@ app.get("/providers", async (c) => {
   return c.json({
     local,
     passkey: local,
+    signupInviteOnly: (await getSetting("signup_invite_only")) === "true",
     oidc: oidcConfigured
       ? { name: local ? "OpenID Connect" : "Pocket ID", providerId: "pocketid" }
       : null,

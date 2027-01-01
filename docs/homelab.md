@@ -48,7 +48,7 @@ OIDC_CLIENT_SECRET=replace-with-client-secret
 
 The browser and Remindarr container both need working DNS and TLS trust for the issuer. Remindarr uses [Better Auth's generic OAuth plugin](https://better-auth.com/docs/plugins/generic-oauth). The `pocketid` key in the URL preserves existing account links with compatible OIDC issuers. Keep the same issuer once accounts are linked. The application stores each external identity by provider key and subject.
 
-By default, local sign-in and registration stay available. The app creates its own authenticated sessions and ignores identity headers from the proxy. Use your existing network access controls if the instance should only be available to your household. An interactive access gate on every route can interrupt calendar clients, public share links and unauthenticated health probes.
+By default, local sign-in and registration stay available. To prevent public self-registration, an administrator can enable **Settings → Admin → Registration → Require an invitation to sign up**. Existing members can create invitation links from **Invites**; each link can create one account and expires after seven days. Existing accounts are unaffected. The app creates its own authenticated sessions and ignores identity headers from the proxy. Use your existing network access controls if the instance should only be available to your household. An interactive access gate on every route can interrupt calendar clients, public share links and unauthenticated health probes.
 
 ## Keep an existing library
 

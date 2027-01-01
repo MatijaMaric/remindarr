@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterAll } from "bun:test";
+import { describe, it, expect, beforeEach, afterAll, spyOn } from "bun:test";
 import { Hono } from "hono";
 import { CONFIG } from "../config";
 import { withConfigGuard } from "../test-utils/config";
@@ -12,6 +12,7 @@ import {
   getUserById,
 } from "../db/repository";
 import { requireAuth, requireAdmin } from "../middleware/auth";
+import * as jobBackend from "../jobs/backend";
 import adminApp, { setOnOidcSettingsChanged } from "./admin";
 import type { AppEnv } from "../types";
 
@@ -85,6 +86,9 @@ describe("GET /admin/settings", () => {
     expect(body.oidc.client_secret).toBeDefined();
     expect(body.oidc.redirect_uri).toBeDefined();
     expect(body.oidc_configured).toBeDefined();
+    expect(body.jellyfin.server_url.value).toBe("");
+    expect(body.jellyfin.api_key_configured).toBe(false);
+    expect(body.signup_invite_only).toBe(false);
   });
 
   it("returns 401 without auth", async () => {
@@ -114,6 +118,28 @@ describe("GET /admin/settings", () => {
     expect(body.oidc.issuer_url.value).toBe("https://auth.example.com");
     expect(body.oidc.client_id.value).toBe("my-client");
   });
+
+  it("reports Jellyfin configuration without exposing the API key", async () => {
+    await setSetting("jellyfin_server_url", "http://jellyfin:8096");
+    await setSetting("jellyfin_api_key", "synthetic-jellyfin-key");
+
+    const res = await app.request("/admin/settings", {
+      headers: { Cookie: adminCookie },
+    });
+    const body = await res.json();
+    expect(body.jellyfin.server_url.value).toBe("http://jellyfin:8096");
+    expect(body.jellyfin.api_key_configured).toBe(true);
+    expect(JSON.stringify(body)).not.toContain("synthetic-jellyfin-key");
+  });
+
+  it("reports whether sign-up invitations are required", async () => {
+    await setSetting("signup_invite_only", "true");
+
+    const res = await app.request("/admin/settings", {
+      headers: { Cookie: adminCookie },
+    });
+    expect((await res.json()).signup_invite_only).toBe(true);
+  });
 });
 
 describe("PUT /admin/settings", () => {
@@ -135,6 +161,63 @@ describe("PUT /admin/settings", () => {
       "https://auth.example.com",
     );
     expect(await getSetting("oidc_client_id")).toBe("test-client");
+  });
+
+  it("saves the invite-only registration setting", async () => {
+    const res = await app.request("/admin/settings", {
+      method: "PUT",
+      headers: { Cookie: adminCookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ signup_invite_only: true }),
+    });
+    expect(res.status).toBe(200);
+    expect(await getSetting("signup_invite_only")).toBe("true");
+    expect((await res.json()).signup_invite_only).toBe(true);
+  });
+
+  it("rejects non-boolean invite-only registration values", async () => {
+    const res = await app.request("/admin/settings", {
+      method: "PUT",
+      headers: { Cookie: adminCookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ signup_invite_only: "true" }),
+    });
+    expect(res.status).toBe(400);
+  });
+
+  it("saves Jellyfin URL and API key, while returning only configured status", async () => {
+    const enqueue = spyOn(jobBackend, "enqueueAdhoc").mockResolvedValue(
+      undefined,
+    );
+    const res = await app.request("/admin/settings", {
+      method: "PUT",
+      headers: { Cookie: adminCookie, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        jellyfin_server_url: "http://jellyfin:8096/",
+        jellyfin_api_key: "synthetic-jellyfin-key",
+      }),
+    });
+    expect(res.status).toBe(200);
+    expect(await getSetting("jellyfin_server_url")).toBe(
+      "http://jellyfin:8096",
+    );
+    expect(await getSetting("jellyfin_api_key")).toBe("synthetic-jellyfin-key");
+    expect(await res.text()).not.toContain("synthetic-jellyfin-key");
+    expect(enqueue).toHaveBeenCalledWith("sync-jellyfin-favorites");
+    enqueue.mockRestore();
+  });
+
+  it("rejects non-HTTP Jellyfin URLs and URLs containing credentials", async () => {
+    for (const url of [
+      "file:///etc/passwd",
+      "http://user:pass@jellyfin:8096",
+      "https://jellyfin:8096/api?key=secret",
+    ]) {
+      const res = await app.request("/admin/settings", {
+        method: "PUT",
+        headers: { Cookie: adminCookie, "Content-Type": "application/json" },
+        body: JSON.stringify({ jellyfin_server_url: url }),
+      });
+      expect(res.status).toBe(400);
+    }
   });
 
   it("deletes settings when value is empty string", async () => {

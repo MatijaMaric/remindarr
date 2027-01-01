@@ -310,6 +310,7 @@
     "showPassword": "Show password",
     "hidePassword": "Hide password",
     "passwordHint": "Minimum 8 characters",
+    "inviteRequired": "Sign-up is limited to people with a valid invitation link. Ask an existing member for an invite.",
     "creating": "Creating account...",
     "signUp": "Sign Up",
     "alreadyHaveAccount": "Already have an account?",
@@ -715,6 +716,15 @@
       "integrations": "Integrations",
       "admin": "Admin"
     },
+    "registration": {
+      "title": "Registration",
+      "subtitle": "Control who can create accounts on this instance.",
+      "loading": "Loading registration settings...",
+      "loadError": "Could not load registration settings. Reload to try again.",
+      "inviteOnly": "Require an invitation to sign up",
+      "inviteOnlyDescription": "Invitation links can be used once and expire after seven days. Existing accounts are unaffected.",
+      "saved": "Registration settings saved."
+    },
     "subscriptions": {
       "title": "My Streaming Services",
       "subtitle": "Select the services you're subscribed to. This preselects the provider filter when browsing and dims unavailable offers on title cards.",
@@ -1052,6 +1062,21 @@
       "syncEpisodes": "Sync watched episodes",
       "connectServer": "Connect",
       "connecting": "Connecting..."
+    },
+    "jellyfin": {
+      "subtitle": "Favorites are checked every minute and added to your Remindarr watchlist. Removing a favorite in Jellyfin will not remove it here; new movies get release reminders.",
+      "serverConfigured": "The shared Jellyfin server is configured.",
+      "serverNotConfigured": "An administrator must configure the shared Jellyfin server first.",
+      "profileName": "Jellyfin profile name",
+      "profilePlaceholder": "The profile name shown in Jellyfin",
+      "save": "Save profile",
+      "saving": "Saving...",
+      "saved": "Jellyfin profile saved.",
+      "saveError": "Failed to save Jellyfin profile.",
+      "syncNow": "Sync now",
+      "syncing": "Queueing...",
+      "syncQueued": "Jellyfin favorites sync queued.",
+      "syncError": "Failed to queue Jellyfin sync."
     },
     "dataTransfer": {
       "subtitle": "Back up your tracked titles and watch history as JSON. Importing merges, never overwrites.",

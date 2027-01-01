@@ -449,6 +449,134 @@ function PlexSection() {
   );
 }
 
+function JellyfinSection() {
+  const { t } = useTranslation();
+  const qc = useQueryClient();
+  const [profileName, setProfileName] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [msg, setMsg] = useState("");
+  const [err, setErr] = useState("");
+
+  const { data, isLoading, isError, refetch } = useQuery({
+    queryKey: ["jellyfin-profile"],
+    queryFn: ({ signal }) => api.getJellyfinProfile(signal),
+  });
+
+  const profileNameValue = profileName ?? data?.profileName ?? "";
+
+  async function handleSave(event: React.FormEvent) {
+    event.preventDefault();
+    setMsg("");
+    setErr("");
+    setSaving(true);
+    try {
+      const result = await api.updateJellyfinProfile(profileNameValue.trim());
+      setProfileName(result.profileName);
+      setMsg(
+        result.syncQueued
+          ? t("settings.jellyfin.syncQueued")
+          : t("settings.jellyfin.saved"),
+      );
+      void qc.invalidateQueries({ queryKey: ["jellyfin-profile"] });
+    } catch (error: unknown) {
+      setErr(
+        error instanceof Error
+          ? error.message
+          : t("settings.jellyfin.saveError"),
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function handleSync() {
+    setMsg("");
+    setErr("");
+    setSyncing(true);
+    try {
+      await api.triggerJellyfinSync();
+      setMsg(t("settings.jellyfin.syncQueued"));
+    } catch (error: unknown) {
+      setErr(
+        error instanceof Error
+          ? error.message
+          : t("settings.jellyfin.syncError"),
+      );
+    } finally {
+      setSyncing(false);
+    }
+  }
+
+  if (isLoading) return null;
+
+  return (
+    <SCard title="Jellyfin" subtitle={t("settings.jellyfin.subtitle")}>
+      <div className="space-y-3">
+        {msg && (
+          <div role="status">
+            <SMessage kind="success">{msg}</SMessage>
+          </div>
+        )}
+        {err && (
+          <div role="alert">
+            <SMessage kind="error">{err}</SMessage>
+          </div>
+        )}
+        {isError ? (
+          <QueryError onRetry={() => void refetch()} />
+        ) : (
+          <>
+            <p className="text-sm text-muted-foreground">
+              {data?.serverConfigured
+                ? t("settings.jellyfin.serverConfigured")
+                : t("settings.jellyfin.serverNotConfigured")}
+            </p>
+            <form
+              onSubmit={(event) => void handleSave(event)}
+              className="space-y-3"
+            >
+              <div>
+                <SLabel htmlFor="jellyfin-profile-name">
+                  {t("settings.jellyfin.profileName")}
+                </SLabel>
+                <SInput
+                  id="jellyfin-profile-name"
+                  value={profileNameValue}
+                  onChange={setProfileName}
+                  autoComplete="off"
+                  placeholder={t("settings.jellyfin.profilePlaceholder")}
+                />
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <SButton type="submit" disabled={saving}>
+                  {saving
+                    ? t("settings.jellyfin.saving")
+                    : t("settings.jellyfin.save")}
+                </SButton>
+                <SButton
+                  type="button"
+                  variant="outline"
+                  onClick={() => void handleSync()}
+                  disabled={
+                    !data?.serverConfigured ||
+                    !profileNameValue.trim() ||
+                    syncing
+                  }
+                >
+                  {syncing
+                    ? t("settings.jellyfin.syncing")
+                    : t("settings.jellyfin.syncNow")}
+                </SButton>
+              </div>
+            </form>
+          </>
+        )}
+      </div>
+    </SCard>
+  );
+}
+
 type FeedFlavor = {
   key: string;
   labelKey: string;
@@ -996,6 +1124,7 @@ function CsvImportSection() {
 export default function IntegrationsTab() {
   return (
     <>
+      <JellyfinSection />
       <PlexSection />
       <CalendarFeedSection />
       <KioskSection />

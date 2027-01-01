@@ -55,7 +55,7 @@ export function writeAdminPassword(dbPath: string, password: string): string {
       {
         mode: 0o600,
         flag: "wx",
-        flush: true,
+        flush: false,
       },
     );
   } catch {

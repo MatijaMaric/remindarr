@@ -27,6 +27,7 @@ describe("GET /providers", () => {
     const body = await res.json();
     expect(body.local).toBe(true);
     expect(body.passkey).toBe(true);
+    expect(body.signupInviteOnly).toBe(false);
     expect(body.oidc).toBeNull();
   });
 
@@ -40,13 +41,23 @@ describe("GET /providers", () => {
     expect(await response.json()).toEqual({
       local: true,
       passkey: true,
+      signupInviteOnly: false,
       oidc: { providerId: "pocketid", name: "OpenID Connect" },
     });
+    await repository.setSetting("signup_invite_only", "true");
+    expect(
+      (await (await app.request("/providers")).json()).signupInviteOnly,
+    ).toBe(true);
   });
 
   it("only offers Pocket ID in exclusive mode and never falls back to local sign-in", async () => {
     CONFIG.OIDC_ONLY = true;
-    const disabled = { local: false, passkey: false, oidc: null };
+    const disabled = {
+      local: false,
+      passkey: false,
+      signupInviteOnly: false,
+      oidc: null,
+    };
     expect(await (await app.request("/providers")).json()).toEqual(disabled);
     await repository.setSetting("oidc_issuer_url", "https://id.example.com");
     await repository.setSetting("oidc_client_id", "client");
@@ -54,6 +65,7 @@ describe("GET /providers", () => {
     expect(await (await app.request("/providers")).json()).toEqual({
       local: false,
       passkey: false,
+      signupInviteOnly: false,
       oidc: { providerId: "pocketid", name: "Pocket ID" },
     });
     const lookup = spyOn(repository, "isOidcConfigured").mockRejectedValueOnce(
@@ -80,7 +92,12 @@ describe("GET /providers", () => {
 
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(body).toEqual({ local: true, oidc: null, passkey: true });
+    expect(body).toEqual({
+      local: true,
+      oidc: null,
+      passkey: true,
+      signupInviteOnly: false,
+    });
     expect(capSpy).toHaveBeenCalledTimes(1);
 
     oidcSpy.mockRestore();

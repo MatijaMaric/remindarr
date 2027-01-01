@@ -543,6 +543,11 @@ export interface AdminSettings {
     admin_value: OidcSettingField;
   };
   oidc_configured: boolean;
+  signup_invite_only: boolean;
+  jellyfin: {
+    server_url: OidcSettingField;
+    api_key_configured: boolean;
+  };
 }
 
 export interface AdminSettingsUpdateRequest {
@@ -552,11 +557,16 @@ export interface AdminSettingsUpdateRequest {
   oidc_redirect_uri?: string;
   oidc_admin_claim?: string;
   oidc_admin_value?: string;
+  signup_invite_only?: boolean;
+  jellyfin_server_url?: string | null;
+  jellyfin_api_key?: string | null;
 }
 
 export interface AdminSettingsUpdateResponse {
   success: boolean;
   oidc_configured: boolean;
+  jellyfin_configured: boolean;
+  signup_invite_only: boolean;
 }
 
 // ─── Admin Types ────────────────────────────────────────────────────────────

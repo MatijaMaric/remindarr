@@ -267,9 +267,14 @@ describe("registerSyncJobs", () => {
     registerCron("sync-deep-links", "0 1 * * *");
     registerSyncJobs();
     expect(getCronJobs().map((cron) => cron.name)).toEqual([
+      "sync-jellyfin-favorites",
       "sync-plex-library",
       "sync-plex-watched",
     ]);
+    expect(
+      getCronJobs().find((cron) => cron.name === "sync-jellyfin-favorites")
+        ?.cron,
+    ).toBe("* * * * *");
     expect(Object.keys(getJobStats())).toHaveLength(0);
     CONFIG.TMDB_API_KEY = "configured";
     registerSyncJobs();

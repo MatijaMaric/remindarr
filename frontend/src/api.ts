@@ -781,6 +781,30 @@ export async function updateAdminSettings(
   });
 }
 
+export interface JellyfinProfile {
+  profileName: string;
+  serverConfigured: boolean;
+}
+
+export async function getJellyfinProfile(
+  signal?: AbortSignal,
+): Promise<JellyfinProfile> {
+  return fetchJson("/user/settings/jellyfin-profile", { signal });
+}
+
+export async function updateJellyfinProfile(
+  profileName: string,
+): Promise<{ profileName: string; syncQueued: boolean }> {
+  return fetchJson("/user/settings/jellyfin-profile", {
+    method: "PUT",
+    body: JSON.stringify({ profileName }),
+  });
+}
+
+export async function triggerJellyfinSync(): Promise<{ queued: boolean }> {
+  return fetchJson("/user/settings/jellyfin-sync", { method: "POST" });
+}
+
 // ─── Admin config + logs ─────────────────────────────────────────────────────
 
 export interface AdminConfigEntry {

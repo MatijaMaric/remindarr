@@ -470,6 +470,20 @@
       "when": 1798819320001,
       "tag": "0066_kiosk_token_index",
       "breakpoints": true
+    },
+    {
+      "idx": 67,
+      "version": "6",
+      "when": 1798820000000,
+      "tag": "0067_jellyfin_username",
+      "breakpoints": true
+    },
+    {
+      "idx": 68,
+      "version": "6",
+      "when": 1798841988350,
+      "tag": "0068_invitation_signup_claims",
+      "breakpoints": true
     }
   ]
 }

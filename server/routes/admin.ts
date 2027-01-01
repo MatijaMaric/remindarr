@@ -27,6 +27,7 @@ import { ok } from "./response";
 import { logger, getRecentLogs, type LogLevel } from "../logger";
 import { zValidator } from "../lib/validator";
 import { MemoryRateLimitStore } from "../middleware/rate-limit";
+import { enqueueAdhoc } from "../jobs/backend";
 
 const log = logger.child({ module: "admin" });
 
@@ -38,6 +39,21 @@ const OIDC_SETTING_KEYS = [
   "oidc_admin_claim",
   "oidc_admin_value",
 ] as const;
+
+function isValidJellyfinServerUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return (
+      (url.protocol === "http:" || url.protocol === "https:") &&
+      !url.username &&
+      !url.password &&
+      !url.search &&
+      !url.hash
+    );
+  } catch {
+    return false;
+  }
+}
 
 // PUT /settings only accepts whitelisted OIDC keys. Values must be string|null
 // (null or empty string deletes the setting). Unknown keys are ignored, which
@@ -51,6 +67,19 @@ const updateSettingsSchema = z
       z.ZodOptional<z.ZodNullable<z.ZodString>>
     >,
   )
+  .extend({
+    signup_invite_only: z.boolean().optional(),
+    jellyfin_server_url: z
+      .string()
+      .max(2048)
+      .refine(
+        (value) => value === "" || isValidJellyfinServerUrl(value),
+        "Expected an HTTP or HTTPS server URL without credentials, query, or fragment",
+      )
+      .nullable()
+      .optional(),
+    jellyfin_api_key: z.string().max(4096).nullable().optional(),
+  })
   .passthrough();
 
 const updateRoleSchema = z.object({
@@ -83,7 +112,13 @@ const app = new Hono<AppEnv>();
 
 // GET /api/admin/settings
 app.get("/settings", async (c) => {
-  const dbSettings = await getSettingsByPrefix("oidc_");
+  const [dbSettings, jellyfinServerUrl, jellyfinApiKey, signupInviteOnly] =
+    await Promise.all([
+      getSettingsByPrefix("oidc_"),
+      getSetting("jellyfin_server_url"),
+      getSetting("jellyfin_api_key"),
+      getSetting("signup_invite_only"),
+    ]);
 
   const oidcConfig = await getOidcConfig();
   // Show which values come from env vs DB
@@ -141,14 +176,20 @@ app.get("/settings", async (c) => {
   return ok(c, {
     oidc,
     oidc_configured: await isOidcConfigured(),
+    jellyfin: {
+      server_url: {
+        value: jellyfinServerUrl ?? "",
+        source: jellyfinServerUrl ? "db" : "unset",
+      },
+      api_key_configured: Boolean(jellyfinApiKey),
+    },
+    signup_invite_only: signupInviteOnly === "true",
   });
 });
 
 // PUT /api/admin/settings
 app.put("/settings", zValidator("json", updateSettingsSchema), async (c) => {
-  const body = c.req.valid("json") as Partial<
-    Record<(typeof OIDC_SETTING_KEYS)[number], string | null>
-  >;
+  const body = c.req.valid("json");
 
   for (const key of OIDC_SETTING_KEYS) {
     if (key in body) {
@@ -161,8 +202,40 @@ app.put("/settings", zValidator("json", updateSettingsSchema), async (c) => {
     }
   }
 
+  if ("signup_invite_only" in body) {
+    await setSetting(
+      "signup_invite_only",
+      body.signup_invite_only ? "true" : "false",
+    );
+  }
+
+  if ("jellyfin_server_url" in body) {
+    const value = body.jellyfin_server_url?.trim();
+    if (!value) {
+      await deleteSetting("jellyfin_server_url");
+    } else {
+      await setSetting("jellyfin_server_url", value.replace(/\/+$/, ""));
+    }
+  }
+  if ("jellyfin_api_key" in body) {
+    const value = body.jellyfin_api_key?.trim();
+    if (!value) {
+      await deleteSetting("jellyfin_api_key");
+    } else {
+      await setSetting("jellyfin_api_key", value);
+    }
+  }
+
+  if (
+    ("jellyfin_server_url" in body || "jellyfin_api_key" in body) &&
+    (await getSetting("jellyfin_server_url")) &&
+    (await getSetting("jellyfin_api_key"))
+  ) {
+    await enqueueAdhoc("sync-jellyfin-favorites");
+  }
+
   // Recreate auth so new settings take effect without restarting.
-  if (_onOidcSettingsChanged) {
+  if (OIDC_SETTING_KEYS.some((key) => key in body) && _onOidcSettingsChanged) {
     try {
       await _onOidcSettingsChanged();
     } catch (err) {
@@ -177,7 +250,14 @@ app.put("/settings", zValidator("json", updateSettingsSchema), async (c) => {
     }
   }
 
-  return ok(c, { oidc_configured: await isOidcConfigured() });
+  return ok(c, {
+    oidc_configured: await isOidcConfigured(),
+    jellyfin_configured: Boolean(
+      (await getSetting("jellyfin_server_url")) &&
+      (await getSetting("jellyfin_api_key")),
+    ),
+    signup_invite_only: (await getSetting("signup_invite_only")) === "true",
+  });
 });
 
 // ─── User management ─────────────────────────────────────────────────────────

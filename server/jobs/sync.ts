@@ -1,6 +1,9 @@
 import { logger } from "../logger";
 import { registerHandler } from "./worker";
-import { getEnabledIntegrationsByProvider } from "../db/repository";
+import {
+  getEnabledIntegrationsByProvider,
+  getUsersWithJellyfinUsername,
+} from "../db/repository";
 import { syncPlexWatched } from "../plex/sync";
 import { syncPlexLibrary } from "../plex/library-sync";
 import { checkStreamingAlerts } from "./check-streaming-alerts";
@@ -44,6 +47,8 @@ import { syncEachWithDelay } from "../tmdb/sync-utils";
 import { handleReleaseReminder } from "./release-reminders";
 import { getCache } from "../cache";
 import { buildTrendingSnapshot, trendingCacheKey } from "../routes/trending";
+import { getJellyfinConnection } from "../jellyfin/config";
+import { syncJellyfinFavorites } from "../jellyfin/sync";
 
 const DEEP_LINK_BATCH_SIZE = 20;
 
@@ -331,6 +336,48 @@ export function registerSyncJobs() {
     log.info("Plex library sync complete", { synced, failed });
   });
 
+  registerHandler("sync-jellyfin-favorites", async (job) => {
+    const connection = await getJellyfinConnection();
+    if (!connection) return;
+
+    let targetUserId: string | undefined;
+    if (job.data) {
+      const data: unknown = JSON.parse(job.data);
+      if (
+        typeof data === "object" &&
+        data !== null &&
+        "userId" in data &&
+        typeof data.userId === "string"
+      ) {
+        targetUserId = data.userId;
+      }
+    }
+
+    const configuredUsers = await getUsersWithJellyfinUsername();
+    const targets = targetUserId
+      ? configuredUsers.filter((user) => user.id === targetUserId)
+      : configuredUsers;
+    for (const user of targets) {
+      try {
+        const result = await syncJellyfinFavorites(
+          user.id,
+          user.jellyfinUsername,
+          connection,
+        );
+        log.info("Jellyfin favorites sync complete", {
+          userId: user.id,
+          ...result,
+        });
+      } catch (error) {
+        log.warn("Jellyfin favorites sync failed", {
+          userId: user.id,
+          errorType: error instanceof Error ? error.name : "Unknown error",
+        });
+        syncFailureTotal.inc({ source: "jellyfin" });
+      }
+    }
+  });
+
   // ─── Cron Schedules ────────────────────────────────────────────────────
 
   if (CONFIG.TMDB_API_KEY) {
@@ -354,6 +401,7 @@ export function registerSyncJobs() {
 
   registerCron("sync-plex-watched", CONFIG.SYNC_PLEX_CRON);
   registerCron("sync-plex-library", CONFIG.SYNC_PLEX_LIBRARY_CRON);
+  registerCron("sync-jellyfin-favorites", "* * * * *");
 
   if (CONFIG.STREAMING_AVAILABILITY_API_KEY) {
     registerCron("sync-deep-links", CONFIG.SYNC_DEEP_LINKS_CRON);

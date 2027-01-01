@@ -1,5 +1,11 @@
 import { inArray } from "drizzle-orm";
-import { getDb, providers, titleGenres, type OwnedFormat } from "../schema";
+import {
+  getDb,
+  providers,
+  titleGenres,
+  titles,
+  type OwnedFormat,
+} from "../schema";
 import { nativeQuery } from "../../native";
 import { toCanonicalGenre } from "../../genres";
 import type { DrizzleDb } from "../../platform/types";
@@ -131,6 +137,20 @@ export function getTitleById(titleId: string, userId?: string) {
   return traceDbQuery("getTitleById", () =>
     nativeQuery<CatalogDetail | null>("catalog.detail", { titleId, userId }),
   );
+}
+
+export async function getExistingTitleIds(
+  titleIds: string[],
+): Promise<Set<string>> {
+  return traceDbQuery("getExistingTitleIds", async () => {
+    if (titleIds.length === 0) return new Set();
+    const rows = await getDb()
+      .select({ id: titles.id })
+      .from(titles)
+      .where(inArray(titles.id, sqliteIds(titleIds)))
+      .all();
+    return new Set(rows.map((row) => row.id));
+  });
 }
 
 type TitleLabel = { title: string; poster_url: string | null };

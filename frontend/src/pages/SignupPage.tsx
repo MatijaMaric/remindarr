@@ -9,6 +9,11 @@ export default function SignupPage() {
   const { user, signup, providers } = useAuth();
   const location = useLocation();
   const destination = returnTo(location.state);
+  const [destinationPath, destinationQuery = ""] = destination.split("?", 2);
+  const invitationCode =
+    destinationPath === "/invite"
+      ? (new URLSearchParams(destinationQuery).get("code") ?? undefined)
+      : undefined;
   const { t } = useTranslation();
 
   const [username, setUsername] = useState("");
@@ -23,13 +28,34 @@ export default function SignupPage() {
   if (!providers) return <p role="status">{t("common.loading")}</p>;
   if (!providers.local)
     return <Navigate to="/login" state={location.state} replace />;
+  if (providers.signupInviteOnly && !invitationCode) {
+    return (
+      <div className="min-h-[70vh] flex items-center justify-center">
+        <div className="w-full max-w-sm text-center">
+          <h1 className="text-2xl font-bold text-foreground mb-4">
+            {t("signup.title")}
+          </h1>
+          <p role="alert" className="text-sm text-muted-foreground">
+            {t("signup.inviteRequired")}
+          </p>
+          <Link
+            to="/login"
+            state={location.state}
+            className="inline-block mt-6 text-primary-text underline underline-offset-2"
+          >
+            {t("signup.signIn")}
+          </Link>
+        </div>
+      </div>
+    );
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     setError("");
     setLoading(true);
     try {
-      await signup(username, email, password, name || username);
+      await signup(username, email, password, name || username, invitationCode);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {

@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { Link } from "react-router";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { useTranslation } from "react-i18next";
 import * as api from "../../api";
 import {
   SCard,
@@ -11,7 +12,9 @@ import {
   SInput,
   SLabel,
   SMessage,
+  SSwitch,
 } from "../../components/settings/kit";
+import { ConfirmButton } from "../../components/settings/ConfirmButton";
 import { formatDate } from "../../components/title-detail/utils";
 
 function formatJobName(name: string): string {
@@ -463,6 +466,220 @@ function AdminSection() {
   );
 }
 
+function RegistrationSection() {
+  const { t } = useTranslation();
+  const qc = useQueryClient();
+  const [inviteOnlyOverride, setInviteOnlyOverride] = useState<boolean | null>(
+    null,
+  );
+  const [saving, setSaving] = useState(false);
+  const [msg, setMsg] = useState("");
+  const [err, setErr] = useState("");
+
+  const { data: settings, isLoading } = useQuery({
+    queryKey: ["admin-settings"],
+    queryFn: ({ signal }) => api.getAdminSettings(signal),
+  });
+
+  async function handleChange(signupInviteOnly: boolean) {
+    setMsg("");
+    setErr("");
+    setSaving(true);
+    try {
+      await api.updateAdminSettings({ signup_invite_only: signupInviteOnly });
+      setInviteOnlyOverride(signupInviteOnly);
+      setMsg(t("settings.registration.saved"));
+      void qc.invalidateQueries({ queryKey: ["admin-settings"] });
+    } catch (error: unknown) {
+      setErr(error instanceof Error ? error.message : String(error));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const inviteOnly =
+    inviteOnlyOverride ?? settings?.signup_invite_only ?? false;
+
+  if (isLoading) {
+    return (
+      <SCard title={t("settings.registration.title")}>
+        <div className="text-muted-foreground text-sm">
+          {t("settings.registration.loading")}
+        </div>
+      </SCard>
+    );
+  }
+  if (!settings) {
+    return (
+      <SCard title={t("settings.registration.title")}>
+        <SMessage kind="error">{t("settings.registration.loadError")}</SMessage>
+      </SCard>
+    );
+  }
+
+  return (
+    <SCard
+      title={t("settings.registration.title")}
+      subtitle={t("settings.registration.subtitle")}
+    >
+      {msg && <SMessage kind="success">{msg}</SMessage>}
+      {err && <SMessage kind="error">{err}</SMessage>}
+      <SSwitch
+        label={t("settings.registration.inviteOnly")}
+        sub={t("settings.registration.inviteOnlyDescription")}
+        on={inviteOnly}
+        onChange={(value) => void handleChange(value)}
+        disabled={saving}
+      />
+    </SCard>
+  );
+}
+
+function JellyfinSection() {
+  const qc = useQueryClient();
+  const [serverUrl, setServerUrl] = useState("");
+  const [apiKey, setApiKey] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [msg, setMsg] = useState("");
+  const [err, setErr] = useState("");
+
+  const { data: settings, isLoading } = useQuery({
+    queryKey: ["admin-settings"],
+    queryFn: ({ signal }) => api.getAdminSettings(signal),
+  });
+
+  useEffect(() => {
+    if (settings?.jellyfin) {
+      setServerUrl(settings.jellyfin.server_url.value);
+      setApiKey("");
+    }
+  }, [settings]);
+
+  async function saveConnection() {
+    setMsg("");
+    setErr("");
+    setSaving(true);
+    try {
+      await api.updateAdminSettings({
+        jellyfin_server_url: serverUrl.trim(),
+        ...(apiKey.trim() ? { jellyfin_api_key: apiKey.trim() } : {}),
+      });
+      setApiKey("");
+      setMsg("Jellyfin connection saved.");
+      void qc.invalidateQueries({ queryKey: ["admin-settings"] });
+    } catch (error: unknown) {
+      setErr(error instanceof Error ? error.message : String(error));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function clearApiKey() {
+    setMsg("");
+    setErr("");
+    setSaving(true);
+    try {
+      await api.updateAdminSettings({ jellyfin_api_key: null });
+      setApiKey("");
+      setMsg("Jellyfin API key removed.");
+      void qc.invalidateQueries({ queryKey: ["admin-settings"] });
+    } catch (error: unknown) {
+      setErr(error instanceof Error ? error.message : String(error));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (isLoading) {
+    return (
+      <SCard title="Jellyfin">
+        <div className="text-muted-foreground text-sm">Loading settings...</div>
+      </SCard>
+    );
+  }
+  if (!settings) {
+    return (
+      <SCard title="Jellyfin">
+        <SMessage kind="error">
+          Could not load Jellyfin settings. Reload to try again.
+        </SMessage>
+      </SCard>
+    );
+  }
+
+  const configured =
+    settings.jellyfin.api_key_configured &&
+    Boolean(settings.jellyfin.server_url.value);
+
+  return (
+    <SCard
+      title="Jellyfin"
+      subtitle="Configure the shared Jellyfin server. Users select their own Jellyfin profile in Integrations."
+      action={
+        <SStatusPill kind={configured ? "ok" : "neutral"}>
+          {configured ? "Configured" : "Not configured"}
+        </SStatusPill>
+      }
+    >
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          void saveConnection();
+        }}
+        className="space-y-3.5"
+      >
+        {msg && <SMessage kind="success">{msg}</SMessage>}
+        {err && <SMessage kind="error">{err}</SMessage>}
+
+        <div>
+          <SLabel htmlFor="jellyfin-server-url">Server URL</SLabel>
+          <SInput
+            id="jellyfin-server-url"
+            type="url"
+            value={serverUrl}
+            onChange={setServerUrl}
+            placeholder="http://jellyfin:8096"
+          />
+        </div>
+        <div>
+          <SLabel htmlFor="jellyfin-api-key">API key</SLabel>
+          <SInput
+            id="jellyfin-api-key"
+            type="password"
+            value={apiKey}
+            onChange={setApiKey}
+            placeholder={
+              settings.jellyfin.api_key_configured
+                ? "Saved — leave blank to keep"
+                : ""
+            }
+            autoComplete="new-password"
+          />
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <SButton type="submit" disabled={saving}>
+            {saving ? "Saving..." : "Save Jellyfin connection"}
+          </SButton>
+          {settings.jellyfin.api_key_configured && (
+            <ConfirmButton
+              variant="ghost"
+              small
+              danger
+              disabled={saving}
+              title="Remove Jellyfin API key?"
+              description="Favorite syncing will stop until a new key is saved."
+              confirmLabel="Remove API key"
+              onConfirm={() => void clearApiKey()}
+            >
+              Remove API key
+            </ConfirmButton>
+          )}
+        </div>
+      </form>
+    </SCard>
+  );
+}
+
 function RuntimeConfigSection() {
   const { data: config, isLoading: loading } = useQuery({
     queryKey: ["admin-config"],
@@ -706,6 +923,8 @@ export default function AdminTab() {
       </Link>
       <BackgroundJobsSection data={jobs} loading={isLoading} />
       <AdminSection />
+      <RegistrationSection />
+      <JellyfinSection />
       <RuntimeConfigSection />
       <LogTailSection />
       <MaintenanceSection

@@ -167,6 +167,12 @@ const defaults: Record<string, (...args: unknown[]) => Promise<unknown>> = {
   redeemInvitation: async () => ({}),
   revokeInvitation: async () => ({}),
   getIntegrations: async () => ({ integrations: [] }),
+  getJellyfinProfile: async () => ({
+    profileName: "",
+    serverConfigured: false,
+  }),
+  updateJellyfinProfile: async () => ({ profileName: "", syncQueued: false }),
+  triggerJellyfinSync: async () => ({ queued: true }),
   createIntegration: async () => ({}),
   updateIntegration: async () => ({}),
   deleteIntegration: async () => ({}),

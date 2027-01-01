@@ -113,6 +113,17 @@ Enables direct "Watch on Netflix/Disney+" links. Requires a [RapidAPI](https://r
 | `SYNC_PLEX_CRON`         | `0 5 * * *`             | Watched state sync                |
 | `SYNC_PLEX_LIBRARY_CRON` | `0 6 * * *`             | Library sync                      |
 
+## Jellyfin favorites
+
+An administrator configures the shared Jellyfin server URL and API key in
+**Settings → Admin → Jellyfin**. Each user enters their Jellyfin profile name
+in **Settings → Integrations** and can queue an immediate sync. Otherwise,
+Remindarr checks configured profiles every minute. Favorites with TMDB IDs are
+added to the user's watchlist; removing a favorite in Jellyfin does not remove
+it from Remindarr. Newly imported titles get release reminders, delivered
+through the user's configured notifier. A TMDB API key is needed to import
+favorite titles that are not already in the local catalog.
+
 ## Outbound integration destinations
 
 Custom webhook, ntfy, Gotify, Apprise, Plex and push-service origins must be approved by

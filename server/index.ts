@@ -78,6 +78,7 @@ import { registerCron } from "./jobs/queue";
 import { setScheduleCallback } from "./jobs/schedule";
 import { BunPlatform } from "./platform/bun";
 import { createAuthWithOidc } from "./auth/better-auth";
+import { handleAuthWithSignupInvitation } from "./auth/signup-invitations";
 import { migrateAuthData } from "./db/migrate-auth";
 import { applyAuthMode } from "./db/auth-mode";
 import { validateStartup, writeAdminPassword } from "./startup-validation";
@@ -246,7 +247,9 @@ app.route("/api/auth/custom", authCustomRoutes);
 
 // better-auth handler (handles /api/auth/* — sign-in, sign-up, session, etc.)
 app.on(["POST", "GET"], "/api/auth/*", async (c) => {
-  return auth.handler(c.req.raw);
+  return handleAuthWithSignupInvitation(c.req.raw, (request) =>
+    auth.handler(request),
+  );
 });
 
 // Hono matches /name/* on the collection itself as well as child routes.

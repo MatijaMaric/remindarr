@@ -4,6 +4,8 @@ import { setupTestDb, teardownTestDb } from "../test-utils/setup";
 import {
   createUser,
   createSession,
+  createInvitation,
+  redeemInvitation,
   getSessionWithUser,
   isFollowing,
 } from "../db/repository";
@@ -215,6 +217,21 @@ describe("POST /invitations/redeem/:code", () => {
     const bobFollowsAlice = await isFollowing(userBId, userAId);
     expect(aliceFollowsBob).toBe(true);
     expect(bobFollowsAlice).toBe(true);
+  });
+
+  it("treats the signup flow's already-redeemed invitation as success", async () => {
+    const invitation = await createInvitation(userAId);
+    expect(await redeemInvitation(invitation.code, userBId)).toBe(true);
+
+    const res = await app.request(`/invitations/redeem/${invitation.code}`, {
+      method: "POST",
+      headers: authHeaders(userBToken),
+    });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      success: true,
+      inviter: { id: userAId, username: "alice" },
+    });
   });
 
   it("returns 400 when redeeming own invitation", async () => {

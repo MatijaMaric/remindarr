@@ -10,7 +10,7 @@ import type { ReactNode } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { ReactQueryDevtools } from "@tanstack/react-query-devtools";
-import { authClient } from "../lib/auth-client";
+import { authClient, getSignupFetchOptions } from "../lib/auth-client";
 import { createQueryClient } from "../lib/queryClient";
 import { AUTH_CHANGE_KEY, cancelIdentityRequests } from "../lib/identity";
 import { clearPrivateData } from "../lib/swControl";
@@ -38,6 +38,7 @@ interface AuthProviders {
   local: boolean;
   oidc: { name: string; providerId: string } | null;
   passkey?: boolean;
+  signupInviteOnly?: boolean;
 }
 
 // Keep sign-in forms hidden until the server confirms the enabled methods.
@@ -49,10 +50,11 @@ async function loadProviders(): Promise<AuthProviders> {
       signal: AbortSignal.timeout(10_000),
     });
     if (response.ok) {
-      const { local, oidc, passkey } = await response.json();
+      const { local, oidc, passkey, signupInviteOnly } = await response.json();
       return {
         local: local === true,
         passkey: local === true && passkey === true,
+        signupInviteOnly: signupInviteOnly === true,
         oidc:
           typeof oidc?.name === "string" && typeof oidc.providerId === "string"
             ? { name: oidc.name, providerId: oidc.providerId }
@@ -62,7 +64,12 @@ async function loadProviders(): Promise<AuthProviders> {
   } catch {
     // Login provides a retry action when no methods could be loaded.
   }
-  return { local: false, passkey: false, oidc: null };
+  return {
+    local: false,
+    passkey: false,
+    oidc: null,
+    signupInviteOnly: false,
+  };
 }
 
 export type SessionStatus =
@@ -85,6 +92,7 @@ interface AuthContextType {
     email: string,
     password: string,
     name: string,
+    invitationCode?: string,
   ) => Promise<void>;
   logout: () => Promise<void>;
   refresh: () => Promise<void>;
@@ -370,9 +378,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     email: string,
     password: string,
     name: string,
+    invitationCode?: string,
   ) =>
     changeSession(() =>
-      authClient.signUp.email({ username, email, password, name }),
+      authClient.signUp.email(
+        { username, email, password, name },
+        getSignupFetchOptions(invitationCode),
+      ),
     );
   const logout = () => changeSession(() => authClient.signOut());
 

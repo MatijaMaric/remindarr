@@ -283,6 +283,7 @@ describe("AuthContext production requests", () => {
         local: false,
         passkey: false,
         oidc,
+        signupInviteOnly: false,
       }),
     );
     expect(fetchSpy.mock.calls[0][1]?.cache).toBe("no-store");
@@ -309,7 +310,12 @@ describe("AuthContext production requests", () => {
       await waitFor(() =>
         expect(
           JSON.parse(screen.getByTestId("providers").textContent!),
-        ).toEqual({ local: false, passkey: false, oidc: null }),
+        ).toEqual({
+          local: false,
+          passkey: false,
+          oidc: null,
+          signupInviteOnly: false,
+        }),
       );
     },
   );
@@ -325,6 +331,7 @@ describe("AuthContext production requests", () => {
         },
       },
     });
+
     const remember = spyOn(offline, "rememberSession").mockResolvedValue();
     try {
       render(

@@ -1,5 +1,11 @@
 import { describe, it, expect, mock, afterEach } from "bun:test";
-import { render, screen, cleanup, fireEvent } from "@testing-library/react";
+import {
+  render,
+  screen,
+  cleanup,
+  fireEvent,
+  waitFor,
+} from "@testing-library/react";
 import { MemoryRouter, Routes, Route, useLocation } from "react-router";
 import { createContext, useContext, useEffect, useState } from "react";
 
@@ -137,6 +143,53 @@ describe("SignupPage", () => {
       screen.getByText("Letters, numbers, dots, dashes and underscores"),
     ).toBeDefined();
     expect(password.getAttribute("minlength")).toBe("8");
+  });
+
+  it("hides public signup when an invitation is required", () => {
+    renderAt(
+      { pathname: "/signup" },
+      {
+        providers: {
+          local: true,
+          oidc: null,
+          passkey: true,
+          signupInviteOnly: true,
+        },
+      },
+    );
+    expect(screen.getByRole("alert").textContent).toContain(
+      "valid invitation link",
+    );
+    expect(screen.queryByRole("textbox", { name: /username/i })).toBeNull();
+  });
+
+  it("sends the invitation code from the return path with signup", async () => {
+    const signup = mock(() => Promise.resolve());
+    renderAt(
+      {
+        pathname: "/signup",
+        state: { from: "/invite?code=abc123" },
+      },
+      {
+        providers: {
+          local: true,
+          oidc: null,
+          passkey: true,
+          signupInviteOnly: true,
+        },
+        signup,
+      },
+    );
+    fillAndSubmit();
+    await waitFor(() =>
+      expect(signup).toHaveBeenCalledWith(
+        "alice",
+        "alice@example.com",
+        "secret123",
+        "alice",
+        "abc123",
+      ),
+    );
   });
 
   it("goes back to the saved path after signing up", async () => {

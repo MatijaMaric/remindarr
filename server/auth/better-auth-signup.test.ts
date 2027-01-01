@@ -4,6 +4,17 @@ import { withConfigGuard } from "../test-utils/config";
 import { createAuth } from "./better-auth";
 import { getDb } from "../db/schema";
 import { CONFIG } from "../config";
+import {
+  createInvitation,
+  createUser,
+  getInvitation,
+  isFollowing,
+  setSetting,
+} from "../db/repository";
+import {
+  handleAuthWithSignupInvitation,
+  SIGNUP_INVITE_HEADER,
+} from "./signup-invitations";
 import type { Platform } from "../platform/types";
 
 const platform: Platform = {
@@ -76,5 +87,39 @@ describe("better-auth signup", () => {
     );
     const response = await auth.handler(request);
     expect(response.status).toBe(200);
+  });
+
+  test("invite-only sign-up consumes the invitation with the new user", async () => {
+    await setSetting("signup_invite_only", "true");
+    const inviterId = await createUser("invite-owner", "hash", "Invite Owner");
+    const invitation = await createInvitation(inviterId);
+    const auth = createAuth(getDb(), platform);
+    const request = new Request(
+      "http://localhost:3000/api/auth/sign-up/email",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          [SIGNUP_INVITE_HEADER]: invitation.code,
+        },
+        body: JSON.stringify({
+          username: "invited-user",
+          email: "invited@example.com",
+          password: "password123",
+          name: "Invited User",
+        }),
+      },
+    );
+
+    const response = await handleAuthWithSignupInvitation(request, (req) =>
+      auth.handler(req),
+    );
+    const data = await response.json();
+    const savedInvitation = await getInvitation(invitation.code);
+
+    expect(response.status).toBe(200);
+    expect(savedInvitation?.usedById).toBe(data.user.id);
+    expect(await isFollowing(inviterId, data.user.id)).toBe(true);
+    expect(await isFollowing(data.user.id, inviterId)).toBe(true);
   });
 });

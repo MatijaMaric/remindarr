@@ -106,6 +106,16 @@ app.post("/redeem/:code", zValidator("param", redeemParamSchema), async (c) => {
     return err(c, "Invitation not found", 404);
   }
 
+  if (invitation.usedById === user.id) {
+    return ok(c, {
+      success: true,
+      inviter: {
+        id: invitation.createdById,
+        username: invitation.createdByUsername,
+      },
+    });
+  }
+
   if (invitation.createdById === user.id) {
     return err(c, "Cannot redeem your own invitation", 400);
   }

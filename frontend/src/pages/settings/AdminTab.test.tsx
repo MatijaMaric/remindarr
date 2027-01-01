@@ -49,6 +49,11 @@ beforeEach(() => {
         client_secret: { source: "unset", value: "" },
         redirect_uri: { source: "unset", value: "" },
       },
+      jellyfin: {
+        server_url: { source: "unset", value: "" },
+        api_key_configured: false,
+      },
+      signup_invite_only: false,
     } as any),
     spyOn(api, "getAdminConfig").mockResolvedValue({
       safe: [],
@@ -228,10 +233,16 @@ describe("OIDC settings", () => {
           value: "https://watch.example.com/api/auth/callback/pocketid",
         },
       },
+      jellyfin: {
+        server_url: { source: "unset", value: "" },
+        api_key_configured: false,
+      },
     });
     const save = spyOn(api, "updateAdminSettings").mockResolvedValue({
       success: true,
       oidc_configured: true,
+      jellyfin_configured: false,
+      signup_invite_only: false,
     });
     spies.push(save);
     render(<AdminTab />, { wrapper: wrapper(newTestClient()) });
@@ -239,6 +250,60 @@ describe("OIDC settings", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save OIDC settings" }));
     await waitFor(() =>
       expect(save).toHaveBeenCalledWith({ oidc_client_id: "client" }),
+    );
+  });
+});
+
+describe("Jellyfin settings", () => {
+  it("saves the server URL and API key without requiring a secret readback", async () => {
+    const save = spyOn(api, "updateAdminSettings").mockResolvedValue({
+      success: true,
+      oidc_configured: false,
+      jellyfin_configured: true,
+      signup_invite_only: false,
+    });
+    spies.push(save);
+    render(<AdminTab />, { wrapper: wrapper(newTestClient()) });
+
+    fireEvent.change(
+      await screen.findByRole("textbox", { name: "Server URL" }),
+      {
+        target: { value: "http://jellyfin:8096" },
+      },
+    );
+    fireEvent.change(screen.getByLabelText("API key"), {
+      target: { value: "synthetic-key" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: "Save Jellyfin connection" }),
+    );
+
+    await waitFor(() =>
+      expect(save).toHaveBeenCalledWith({
+        jellyfin_server_url: "http://jellyfin:8096",
+        jellyfin_api_key: "synthetic-key",
+      }),
+    );
+  });
+});
+
+describe("Registration settings", () => {
+  it("saves the invite-only signup option", async () => {
+    const save = spyOn(api, "updateAdminSettings").mockResolvedValue({
+      success: true,
+      oidc_configured: false,
+      jellyfin_configured: false,
+      signup_invite_only: true,
+    });
+    spies.push(save);
+    render(<AdminTab />, { wrapper: wrapper(newTestClient()) });
+
+    const toggle = await screen.findByRole("switch", {
+      name: "Require an invitation to sign up",
+    });
+    fireEvent.click(toggle);
+    await waitFor(() =>
+      expect(save).toHaveBeenCalledWith({ signup_invite_only: true }),
     );
   });
 });

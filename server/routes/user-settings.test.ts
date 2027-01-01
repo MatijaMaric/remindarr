@@ -10,8 +10,16 @@ import {
 import { Hono } from "hono";
 import { CONFIG } from "../config";
 import { setupTestDb, teardownTestDb } from "../test-utils/setup";
-import { createUser, upsertTitles, setHomepageLayout } from "../db/repository";
+import {
+  createUser,
+  upsertTitles,
+  setHomepageLayout,
+  setJellyfinUsername,
+  getJellyfinUsername,
+  setSetting,
+} from "../db/repository";
 import * as repository from "../db/repository";
+import * as jobBackend from "../jobs/backend";
 import * as tmdbClient from "../tmdb/client";
 import { makeParsedTitle, makeParsedOffer } from "../test-utils/fixtures";
 import userSettingsApp, {
@@ -42,6 +50,101 @@ function makeAuthedApp() {
 function jsonHeaders() {
   return { "Content-Type": "application/json" };
 }
+
+describe("Jellyfin profile settings", () => {
+  it("returns the user's profile name and whether the shared server is configured", async () => {
+    const app = makeAuthedApp();
+    await setSetting("jellyfin_server_url", "http://jellyfin:8096");
+    await setSetting("jellyfin_api_key", "synthetic-jellyfin-key");
+    await setJellyfinUsername(userId, "Alice");
+
+    const res = await app.request("/user/settings/jellyfin-profile");
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      profileName: "Alice",
+      serverConfigured: true,
+    });
+  });
+
+  it("trims the profile name and allows clearing it", async () => {
+    const app = makeAuthedApp();
+    const saved = await app.request("/user/settings/jellyfin-profile", {
+      method: "PUT",
+      headers: jsonHeaders(),
+      body: JSON.stringify({ profileName: "  Alice  " }),
+    });
+    expect(saved.status).toBe(200);
+    expect(await getJellyfinUsername(userId)).toBe("Alice");
+
+    await app.request("/user/settings/jellyfin-profile", {
+      method: "PUT",
+      headers: jsonHeaders(),
+      body: JSON.stringify({ profileName: " " }),
+    });
+    expect(await getJellyfinUsername(userId)).toBeNull();
+  });
+
+  it("queues a manual sync only when server credentials and a profile are configured", async () => {
+    const app = makeAuthedApp();
+    const enqueue = spyOn(jobBackend, "enqueueAdhoc").mockResolvedValue(
+      undefined,
+    );
+
+    const unconfigured = await app.request("/user/settings/jellyfin-sync", {
+      method: "POST",
+    });
+    expect(unconfigured.status).toBe(409);
+
+    await setSetting("jellyfin_server_url", "http://jellyfin:8096");
+    await setSetting("jellyfin_api_key", "synthetic-jellyfin-key");
+    const savedProfile = await app.request("/user/settings/jellyfin-profile", {
+      method: "PUT",
+      headers: jsonHeaders(),
+      body: JSON.stringify({ profileName: "Alice" }),
+    });
+    expect(savedProfile.status).toBe(200);
+    expect(await savedProfile.json()).toEqual({
+      profileName: "Alice",
+      syncQueued: true,
+    });
+    expect(enqueue).toHaveBeenCalledWith("sync-jellyfin-favorites", {
+      userId,
+    });
+
+    const syncWithProfile = await app.request("/user/settings/jellyfin-sync", {
+      method: "POST",
+    });
+    expect(syncWithProfile.status).toBe(200);
+
+    await setJellyfinUsername(userId, null);
+    const missingProfile = await app.request("/user/settings/jellyfin-sync", {
+      method: "POST",
+    });
+    expect(missingProfile.status).toBe(409);
+
+    await setJellyfinUsername(userId, "Alice");
+    const queued = await app.request("/user/settings/jellyfin-sync", {
+      method: "POST",
+    });
+    expect(queued.status).toBe(200);
+    expect(await queued.json()).toEqual({ queued: true });
+    expect(enqueue).toHaveBeenCalledWith("sync-jellyfin-favorites", {
+      userId,
+    });
+    expect(enqueue).toHaveBeenCalledTimes(2);
+    enqueue.mockRestore();
+  });
+
+  it("rejects a profile name longer than 128 characters", async () => {
+    const app = makeAuthedApp();
+    const res = await app.request("/user/settings/jellyfin-profile", {
+      method: "PUT",
+      headers: jsonHeaders(),
+      body: JSON.stringify({ profileName: "x".repeat(129) }),
+    });
+    expect(res.status).toBe(400);
+  });
+});
 
 beforeEach(async () => {
   setupTestDb();

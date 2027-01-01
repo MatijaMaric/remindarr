@@ -310,6 +310,7 @@
     "showPassword": "Passwort anzeigen",
     "hidePassword": "Passwort verbergen",
     "passwordHint": "Mindestens 8 Zeichen",
+    "inviteRequired": "Die Registrierung ist nur mit einem gültigen Einladungslink möglich. Bitte ein bestehendes Mitglied um eine Einladung.",
     "creating": "Konto wird erstellt...",
     "signUp": "Registrieren",
     "alreadyHaveAccount": "Du hast schon ein Konto?",
@@ -715,6 +716,15 @@
       "integrations": "Integrationen",
       "admin": "Admin"
     },
+    "registration": {
+      "title": "Registrierung",
+      "subtitle": "Lege fest, wer auf dieser Instanz Konten erstellen darf.",
+      "loading": "Registrierungseinstellungen werden geladen...",
+      "loadError": "Registrierungseinstellungen konnten nicht geladen werden. Bitte neu laden.",
+      "inviteOnly": "Registrierung nur mit Einladung erlauben",
+      "inviteOnlyDescription": "Einladungslinks können einmal verwendet werden und laufen nach sieben Tagen ab. Bestehende Konten sind nicht betroffen.",
+      "saved": "Registrierungseinstellungen gespeichert."
+    },
     "subscriptions": {
       "title": "Meine Streamingdienste",
       "subtitle": "Wähle die Dienste aus, die du abonniert hast. Damit wird beim Stöbern der Anbieterfilter vorausgewählt, und nicht verfügbare Angebote werden auf Titelkarten abgeblendet.",
@@ -1052,6 +1062,21 @@
       "syncEpisodes": "Gesehene Episoden synchronisieren",
       "connectServer": "Verbinden",
       "connecting": "Wird verbunden..."
+    },
+    "jellyfin": {
+      "subtitle": "Favoriten werden minütlich geprüft und deiner Remindarr-Merkliste hinzugefügt. Entfernte Jellyfin-Favoriten bleiben hier erhalten; neue Filme erhalten Veröffentlichungserinnerungen.",
+      "serverConfigured": "Der gemeinsame Jellyfin-Server ist eingerichtet.",
+      "serverNotConfigured": "Zuerst muss ein Administrator den gemeinsamen Jellyfin-Server einrichten.",
+      "profileName": "Jellyfin-Profilname",
+      "profilePlaceholder": "Der in Jellyfin angezeigte Profilname",
+      "save": "Profil speichern",
+      "saving": "Wird gespeichert...",
+      "saved": "Jellyfin-Profil gespeichert.",
+      "saveError": "Jellyfin-Profil konnte nicht gespeichert werden.",
+      "syncNow": "Jetzt synchronisieren",
+      "syncing": "Wird eingereiht...",
+      "syncQueued": "Jellyfin-Synchronisierung wurde eingereiht.",
+      "syncError": "Jellyfin-Synchronisierung konnte nicht eingereiht werden."
     },
     "dataTransfer": {
       "subtitle": "Sichere deine gemerkten Titel und deinen Wiedergabeverlauf als JSON. Beim Import wird zusammengeführt, nie überschrieben.",

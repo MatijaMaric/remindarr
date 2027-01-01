@@ -18,6 +18,8 @@ import {
   getAdvisorySettings,
   setAdvisoryLevel,
   setAdvisoryAllowlisted,
+  getJellyfinUsername,
+  setJellyfinUsername,
 } from "../db/repository";
 import type { AppEnv } from "../types";
 import { ok, err } from "./response";
@@ -25,6 +27,8 @@ import { zValidator } from "../lib/validator";
 import { getRegionProviders } from "../tmdb/region-providers";
 import Sentry from "../sentry";
 import { logger } from "../logger";
+import { getJellyfinConnection } from "../jellyfin/config";
+import { enqueueAdhoc } from "../jobs/backend";
 
 const log = logger.child({ module: "user-settings" });
 
@@ -131,6 +135,52 @@ function parseLayout(raw: string | null): HomepageSection[] {
 }
 
 const app = new Hono<AppEnv>();
+
+const updateJellyfinProfileSchema = z.object({
+  profileName: z.string().trim().max(128),
+});
+
+app.get("/jellyfin-profile", async (c) => {
+  const user = c.get("user")!;
+  const [profileName, connection] = await Promise.all([
+    getJellyfinUsername(user.id),
+    getJellyfinConnection(),
+  ]);
+  return ok(c, {
+    profileName: profileName ?? "",
+    serverConfigured: Boolean(connection),
+  });
+});
+
+app.put(
+  "/jellyfin-profile",
+  zValidator("json", updateJellyfinProfileSchema),
+  async (c) => {
+    const user = c.get("user")!;
+    const { profileName } = c.req.valid("json");
+    await setJellyfinUsername(user.id, profileName || null);
+    const serverConfigured = Boolean(await getJellyfinConnection());
+    if (profileName && serverConfigured) {
+      await enqueueAdhoc("sync-jellyfin-favorites", { userId: user.id });
+    }
+    return ok(c, {
+      profileName,
+      syncQueued: Boolean(profileName && serverConfigured),
+    });
+  },
+);
+
+app.post("/jellyfin-sync", async (c) => {
+  const user = c.get("user")!;
+  if (!(await getJellyfinConnection())) {
+    return err(c, "Jellyfin is not configured by an administrator", 409);
+  }
+  if (!(await getJellyfinUsername(user.id))) {
+    return err(c, "Save your Jellyfin profile name before syncing", 409);
+  }
+  await enqueueAdhoc("sync-jellyfin-favorites", { userId: user.id });
+  return ok(c, { queued: true });
+});
 
 app.get("/homepage-layout", async (c) => {
   const user = c.get("user")!;

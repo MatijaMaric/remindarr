@@ -86,6 +86,24 @@ export async function trackTitle(
   });
 }
 
+export async function trackTitleFromIntegration(
+  titleId: string,
+  userId: string,
+  remindOnRelease = false,
+) {
+  return traceDbQuery("trackTitleFromIntegration", async () => {
+    await getDb()
+      .insert(tracked)
+      .values({
+        titleId,
+        userId,
+        remindOnRelease: remindOnRelease ? 1 : 0,
+      })
+      .onConflictDoNothing()
+      .run();
+  });
+}
+
 export async function untrackTitle(titleId: string, userId: string) {
   return traceDbQuery("untrackTitle", async () => {
     const db = getDb();

@@ -41,6 +41,15 @@ beforeEach(() => {
     spyOn(api, "getWatchlistShareToken").mockResolvedValue({
       token: null,
     } as any),
+    spyOn(api, "getJellyfinProfile").mockResolvedValue({
+      profileName: "",
+      serverConfigured: true,
+    }),
+    spyOn(api, "updateJellyfinProfile").mockResolvedValue({
+      profileName: "Alice",
+      syncQueued: true,
+    }),
+    spyOn(api, "triggerJellyfinSync").mockResolvedValue({ queued: true }),
   ];
 });
 
@@ -79,6 +88,26 @@ describe("IntegrationsTab", () => {
       // "Watchlist" is the translated text for profile.watchlist
       expect(screen.getByText("Watchlist")).toBeDefined();
     });
+  });
+
+  it("saves the selected Jellyfin profile and can queue a favorites sync", async () => {
+    const update = api.updateJellyfinProfile;
+    const sync = api.triggerJellyfinSync;
+    const client = newTestClient();
+    render(<IntegrationsTab />, { wrapper: wrapper(client) });
+
+    fireEvent.change(
+      await screen.findByRole("textbox", { name: "Jellyfin profile name" }),
+      { target: { value: "Alice" } },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save profile" }));
+    await waitFor(() => expect(update).toHaveBeenCalledWith("Alice"));
+
+    fireEvent.click(screen.getByRole("button", { name: "Sync now" }));
+    await waitFor(() => expect(sync).toHaveBeenCalledTimes(1));
+    expect(
+      await screen.findByText("Jellyfin favorites sync queued."),
+    ).toBeDefined();
   });
 });
 
