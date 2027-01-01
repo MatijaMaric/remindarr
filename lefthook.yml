@@ -3,7 +3,7 @@ pre-commit:
   commands:
     format:
       glob: "*.{ts,tsx,js,jsx,mjs,cjs,json,css,md,yml,yaml}"
-      run: bunx prettier --write {staged_files}
+      run: ./node_modules/.bin/prettier --write {staged_files}
       stage_fixed: true
 
 pre-push:
