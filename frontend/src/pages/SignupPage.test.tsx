@@ -72,11 +72,14 @@ function LoginProbe() {
   return <div data-testid="login-from">{state?.from}</div>;
 }
 
-function renderAt(entry: { pathname: string; state?: unknown }) {
+function renderAt(
+  entry: { pathname: string; state?: unknown },
+  auth: Record<string, unknown> = {},
+) {
   arrivals = 0;
   return render(
     <MemoryRouter initialEntries={[entry]}>
-      <AuthState auth={{}}>
+      <AuthState auth={auth}>
         <Routes>
           <Route path="/signup" element={<SignupPage />} />
           <Route path="/login" element={<LoginProbe />} />
@@ -102,6 +105,29 @@ function fillAndSubmit() {
 }
 
 describe("SignupPage", () => {
+  it("waits for provider discovery without rendering a form", () => {
+    renderAt({ pathname: "/signup" }, { providers: null });
+    expect(screen.getByRole("status")).toBeDefined();
+    expect(document.querySelector("form, input")).toBeNull();
+  });
+
+  it("returns direct signup visits to login with the invitation intact in exclusive mode", async () => {
+    renderAt(
+      { pathname: "/signup", state: { from: "/invite?code=abc123" } },
+      {
+        providers: {
+          local: false,
+          passkey: false,
+          oidc: { name: "Pocket ID", providerId: "pocketid" },
+        },
+      },
+    );
+    expect(document.querySelector("form, input")).toBeNull();
+    expect((await screen.findByTestId("login-from")).textContent).toBe(
+      "/invite?code=abc123",
+    );
+  });
+
   it("states the username and password rules in the browser", () => {
     renderAt({ pathname: "/signup" });
     const username = screen.getByLabelText(/username/i) as HTMLInputElement;

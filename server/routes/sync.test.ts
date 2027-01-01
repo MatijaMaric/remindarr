@@ -8,6 +8,7 @@ import {
   spyOn,
 } from "bun:test";
 import { Hono } from "hono";
+import { CONFIG } from "../config";
 import { setupTestDb, teardownTestDb } from "../test-utils/setup";
 import { makeParsedTitle } from "../test-utils/fixtures";
 import {
@@ -47,9 +48,11 @@ let app: Hono<AppEnv>;
 let authedApp: Hono<AppEnv>;
 let adminToken: string;
 let spies: ReturnType<typeof spyOn>[] = [];
+const originalApiKey = CONFIG.TMDB_API_KEY;
 
 beforeEach(async () => {
   setupTestDb();
+  CONFIG.TMDB_API_KEY = "test-key";
 
   const adminId = await createUser(
     "adminuser",
@@ -91,6 +94,7 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+  CONFIG.TMDB_API_KEY = originalApiKey;
   for (const spy of spies) spy.mockRestore();
   spies = [];
 });
@@ -104,6 +108,18 @@ function adminHeaders() {
 }
 
 describe("POST /sync", () => {
+  it("explains how to enable sync without making an unconfigured API call", async () => {
+    CONFIG.TMDB_API_KEY = "";
+    const res = await authedApp.request("/sync", {
+      method: "POST",
+      headers: { ...adminHeaders(), "Content-Type": "application/json" },
+      body: "{}",
+    });
+    expect(res.status).toBe(503);
+    expect((await res.json()).error).toContain("TMDB_API_KEY");
+    expect(syncTitles.fetchNewReleases).not.toHaveBeenCalled();
+  });
+
   it("returns 401 when unauthenticated", async () => {
     const res = await app.request("/sync", {
       method: "POST",

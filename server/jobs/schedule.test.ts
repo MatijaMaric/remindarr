@@ -1,12 +1,7 @@
 import { describe, it, expect, beforeEach, afterAll } from "bun:test";
 import { setupTestDb, teardownTestDb } from "../test-utils/setup";
 import { createUser, createNotifier } from "../db/repository";
-import {
-  setScheduleCallback,
-  refreshNotificationSchedule,
-  computeNotificationCron,
-  convertToLocalTime,
-} from "./schedule";
+import { setScheduleCallback, refreshNotificationSchedule } from "./schedule";
 
 let userId: string;
 
@@ -16,12 +11,13 @@ beforeEach(async () => {
 });
 
 afterAll(() => {
+  setScheduleCallback(null);
   teardownTestDb();
 });
 
 describe("setScheduleCallback", () => {
   it("refreshNotificationSchedule is a no-op when no callback is set", async () => {
-    setScheduleCallback(null as any);
+    setScheduleCallback(null);
     await createNotifier(
       userId,
       "discord",

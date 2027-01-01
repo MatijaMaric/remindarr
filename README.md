@@ -1,25 +1,61 @@
 # Remindarr
 
-A self-hosted app for tracking streaming media releases. Browse, search, and get notified when movies and TV shows land on your streaming services.
+Track movies and TV shows, see where they stream, and get notified when something on your watchlist becomes available. One self-hosted container serves the app, stores data in SQLite, and runs its own background jobs. Local accounts work out of the box.
+
+**Restoring an existing installation?** Follow the [restore guide](docs/restore.md) before the first start. The importer requires an unused destination and never overwrites an existing library.
+
+## Quick start
+
+For a fresh installation, run these commands in the repository root with Docker and Compose 2.24.0 or later. This version supports the [optional `.env` file](https://docs.docker.com/compose/how-tos/environment-variables/set-environment-variables/#additional-information). The first build downloads dependencies.
+
+```sh
+docker compose up -d --build --wait
+docker compose exec remindarr cat /app/data/admin-password.txt
+```
+
+Open [localhost:3000](http://localhost:3000) and sign in as **admin**. Change the password and remove the bootstrap file after verifying the new password. A restored instance keeps its existing users and does not create that file.
+
+The default port is bound to the local machine. The named volume at `/app/data` holds the database, its WAL and the generated `auth-secret`. Keep that volume on a local disk, run one instance per database, and keep a separate backup. `docker compose down` retains the volume. Adding `-v` deletes it.
+
+- **Existing catalog**. Browse, search and track saved titles, view history and use local statistics without a TMDB key. Popular falls back to recent releases. Live discovery, new metadata, people search and synchronization need a [TMDB key](https://www.themoviedb.org/settings/api). A fresh catalog starts empty.
+- **Configuration**. Copy [.env.example](.env.example) to `.env`, set only the values you need and run `docker compose up -d --wait` again. See the [configuration reference](docs/configuration.md) for all settings. Use `REMINDARR_PORT` to change the host port.
+- **Homelab**. The optional [Traefik and Pocket ID guide](docs/homelab.md) covers LAN routing, account linking and Pocket ID-only sign-in with `OIDC_ONLY=true`. You can also use any reverse proxy or run just the base Compose service.
+- **Recovery**. See [scheduled SQLite backups](docs/backups.md) and [verified restore](docs/restore.md). Keep jobs paused with `ENABLE_BACKGROUND_JOBS=false` while checking migrated data.
 
 ![Remindarr browse page](docs/screenshot.png)
 
+## Deploy
+
+Use the same Compose project name and data volume when upgrading. Back up the database, configuration and authentication secret first. Build the new image, run `docker compose up -d --wait` and check `docker compose ps` and `docker compose logs --tail 50 remindarr`. The app migrates the database before accepting requests. To roll back a schema change, restore the previous snapshot into a fresh volume and use its matching image.
+
+For a host without internet access, build on a connected machine with the same CPU architecture and save the image.
+
+```sh
+docker compose build remindarr
+docker image save -o remindarr-local.tar remindarr:local
+```
+
+Transfer the archive, [docker-compose.yml](docker-compose.yml), and any overlay you use. Keep the environment file and data private. On the destination, load the image. For an existing library, complete the restore before running the last command.
+
+```sh
+docker image load -i remindarr-local.tar
+docker compose up -d --no-build --pull never --wait
+```
+
 ## Streaming region
 
-Streaming availability and service lists use the instance's `TMDB_COUNTRY` (a two-letter country code, for example `US`). An administrator changes it in the server environment or Cloudflare Worker variables and restarts/redeploys the app. Run a title sync to refresh stored availability after changing the region. Provider lists may remain cached for up to 24 hours.
-
-Your profile country is biographical; it does not change streaming availability. Per-user travel regions are not currently supported. Settings → Subscriptions, Browse, and title availability show the effective instance region.
+Streaming services and offers use the instance's `TMDB_COUNTRY`, a two-letter code such as `HR` or `US`. Changing it requires recreating the service and running a title sync. Provider lists may stay cached for 24 hours. The country on your profile is biographical.
 
 ## Features
 
-- **Browse and discovery** — Movies, shows and people; provider, genre and language filters, recommendations and Reels.
+- **Browse and discovery** — Movies, shows and people with provider, genre and language filters, recommendations and Reels.
 - **Library** — Tracking, title status, tags, owned copies, watched episodes, watch history and ratings.
 - **Calendar and stats** — Release calendar, calendar subscription feeds, viewing statistics, achievements and yearly Wrapped reviews. Watchlist links and year-specific review links can be revoked separately.
-- **Social** — Follow people and other users, recommend titles, and control profile/activity visibility. Private profiles hide pinned favorites and named ratings; friends-only means mutual following. Anonymous rating totals remain public.
-- **Notifications** — Discord, Telegram, ntfy, Gotify, webhooks, browser push and [Apprise](docs/configuration.md#apprise) (email, Matrix, Slack, Pushover and 100+ more), with timezone, schedule, digest and streaming-alert settings. Delivery requires a working destination; test it explicitly.
+- **Social** — Follow people and other users, recommend titles, and control profile/activity visibility. Private profiles hide pinned favorites and named ratings. Friends-only means mutual following. Anonymous rating totals remain public.
+- **Notifications** — Discord, Telegram, ntfy, Gotify, webhooks, browser push and [Apprise](docs/configuration.md#apprise) (email, Matrix, Slack, Pushover and 100+ more), with timezone, schedule, digest and streaming-alert settings. Test delivery at the destination.
 - **Integrations and data** — Plex connection/sync, JSON watchlist export/import and CSV imports. A watchlist export is not a full instance backup.
 - **Authentication** — Local accounts, configurable OIDC and passkeys. External IdP/device combinations still require deployment validation ([#1173](https://github.com/MatijaMaric/remindarr/issues/1173)).
-- **PWA** — Installable app. Durable offline mutations and offline reload coverage remain tracked in [#1186](https://github.com/MatijaMaric/remindarr/issues/1186) and [#1187](https://github.com/MatijaMaric/remindarr/issues/1187).
+- **PWA** — Installable app with account-scoped cached pages and a durable offline queue for tracking and untracking titles. Episode updates need a connection.
 
 ## First successful setup
 
@@ -31,161 +67,30 @@ Your profile country is biographical; it does not change streaming availability.
 
 The guide can be skipped and resumed on Home. It never sends a notification automatically.
 
-## Quick Start
-
-The easiest way to run Remindarr is with Docker. A Cloudflare Workers deploy is also supported — see [Deploy](#deploy) below.
-
-**1. Get a TMDB API key** at [themoviedb.org](https://www.themoviedb.org/settings/api) (free).
-
-**2. Create a `docker-compose.yml`:**
-
-```yaml
-services:
-  remindarr:
-    image: ghcr.io/matijamaric/remindarr:latest
-    ports:
-      - "3000:3000"
-    volumes:
-      - remindarr-data:/app/data
-    environment:
-      - DB_PATH=/app/data/remindarr.db
-      - TMDB_API_KEY=your_tmdb_api_key
-      - BASE_URL=http://localhost:3000
-      - BETTER_AUTH_SECRET=change_this_to_a_random_secret
-
-volumes:
-  remindarr-data:
-```
-
-**3. Start it:**
-
-```bash
-docker compose up -d
-```
-
-The app is available at `http://localhost:3000`.
-
-## Deploy
-
-### Docker (recommended for self-hosted)
-
-The `ghcr.io/matijamaric/remindarr:latest` image is a multi-stage build with a non-root user, a healthcheck against `/api/health`, and a `/app/data` volume for the SQLite database. Use the `docker-compose.yml` snippet above or run it directly:
-
-```bash
-docker run -d \
-  -p 3000:3000 \
-  -v remindarr-data:/app/data \
-  -e DB_PATH=/app/data/remindarr.db \
-  -e TMDB_API_KEY=... \
-  -e BASE_URL=https://remindarr.example.com \
-  -e BETTER_AUTH_SECRET=... \
-  ghcr.io/matijamaric/remindarr:latest
-```
-
-For notifications, OIDC, backups, and every other variable see [`docs/configuration.md`](docs/configuration.md) or the committed [`.env.example`](.env.example) template.
-
-### Reverse proxy + `X-Forwarded-For`
-
-Bun rate limits use the network peer by default. If a reverse proxy forwards client addresses, set `TRUSTED_PROXIES` to its exact comma-separated IP addresses (for example `127.0.0.1,::1`). Only those peers may supply `X-Forwarded-For`; the chain is read from right to left until the first untrusted address. The proxy must append the actual client address or overwrite the header. Do not list public clients as trusted proxies. Workers use Cloudflare's `CF-Connecting-IP`.
-
-Both global and authentication limits return a retryable HTTP 503 if their counter store fails. Workers use atomic D1 counters; KV is not used for enforcement. Apply database migrations before deploying this change.
-
-### Cloudflare Workers
-
-Remindarr ships with a [`wrangler.toml`](wrangler.toml) and a [`server/worker.ts`](server/worker.ts) entry point so the same code deploys to Workers + D1 + KV.
-
-```bash
-# Create D1 database + KV namespace (one-time)
-wrangler d1 create remindarr
-wrangler kv:namespace create CACHE_KV
-
-# Apply migrations
-bun run db:migrate:cf
-
-# Set secrets
-wrangler secret put TMDB_API_KEY
-wrangler secret put BETTER_AUTH_SECRET
-# ...and OIDC_CLIENT_SECRET / SENTRY_DSN / VAPID_* as needed
-
-# Deploy
-bun run deploy:cf
-```
-
-Runtime capabilities in the current source (external-service delivery is deployment-dependent):
-
-| Capability                                               | Bun / Docker                              | Cloudflare Workers                                                                                |
-| -------------------------------------------------------- | ----------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| Catalogue, library, social, stats, scoped sharing        | SQLite                                    | D1                                                                                                |
-| Scheduled title/episode/trending sync                    | Local cron queue                          | D1 or Durable Object queue, five-minute recovery tick                                             |
-| Daily/weekly reminders, streaming arrivals/departures    | Supported                                 | Supported; scheduled dispatch granularity is five minutes                                         |
-| Cache                                                    | Memory or configured backend              | KV when bound, otherwise isolate memory                                                           |
-| Rate limits                                              | In-process token buckets, per Bun process | Atomic D1 fixed-window counters                                                                   |
-| Plex background sync                                     | Registered scheduled jobs                 | No periodic Plex job in the Workers cron catalogue; do not assume Bun parity                      |
-| Database file backups / maintenance                      | Local backup and maintenance jobs         | Bun maintenance endpoints unavailable; use D1 backup/export tooling                               |
-| External auth and notification delivery                  | Test your configured integrations         | Test your configured integrations ([#1173](https://github.com/MatijaMaric/remindarr/issues/1173)) |
-| Device safe areas, text scaling, cross-browser workflows | Validation remains open                   | Validation remains open ([#1172](https://github.com/MatijaMaric/remindarr/issues/1172))           |
-
-Existing watchlist tokens continue to open only the current watchlist. Old Wrapped links that reused those tokens no longer work: create a new link from the selected year's Wrapped page. Revoking one year's review does not revoke other years or your watchlist.
-
-## Configuration
-
-| Variable             | Required                       | Description                                                |
-| -------------------- | ------------------------------ | ---------------------------------------------------------- |
-| `TMDB_API_KEY`       | Yes                            | TMDB API key                                               |
-| `BASE_URL`           | Yes                            | Full URL of the app (e.g. `https://remindarr.example.com`) |
-| `BETTER_AUTH_SECRET` | Yes                            | Random secret for signing sessions                         |
-| `TMDB_COUNTRY`       | No (default: `HR`)             | Country code for streaming availability (`US`, `GB`, etc.) |
-| `TMDB_LANGUAGE`      | No (default: `en`)             | Language for titles                                        |
-| `DB_PATH`            | No (default: `./remindarr.db`) | SQLite database path                                       |
-
-For OIDC, Web Push, notifications, caching, and all other options see [docs/configuration.md](docs/configuration.md).
-
 ## Development
 
-```bash
+Use Bun 1.4.2 and a Rust toolchain with Cargo, rustfmt and Clippy. The image builds with Rust 1.95 and includes its own SQLite library. Source builds also need a C compiler and linker for bundled SQLite.
+
+```sh
 bun install --frozen-lockfile
-
-bun run dev        # Start server + frontend concurrently
-bun run check      # Type check + lint + tests (run before committing)
+bun run dev
 ```
 
-Requires [Bun](https://bun.sh) 1.4.2 (see `packageManager`). Both workspaces pin TypeScript 6.0.3. `bun run check:toolchain` checks the installed root and frontend compiler before validation; `bun run typecheck --noEmit` invokes the local compiler without downloading a different version.
+The Vite development server proxies the API to Bun. The server builds the native engine first. For a production-style source run, use `bun run build` then `bun run start`. Preserve the same working directory or specify an absolute `DB_PATH`. Rebuild Rust with `bun run native:build` after changing the engine. Stop the local server first on platforms that lock running executables.
 
-For stale dependencies, remove **only** the repository's root `node_modules` and `frontend/node_modules` directories, then run `bun install --frozen-lockfile` from the root. The root `bun.lock` is authoritative for this workspace. Do not alter valid TypeScript configuration to accommodate an accidentally installed compiler major version.
+### Verification
 
-### Storybook
+| Command                  | What it checks                                                                                     |
+| ------------------------ | -------------------------------------------------------------------------------------------------- |
+| `bun run check:fast`     | Toolchain, formatting, types and lint                                                              |
+| `bun run check`          | Fast checks, Rust, scripts, server, frontend, evaluations, build and bundle budgets                |
+| `bun run factory`        | Full checks plus an isolated Docker install, restart and restore with synthetic users              |
+| `bun run test:e2e:core`  | Production UI, account isolation, offline behavior and a 500-title watchlist across three browsers |
+| `bun run benchmark:sync` | Timed synthetic writes, counts and a deterministic data comparison                                 |
+| `bun run storybook`      | Interactive component development                                                                  |
 
-Run these commands from the repository root:
-
-```bash
-bun run storybook        # Component explorer at http://localhost:6006
-bun run test-storybook   # Chromium render and interaction tests
-bun run build-storybook  # Static site in frontend/storybook-static
-```
-
-For a fresh checkout, install the test browser once with
-`cd frontend && bunx playwright install chromium`.
-
-Stories are colocated with components as `*.stories.tsx` and tagged
-`ai-generated` for review. The shared preview loads the app's styles,
-translations, router, authentication, and query providers, with MSW serving
-local fixture data. The app server is not needed. Storybook's Vite config
-excludes the production service worker and API proxy. Existing unit tests
-continue to use Bun; Vitest runs only the Storybook project.
-
-```bash
-# Run Lighthouse CI locally (audits perf/a11y/BP/SEO across 5 pages)
-TMDB_API_KEY=<your-key> bun run lighthouse:ci
-```
-
-See [`docs/lighthouse-ci.md`](docs/lighthouse-ci.md) for thresholds, CI setup, and the warn→block phasing plan.
+Install the browser engines once with `bunx playwright install chromium firefox webkit`. Use the [software factory guide](docs/software-factory.md) to divide work among agents and verify the combined result. [AGENTS.md](AGENTS.md) maps the repository and its checks.
 
 ## Stack
 
-- **Runtime**: Bun + SQLite
-- **Server**: Hono, TypeScript strict mode
-- **Frontend**: React 19, Vite, Tailwind CSS 4, shadcn/ui
-- **Database**: SQLite via Drizzle ORM
-- **Auth**: better-auth (local, OIDC, passkeys)
-
-[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/Y8Y61YL4CM)
+React, Vite and Tailwind render the browser app. Bun runs the Hono API, Better Auth, SQLite migrations, background queue and integrations. A persistent Rust engine handles catalog queries, batch writes, statistics, CSV processing and snapshots. See the [runtime decision](docs/adr/0001-local-runtime.md) for the process boundary and deployment constraints.

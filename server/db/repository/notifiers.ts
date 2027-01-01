@@ -2,6 +2,7 @@ import { eq, and, sql, asc, inArray } from "drizzle-orm";
 import { getDb } from "../schema";
 import { notifiers } from "../schema";
 import { logger } from "../../logger";
+import { sqliteIds } from "./sqlite";
 import { traceDbQuery } from "../../tracing";
 import { getCurrentTimeInTimezone } from "../../jobs/time-utils";
 
@@ -466,10 +467,6 @@ export async function getStreamingAlertNotifiersForUser(userId: string) {
   });
 }
 
-// D1 caps bound parameters per statement at 100.
-// Chunk at 50 IDs to stay safely under the cap.
-const STREAMING_NOTIFIERS_CHUNK_SIZE = 50;
-
 /**
  * Bulk variant of getStreamingAlertNotifiersForUser for many users at once.
  * Returns a Map from userId to that user's enabled streaming-alert notifiers;
@@ -504,34 +501,31 @@ export async function getStreamingAlertNotifiersForUsers(
     if (userIds.length === 0) return result;
 
     const db = getDb();
-    for (let i = 0; i < userIds.length; i += STREAMING_NOTIFIERS_CHUNK_SIZE) {
-      const chunk = userIds.slice(i, i + STREAMING_NOTIFIERS_CHUNK_SIZE);
-      const rows = await db
-        .select({
-          id: notifiers.id,
-          user_id: notifiers.userId,
-          provider: notifiers.provider,
-          config: notifiers.config,
-        })
-        .from(notifiers)
-        .where(
-          and(
-            inArray(notifiers.userId, chunk),
-            eq(notifiers.enabled, 1),
-            eq(notifiers.streamingAlertsEnabled, 1),
-          ),
-        )
-        .all();
-      for (const row of rows) {
-        let config: Record<string, string>;
-        try {
-          config = JSON.parse(row.config);
-        } catch {
-          log.warn("Failed to parse notifier config", { id: row.id });
-          config = {};
-        }
-        result.get(row.user_id)?.push({ ...row, config });
+    const rows = await db
+      .select({
+        id: notifiers.id,
+        user_id: notifiers.userId,
+        provider: notifiers.provider,
+        config: notifiers.config,
+      })
+      .from(notifiers)
+      .where(
+        and(
+          inArray(notifiers.userId, sqliteIds(userIds)),
+          eq(notifiers.enabled, 1),
+          eq(notifiers.streamingAlertsEnabled, 1),
+        ),
+      )
+      .all();
+    for (const row of rows) {
+      let config: Record<string, string>;
+      try {
+        config = JSON.parse(row.config);
+      } catch {
+        log.warn("Failed to parse notifier config", { id: row.id });
+        config = {};
       }
+      result.get(row.user_id)?.push({ ...row, config });
     }
     return result;
   });

@@ -13,13 +13,9 @@ You triage Sentry issues for remindarr. Your output is a complete diagnosis: iss
 - If asked for "latest": call `mcp__plugin_sentry_sentry__search_issues` with `is:unresolved sort:date` and take the first result
 - Optionally run `mcp__plugin_sentry_sentry__analyze_issue_with_seer` for AI-assisted root cause
 
-**Step 2 — Identify deployment context**
-Remindarr has two runtimes with different entrypoints:
+**Step 2 — Identify the failing component**
 
-- **Bun server**: `server/index.ts` → `server/instrument.ts` (Sentry init), CONFIG from env, WAL SQLite
-- **Cloudflare Workers**: `server/worker.ts` → `server/sentry.ts`, CONFIG patched via `patchConfig()` from CF env bindings
-
-Stack frame paths resolve via sourcemaps uploaded during `bun run sentry:release:new` + `sentry:release:upload-maps`. If frames show CF worker paths, focus on `worker.ts` and platform code.
+Trace Bun frames from `server/index.ts` (Sentry initialization in `server/instrument.ts`). For SQLite errors, follow IPC through `server/native.ts` into `native/src/`. Identify whether a read thread or the writer failed.
 
 **Step 3 — Map frames to source**
 
@@ -40,7 +36,7 @@ Before patching: add a test that reproduces the error condition. The test should
 ```
 ## Issue: <title>
 **Sentry ID**: <id>
-**Environment**: Bun / Cloudflare Workers
+**Environment**: Self-hosted Docker (Bun, Rust, SQLite)
 **Root cause**: <one paragraph>
 
 ## Regression test

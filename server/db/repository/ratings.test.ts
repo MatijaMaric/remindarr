@@ -13,7 +13,6 @@ import {
   unrateTitle,
   getUserRating,
   getUserRatingsForTitles,
-  USER_RATINGS_TITLEIDS_CHUNK_SIZE,
   getTitleRatings,
   getFriendsRatings,
   rateEpisode,
@@ -138,12 +137,14 @@ describe("getUserRatingsForTitles", () => {
     expect([...map.entries()]).toEqual([["movie-1", "LOVE"]]);
   });
 
-  it("keeps each chunk within D1's 100 bound-parameter limit", () => {
-    // ids per chunk + the userId parameter
-    expect(USER_RATINGS_TITLEIDS_CHUNK_SIZE + 1).toBeLessThanOrEqual(100);
+  it("binds arbitrarily many requested IDs in one SQLite query", async () => {
+    await rateTitle(userA, "movie-2", "LOVE");
+    const ids = Array.from({ length: 35_000 }, (_, i) => `unknown-${i}`);
+    const matches = await getUserRatingsForTitles(userA, [...ids, "movie-2"]);
+    expect([...matches.entries()]).toEqual([["movie-2", "LOVE"]]);
   });
 
-  it("handles more ids than one chunk", async () => {
+  it("returns all ratings across a large library", async () => {
     const ids = Array.from({ length: 250 }, (_, i) => `bulk-${i}`);
     await upsertTitles(ids.map((id) => makeParsedTitle({ id, title: id })));
     await rateTitle(userA, "bulk-0", "LIKE");

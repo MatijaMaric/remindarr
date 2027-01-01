@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { useTranslation } from "react-i18next";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -68,7 +68,13 @@ function countryName(code: string, fallback: string, lang: string): string {
   }
 }
 
-function ProfileEditForm({ profile }: { profile: api.MyProfile }) {
+function ProfileEditForm({
+  profile,
+  provider,
+}: {
+  profile: api.MyProfile;
+  provider: string;
+}) {
   const { user } = useAuth();
   const { t, i18n } = useTranslation();
   const [displayName, setDisplayName] = useState(profile.display_name ?? "");
@@ -99,7 +105,7 @@ function ProfileEditForm({ profile }: { profile: api.MyProfile }) {
         data-testid="account-identity"
         className="mb-4 text-xs text-muted-foreground font-mono"
       >
-        @{user?.username} · {user?.auth_provider ?? "local"} ·{" "}
+        @{user?.username} · {provider} ·{" "}
         {user?.is_admin ? t("profile.admin") : t("profile.user")}
       </p>
       <form onSubmit={handleSave} className="space-y-3.5 max-w-[640px]">
@@ -151,7 +157,7 @@ function ProfileEditForm({ profile }: { profile: api.MyProfile }) {
   );
 }
 
-function ProfileEditSection() {
+function ProfileEditSection({ provider }: { provider: string }) {
   const { data, isLoading } = useQuery({
     queryKey: ["my-profile"],
     queryFn: ({ signal }) => api.getMyProfile(signal),
@@ -160,7 +166,7 @@ function ProfileEditSection() {
   if (isLoading) return null;
   if (!data) return null;
 
-  return <ProfileEditForm profile={data} />;
+  return <ProfileEditForm profile={data} provider={provider} />;
 }
 
 function passwordStrength(pw: string): number {
@@ -177,7 +183,6 @@ function passwordStrength(pw: string): number {
 const VISIBILITY_OPTIONS = ["public", "friends_only", "private"] as const;
 
 function UserSection() {
-  const { user } = useAuth();
   const { t } = useTranslation();
 
   const [currentPassword, setCurrentPassword] = useState("");
@@ -215,67 +220,111 @@ function UserSection() {
           : "";
 
   return (
-    <>
-      {user && user.auth_provider === "local" && (
-        <SCard
-          title={t("profile.changePassword")}
-          subtitle={t("settings.account.passwordSubtitle")}
-        >
-          <form onSubmit={handleChangePassword} className="space-y-3.5">
-            {passwordMsg && <SMessage kind="success">{passwordMsg}</SMessage>}
-            {passwordErr && <SMessage kind="error">{passwordErr}</SMessage>}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 max-w-[640px]">
-              <SFormRow label={t("profile.currentPassword")}>
-                <SInput
-                  type="password"
-                  value={currentPassword}
-                  onChange={setCurrentPassword}
-                  autoComplete="current-password"
-                  required
-                />
-              </SFormRow>
-              <SFormRow
-                label={t("profile.newPassword")}
-                hint={
-                  strengthLabel ? (
-                    <span>
-                      {t("settings.account.strengthLabel", {
-                        strength: strengthLabel,
-                      })}
-                    </span>
-                  ) : undefined
-                }
-              >
-                <SInput
-                  type="password"
-                  value={newPassword}
-                  onChange={setNewPassword}
-                  autoComplete="new-password"
-                  minLength={6}
-                  required
-                />
-              </SFormRow>
-            </div>
-            <div className="flex gap-1 max-w-[300px]">
-              {[0, 1, 2, 3, 4].map((i) => (
-                <div
-                  key={i}
-                  className={cn(
-                    "flex-1 h-[4px] rounded-sm",
-                    i < strength ? "bg-primary" : "bg-muted-hover",
-                  )}
-                />
-              ))}
-            </div>
-            <div>
-              <SButton type="submit" disabled={loading}>
-                {loading ? t("profile.changing") : t("profile.changePassword")}
-              </SButton>
-            </div>
-          </form>
-        </SCard>
+    <SCard
+      title={t("profile.changePassword")}
+      subtitle={t("settings.account.passwordSubtitle")}
+    >
+      <form onSubmit={handleChangePassword} className="space-y-3.5">
+        {passwordMsg && <SMessage kind="success">{passwordMsg}</SMessage>}
+        {passwordErr && <SMessage kind="error">{passwordErr}</SMessage>}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 max-w-[640px]">
+          <SFormRow label={t("profile.currentPassword")}>
+            <SInput
+              type="password"
+              value={currentPassword}
+              onChange={setCurrentPassword}
+              autoComplete="current-password"
+              required
+            />
+          </SFormRow>
+          <SFormRow
+            label={t("profile.newPassword")}
+            hint={
+              strengthLabel ? (
+                <span>
+                  {t("settings.account.strengthLabel", {
+                    strength: strengthLabel,
+                  })}
+                </span>
+              ) : undefined
+            }
+          >
+            <SInput
+              type="password"
+              value={newPassword}
+              onChange={setNewPassword}
+              autoComplete="new-password"
+              minLength={6}
+              required
+            />
+          </SFormRow>
+        </div>
+        <div className="flex gap-1 max-w-[300px]">
+          {[0, 1, 2, 3, 4].map((i) => (
+            <div
+              key={i}
+              className={cn(
+                "flex-1 h-[4px] rounded-sm",
+                i < strength ? "bg-primary" : "bg-muted-hover",
+              )}
+            />
+          ))}
+        </div>
+        <div>
+          <SButton type="submit" disabled={loading}>
+            {loading ? t("profile.changing") : t("profile.changePassword")}
+          </SButton>
+        </div>
+      </form>
+    </SCard>
+  );
+}
+
+function OidcLinkSection({
+  provider,
+  linked,
+  loadFailed,
+}: {
+  provider: { name: string; providerId: string };
+  linked: boolean;
+  loadFailed: boolean;
+}) {
+  const { t } = useTranslation();
+  const [params] = useSearchParams();
+  const link = useMutation({
+    mutationFn: async () => {
+      const { error } = await authClient.linkSocial({
+        provider: provider.providerId,
+        callbackURL: "/settings?tab=account",
+        errorCallbackURL: "/settings?tab=account&linkError=1",
+      });
+      if (error) throw new Error("Could not link provider");
+    },
+  });
+  return (
+    <SCard
+      title={provider.name}
+      subtitle={!linked && t("settings.account.oidcHint")}
+    >
+      {linked ? (
+        <SMessage kind="success">{t("settings.account.oidcLinked")}</SMessage>
+      ) : loadFailed ? (
+        <SMessage kind="error">
+          {t("settings.account.oidcUnavailable")}
+        </SMessage>
+      ) : (
+        <div className="space-y-3">
+          {(link.isError || params.has("linkError")) && (
+            <SMessage kind="error">{t("settings.account.oidcError")}</SMessage>
+          )}
+          <SButton disabled={link.isPending} onClick={() => link.mutate()}>
+            {link.isPending
+              ? t("common.loading")
+              : t("settings.account.oidcLink")}
+          </SButton>
+        </div>
       )}
-    </>
+    </SCard>
   );
 }
 
@@ -868,7 +917,7 @@ function SocialSection() {
   );
 }
 
-function AccountDataSection() {
+function AccountDataSection({ hasPassword }: { hasPassword: boolean }) {
   const { user, logout } = useAuth();
   const { t } = useTranslation();
   const exporting = useAsyncError();
@@ -876,7 +925,6 @@ function AccountDataSection() {
   const [showDelete, setShowDelete] = useState(false);
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
-  const hasPassword = user?.auth_provider === "local";
 
   async function handleDelete(e: React.FormEvent) {
     e.preventDefault();
@@ -968,15 +1016,50 @@ function AccountDataSection() {
 }
 
 export default function AccountTab() {
+  const { user, providers, sessionStatus } = useAuth();
+  const local = providers?.local === true;
+  const oidc =
+    local && sessionStatus === "authenticated" && user?.has_email
+      ? providers?.oidc
+      : null;
+  const accounts = useQuery({
+    queryKey: ["sign-in-methods", user?.id],
+    enabled: !!oidc,
+    queryFn: async ({ signal }) => {
+      const { data, error } = await authClient.listAccounts({
+        fetchOptions: { signal },
+      });
+      if (error || !data) throw new Error("Could not load sign-in methods");
+      return data.map((account) => account.providerId);
+    },
+  });
+  const hasPassword =
+    local &&
+    (accounts.data?.includes("credential") ?? user?.auth_provider === "local");
+  const linked = !!oidc && !!accounts.data?.includes(oidc.providerId);
+  const accountProvider = hasPassword
+    ? "local"
+    : linked
+      ? "oidc"
+      : (user?.auth_provider ?? "local");
   return (
     <>
-      <ProfileEditSection />
-      <UserSection />
-      <PasskeySection />
+      <ProfileEditSection
+        provider={local ? accountProvider : (providers?.oidc?.name ?? "—")}
+      />
+      {hasPassword && <UserSection />}
+      {oidc && !accounts.isLoading && (
+        <OidcLinkSection
+          provider={oidc}
+          linked={linked}
+          loadFailed={accounts.isError}
+        />
+      )}
+      {local && providers.passkey !== false && <PasskeySection />}
       <ProfileVisibilitySection />
       <ActivityStreamSection />
       <SocialSection />
-      <AccountDataSection />
+      <AccountDataSection hasPassword={hasPassword} />
     </>
   );
 }

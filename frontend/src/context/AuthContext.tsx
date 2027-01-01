@@ -30,6 +30,7 @@ interface User {
   username: string;
   display_name: string | null;
   auth_provider: string;
+  has_email?: boolean;
   is_admin: boolean;
 }
 
@@ -37,6 +38,31 @@ interface AuthProviders {
   local: boolean;
   oidc: { name: string; providerId: string } | null;
   passkey?: boolean;
+}
+
+// Keep sign-in forms hidden until the server confirms the enabled methods.
+// A transient failure must never expose local credentials on an SSO-only host.
+async function loadProviders(): Promise<AuthProviders> {
+  try {
+    const response = await fetch("/api/auth/custom/providers", {
+      cache: "no-store",
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (response.ok) {
+      const { local, oidc, passkey } = await response.json();
+      return {
+        local: local === true,
+        passkey: local === true && passkey === true,
+        oidc:
+          typeof oidc?.name === "string" && typeof oidc.providerId === "string"
+            ? { name: oidc.name, providerId: oidc.providerId }
+            : null,
+      };
+    }
+  } catch {
+    // Login provides a retry action when no methods could be loaded.
+  }
+  return { local: false, passkey: false, oidc: null };
 }
 
 export type SessionStatus =
@@ -76,6 +102,7 @@ interface BetterAuthSessionData {
     id: string;
     name?: string | null;
     username?: string | null;
+    email?: string | null;
     role?: string | null;
   } | null;
 }
@@ -88,6 +115,9 @@ function mapSessionToUser(session: BetterAuthSessionData | null): User | null {
     username: u.username || u.name || "",
     display_name: u.name || null,
     auth_provider: "local",
+    // The bootstrap admin has no email to match. Keep the actual address
+    // out of the offline session saved by this provider.
+    has_email: Boolean(u.email),
     is_admin: u.role === "admin",
   };
 }
@@ -248,12 +278,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     let cancelled = false;
     void clearPrivateData();
     void refreshSession(false);
-    fetch("/api/auth/custom/providers")
-      .then((r) => r.json())
-      .then((data) => {
-        if (!cancelled) setProviders(data);
-      })
-      .catch(() => {});
+    void loadProviders().then((data) => {
+      if (!cancelled) setProviders(data);
+    });
     return () => {
       cancelled = true;
       cancelRefresh();

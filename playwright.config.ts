@@ -30,42 +30,40 @@ if (!process.env.__PW_E2E_DB_READY) {
 
 // Environment the backend webServer needs so OIDC + deterministic paths work.
 const backendEnv: Record<string, string> = {
-  // Point the backend at the mock OIDC server we boot in globalSetup.
+  // The mock server starts first so discovery is ready at backend startup.
+  OIDC_ONLY: "false",
   OIDC_ISSUER_URL: MOCK_OIDC_URL,
   OIDC_CLIENT_ID: "test",
   OIDC_CLIENT_SECRET: "test-secret",
-  OIDC_REDIRECT_URI: "http://localhost:5173/api/auth/oauth2/callback/pocketid",
-  OIDC_ADMIN_CLAIM: "",
-  OIDC_ADMIN_VALUE: "",
+  // Derive the registered callback from BASE_URL, as in a local installation.
+  OIDC_REDIRECT_URI: "",
+  OIDC_ADMIN_CLAIM: "groups",
+  OIDC_ADMIN_VALUE: "admins",
 
-  // Pinned DB location so globalSetup can wipe it and tests can read the
-  // bootstrap admin password file sibling to it.
+  // The bootstrap admin password file lives beside the test database.
   DB_PATH: E2E_DB_PATH,
 
   // Browser hits the Vite proxy, which forwards to the backend. BASE_URL
   // must match the frontend origin so better-auth's issued URLs (OIDC
   // redirect_uri, passkey RP ID/origin) line up.
   BASE_URL: "http://localhost:5173",
-  BETTER_AUTH_SECRET: "e2e-better-auth-secret-pinned",
+  // Use the per-install signing key beside the temporary database.
+  BETTER_AUTH_SECRET: "",
 
-  // Startup validation requires these — placeholder values are fine for
-  // the flows we exercise (feed, passkey, OIDC, webhook notifications).
-  // Tests never call TMDB.
-  TMDB_API_KEY: "e2e-placeholder-tmdb-key",
+  // An API key, even a placeholder, makes browse and trending call TMDB.
+  // Use the local catalog and keep any developer integrations out of CI.
+  ENABLE_BACKGROUND_JOBS: "false",
+  SENTRY_DSN: "",
+  TMDB_API_KEY: "",
+  STREAMING_AVAILABILITY_API_KEY: "",
+  CACHE_BACKEND: "memory",
   OUTBOUND_PRIVATE_ORIGINS: MOCK_WEBHOOK_URL,
 
   // Raise the auth rate-limit so high-volume flows (passkey enrol +
   // challenge + assertion + sign-out + session check) don't 429.
   AUTH_RATE_LIMIT_PER_MINUTE: "1000",
 
-  // Turn off external noise and verbose logs.
   LOG_LEVEL: "warn",
-  SYNC_TITLES_CRON: "",
-  SYNC_EPISODES_CRON: "",
-  BACKUP_CRON: "",
-  SYNC_DEEP_LINKS_CRON: "",
-  SYNC_PLEX_CRON: "",
-  SYNC_PLEX_LIBRARY_CRON: "",
 };
 
 export default defineConfig({

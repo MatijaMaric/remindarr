@@ -1,5 +1,7 @@
 # Phase 0 Research: Trending on Home
 
+> **Historical record.** This document describes the original release. See the [current runtime decision](../../docs/adr/0001-local-runtime.md) for deployment and verification.
+
 All Technical Context items were resolvable from the existing codebase and the
 constitution — no open `NEEDS CLARIFICATION` remained. This document records the
 decisions and the alternatives weighed.

@@ -24,7 +24,7 @@ labels: bug
 
 ## Environment
 
-- Deployment: Bun server / Cloudflare Workers
+- Deployment (Docker Compose, standalone Docker, or source build)
 - Browser (if frontend bug):
 - Sentry issue link (if available):
 

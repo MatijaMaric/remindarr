@@ -100,6 +100,32 @@ describe("person credit alerts", () => {
     ]);
   });
 
+  it("matches the person and credit as a pair and respects notifier ownership", async () => {
+    const notifier = await createNotifier(
+      userId,
+      "discord",
+      "D",
+      {},
+      "09:00",
+      "UTC",
+    );
+    const other = await createNotifier(
+      userId,
+      "discord",
+      "E",
+      {},
+      "09:00",
+      "UTC",
+    );
+    const first = alert("movie:1");
+    const second = { ...alert("movie:2"), personId: 32 };
+    const keep = { ...first, personId: 32 };
+    await insertPersonCreditAlerts([notifier, other], [first, second, keep]);
+    await deletePersonCreditAlerts(notifier, [first, second]);
+    expect(await listPersonCreditAlerts(notifier)).toEqual([keep]);
+    expect(await listPersonCreditAlerts(other)).toHaveLength(3);
+  });
+
   it("are removed with their notifier", async () => {
     const id = await createNotifier(userId, "discord", "D", {}, "09:00", "UTC");
     await insertPersonCreditAlerts([id], [alert("movie:1")]);

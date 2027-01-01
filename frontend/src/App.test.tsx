@@ -31,7 +31,7 @@ const mockUser = {
 
 const noUserAuth = {
   user: null,
-  providers: null,
+  providers: { local: true, passkey: true, oidc: null },
   loading: false,
   subscriptions: null,
   login: mock(() => Promise.resolve()),

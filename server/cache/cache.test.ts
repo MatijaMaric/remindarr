@@ -1,7 +1,8 @@
-import { describe, it, expect, beforeEach, afterEach, mock } from "bun:test";
+import { describe, it, expect, beforeEach, afterEach, spyOn } from "bun:test";
+import { RedisClient } from "bun";
 import { MemoryCache } from "./memory";
-import { CloudflareKvCache } from "./cloudflare-kv";
-import { initCache, getCache, runWithCache } from "./index";
+import { CONFIG } from "../config";
+import { initCache, getCache, createCache } from "./index";
 
 // ─── MemoryCache ────────────────────────────────────────────────────────────
 
@@ -96,91 +97,56 @@ describe("MemoryCache", () => {
   });
 });
 
-// ─── CloudflareKvCache ──────────────────────────────────────────────────────
+describe("local cache configuration", () => {
+  const { CACHE_BACKEND, REDIS_URL } = CONFIG;
 
-describe("CloudflareKvCache", () => {
-  let cache: CloudflareKvCache;
-  let mockKv: {
-    get: ReturnType<typeof mock>;
-    put: ReturnType<typeof mock>;
-    delete: ReturnType<typeof mock>;
-  };
-
-  beforeEach(() => {
-    mockKv = {
-      get: mock(() => Promise.resolve(null)),
-      put: mock(() => Promise.resolve()),
-      delete: mock(() => Promise.resolve()),
-    };
-    cache = new CloudflareKvCache(mockKv as unknown as KVNamespace);
+  afterEach(() => {
+    Object.assign(CONFIG, { CACHE_BACKEND, REDIS_URL });
   });
 
-  it("returns null on cache miss", async () => {
-    mockKv.get.mockResolvedValueOnce(null);
-    expect(await cache.get("missing")).toBeNull();
-    expect(mockKv.get).toHaveBeenCalledWith("missing", "text");
+  it("uses the same cache for all local requests", async () => {
+    CONFIG.CACHE_BACKEND = "memory";
+    const cache = await createCache();
+    initCache(cache);
+    expect(cache).toBeInstanceOf(MemoryCache);
+    expect(getCache()).toBe(cache);
+    await cache.close?.();
   });
 
-  it("returns parsed value on cache hit", async () => {
-    const data = { id: 1, name: "Test" };
-    mockKv.get.mockResolvedValueOnce(JSON.stringify(data));
-    expect(await cache.get<typeof data>("key")).toEqual(data);
+  it("rejects unsupported settings", async () => {
+    CONFIG.CACHE_BACKEND = "unknown";
+    await expect(createCache()).rejects.toThrow("CACHE_BACKEND");
+    CONFIG.CACHE_BACKEND = "redis";
+    CONFIG.REDIS_URL = "";
+    await expect(createCache()).rejects.toThrow("REDIS_URL");
   });
 
-  it("stores value with TTL via put", async () => {
-    await cache.set("key", { hello: "world" }, 300);
-    expect(mockKv.put).toHaveBeenCalledWith(
-      "key",
-      JSON.stringify({ hello: "world" }),
-      { expirationTtl: 300 },
-    );
-  });
-
-  it("deletes key", async () => {
-    await cache.delete("key");
-    expect(mockKv.delete).toHaveBeenCalledWith("key");
-  });
-
-  it("returns null for invalid JSON", async () => {
-    mockKv.get.mockResolvedValueOnce("not-valid-json{");
-    expect(await cache.get("bad")).toBeNull();
-  });
-});
-
-// ─── Cache accessor (getCache / initCache / runWithCache) ───────────────────
-
-describe("cache accessor", () => {
-  it("getCache returns the singleton set by initCache", () => {
-    const mem = new MemoryCache(10);
-    initCache(mem);
-    expect(getCache()).toBe(mem);
-  });
-
-  it("runWithCache overrides the singleton for the duration of the callback", async () => {
-    const singleton = new MemoryCache(10);
-    const perRequest = new MemoryCache(10);
-    initCache(singleton);
-
-    expect(getCache()).toBe(singleton);
-
-    await runWithCache(perRequest, async () => {
-      expect(getCache()).toBe(perRequest);
-    });
-
-    // Back to singleton after runWithCache
-    expect(getCache()).toBe(singleton);
-  });
-});
-
-// ─── RedisCache (mock-based) ────────────────────────────────────────────────
-
-describe("RedisCache", () => {
-  it("is importable and has correct interface shape", async () => {
+  it("uses the bundled Redis client for expiring JSON entries", async () => {
     const { RedisCache } = await import("./redis");
-    expect(RedisCache).toBeDefined();
-    expect(RedisCache.prototype.get).toBeInstanceOf(Function);
-    expect(RedisCache.prototype.set).toBeInstanceOf(Function);
-    expect(RedisCache.prototype.delete).toBeInstanceOf(Function);
-    expect(RedisCache.prototype.close).toBeInstanceOf(Function);
+    CONFIG.CACHE_BACKEND = "redis";
+    CONFIG.REDIS_URL = "redis://127.0.0.1:6379";
+    const cache = await createCache();
+    expect(cache).toBeInstanceOf(RedisCache);
+    const value = { names: ["Ada", "Sam"] };
+    const read = spyOn(RedisClient.prototype, "get")
+      .mockResolvedValueOnce(JSON.stringify(value))
+      .mockResolvedValueOnce("invalid JSON")
+      .mockResolvedValue(null);
+    const write = spyOn(RedisClient.prototype, "setex").mockResolvedValue("OK");
+    const remove = spyOn(RedisClient.prototype, "del").mockResolvedValue(1);
+    try {
+      await cache.set("key", value, 60);
+      expect(write).toHaveBeenCalledWith("key", 60, JSON.stringify(value));
+      expect(await cache.get<typeof value>("key")).toEqual(value);
+      expect(await cache.get("invalid")).toBeNull();
+      await cache.delete("key");
+      expect(remove).toHaveBeenCalledWith("key");
+      expect(await cache.get("key")).toBeNull();
+    } finally {
+      read.mockRestore();
+      write.mockRestore();
+      remove.mockRestore();
+      await cache.close?.();
+    }
   });
 });

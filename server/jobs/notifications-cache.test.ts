@@ -4,13 +4,13 @@
  * buildNotificationContent() fires two DB queries per (userId, date) pair.
  * Before the fix, it was called once per notifier — so 3 notifiers for the
  * same user+date meant 6 queries instead of 2.  The per-invocation Map cache
- * in handleSendNotifications (processor.ts) collapses those duplicate calls.
+ * in the local notification handler collapses those duplicate calls.
  *
  * We use spyOn (not mock.module) here so the mock does not leak into other
  * test files — spyOn patches the live namespace object in-place and can be
- * restored per-test.  Since processor.ts imports buildNotificationContent as
+ * restored per-test.  Since notifications.ts imports buildNotificationContent as
  * a live ESM binding from the same namespace object, spyOn intercepts calls
- * from within processor.ts as well.
+ * from within notifications.ts as well.
  */
 import {
   describe,
@@ -28,8 +28,8 @@ import * as contentModule from "../notifications/content";
 import * as registryModule from "../notifications/registry";
 import * as repositoryModule from "../db/repository";
 
-// ─── Spies (top-level, before processor.ts is imported, so the live binding
-//     in processor.ts resolves to the patched namespace property) ─────────────
+// ─── Spies (top-level, before notifications.ts is imported, so the live binding
+//     in notifications.ts resolves to the patched namespace property) ─────────────
 
 const buildContentSpy = spyOn(contentModule, "buildNotificationContent");
 const getProviderSpy = spyOn(registryModule, "getProvider");
@@ -45,14 +45,15 @@ import {
   upsertUserAchievement,
 } from "../db/repository/achievements";
 import { ACHIEVEMENTS } from "../achievements/definitions";
-import { processPendingJobs } from "./processor";
+import { processJobs } from "./worker";
+import { registerNotificationJobs } from "./notifications";
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
 /**
  * Returns the current UTC time as "HH:mm" and date as "YYYY-MM-DD".
  * Using real current time means notifiers created at this time are
- * considered due by handleSendNotifications without clock-mocking.
+ * considered due by the notification handler without clock-mocking.
  */
 function nowUtc(): { time: string; date: string; dayOfWeek: number } {
   const n = new Date();
@@ -83,6 +84,7 @@ let userId: string;
 
 beforeEach(async () => {
   setupTestDb();
+  await registerNotificationJobs();
   userId = await createUser("testuser", "hash");
 });
 
@@ -166,7 +168,7 @@ describe("notification content caching (N+1 fix)", () => {
     expect(due).toHaveLength(3);
 
     await insertSendNotificationsJob();
-    await processPendingJobs();
+    await processJobs();
 
     // The per-invocation cache should collapse 3 calls into 1 for this userId+date
     expect(buildContentSpy).toHaveBeenCalledTimes(1);
@@ -230,7 +232,7 @@ describe("notification content caching (N+1 fix)", () => {
     expect(due).toHaveLength(3);
 
     await insertSendNotificationsJob();
-    await processPendingJobs();
+    await processJobs();
 
     // 2 unique users → content built twice, not 3 times
     expect(buildContentSpy).toHaveBeenCalledTimes(2);
@@ -305,7 +307,7 @@ describe("achievements do not leak between a user's notifiers (#1440)", () => {
     });
     try {
       await insertSendNotificationsJob();
-      await processPendingJobs();
+      await processJobs();
     } finally {
       dueSpy.mockRestore();
     }

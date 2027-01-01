@@ -8,7 +8,7 @@ Bump rationale: First ratified constitution. Initial adoption of the full
 Modified principles: (none — initial definition)
   Placeholder principles replaced with concrete, project-derived principles:
     [PRINCIPLE_1] → I. Test-Driven Quality (NON-NEGOTIABLE)
-    [PRINCIPLE_2] → II. Dual-Runtime Parity (Bun + Cloudflare)
+    [PRINCIPLE_2] → II. Self-Hosted Architecture
     [PRINCIPLE_3] → III. Database Migration Safety (NON-NEGOTIABLE)
     [PRINCIPLE_4] → IV. Type Safety & Lint Discipline
     [PRINCIPLE_5] → V. Observability & Structured Logging
@@ -39,41 +39,38 @@ Follow-up TODOs: (none)
 Every change MUST ship with tests. New features MUST include unit tests; bug
 fixes MUST include a regression test that fails before the fix and passes after.
 
-- Test files are colocated (`foo.ts` → `foo.test.ts`) and use the built-in
-  `bun:test` runner — no external test frameworks.
+- Colocate TypeScript tests (`foo.ts` → `foo.test.ts`) and use `bun:test`.
+  Cover engine behavior with Rust tests and IPC behavior with server tests.
 - DB-dependent tests MUST use the in-memory SQLite harness
   (`setupTestDb()` / `teardownTestDb()`); never top-level-`await` DB code in a
   test file, since it runs before setup.
 - External services (TMDB, OIDC, Discord, all outbound HTTP) MUST be mocked —
   no real network calls in tests. `spyOn`/`mock.module` MUST be restored in
   `afterEach` to avoid cross-file leakage on CI.
-- `bun run check` (full type checks + lint + all tests + build + wrangler
-  dry-run) MUST pass locally before a PR is opened. `bun test` alone is
-  insufficient because it skips type checking and lint.
+- `bun run check` MUST pass locally before opening a PR. Use `bun run factory`
+  for the full check plus an isolated Docker smoke test.
 
-Rationale: the app dispatches real notifications and mutates user-owned data on
-two runtimes; untested changes have caused production incidents. Tests are the
-contract, not an afterthought.
+Rationale: notifications and writes affect user data. Regression tests MUST
+exercise the component responsible for the failure.
 
-### II. Dual-Runtime Parity (Bun + Cloudflare)
+### II. Self-Hosted Architecture
 
-The same codebase MUST run as a Bun server (Docker) and as a Cloudflare Workers
-app (D1 + KV). Feature work MUST preserve parity between the two runtimes.
+One self-hosted Docker container runs Bun, SQLite and the Rust engine.
 
-- Every route registered in `server/index.ts` MUST also be registered in
-  `server/worker.ts`. The CF worker MUST expose every API the Bun server does.
-- Shared code MUST use the platform abstraction (`server/platform/`), not
-  Bun-specific APIs, for password hashing, DB handles, and runtime services.
-- Configuration flows through `server/config.ts`; CF runtime values are applied
-  via `patchConfig()` from env bindings, never hard-coded.
+- Register routes only in `server/index.ts`, the sole server entry point.
+  Background jobs run locally.
+- Use `server/native.ts` for IPC with the Rust engine (`native/Cargo.toml`,
+  `native/src/`). Preserve two read threads and one writer.
+- Build with `bun run native:build`. Run `bun run native:check` and
+  `bun run test:server` when changing the engine or IPC contract.
 
-Rationale: divergence between runtimes produces "works on Bun, 500s on Workers"
-bugs that are invisible until deployed. Parity is a structural invariant.
+Rationale: Bun and Rust must agree on request, response and error formats.
 
 ### III. Database Migration Safety (NON-NEGOTIABLE)
 
-Schema changes MUST be safe on Cloudflare D1, where `PRAGMA foreign_keys=OFF`
-does not persist across statement-breakpoint boundaries.
+All schema changes MUST use Drizzle migrations in `drizzle/`. Preserve SQLite
+foreign key integrity and verify restores with `bun run db:restore` on a
+disposable database.
 
 - NEVER recreate an FK-parent table (`users`, `titles`, `providers`) via
   DROP/recreate; a cascading delete will wipe child rows.
@@ -83,9 +80,8 @@ does not persist across statement-breakpoint boundaries.
 - `server/db/migrations.test.ts` MUST stay green: it runs every migration with
   `foreign_keys=ON` and asserts early-seeded `account`/`sessions`/`passkey`
   rows survive. Run it after writing any migration and before opening a PR.
-- All DB access goes through the repository modules in
-  `server/db/repository/`; ad-hoc queries scattered across routes are not
-  permitted.
+- Routes MUST use `server/db/repository/` for data access. Keep SQL out of
+  route handlers.
 
 Rationale: a parent-table recreate caused a real production data-loss incident
 (migration 0037, 2026-04-29). This principle exists to make that class of bug
@@ -110,7 +106,7 @@ against whole categories of runtime errors and keep the codebase reviewable.
 
 Server behavior MUST be observable in production.
 
-- All server-side code MUST use the structured logger from
+- Bun server code MUST use the structured logger from
   `server/logger.ts` (`logger.child({ module })`); never `console.*` directly.
   The second argument is structured context, not string interpolation.
   Frontend code may continue to use `console.error`.
@@ -125,8 +121,8 @@ silent until a user reports them.
 
 ## Additional Constraints & Conventions
 
-- **Stack**: Bun / CF Workers · Hono · TypeScript strict · React 19 + Vite +
-  Tailwind 4 + shadcn/ui · Drizzle ORM (SQLite/D1) · better-auth · Sentry.
+- **Stack**: Bun · Rust · Hono · TypeScript strict · React 19 + Vite +
+  Tailwind 4 + shadcn/ui · Drizzle ORM (SQLite) · better-auth · Sentry.
   Changes that swap a core stack element require explicit justification under
   Governance.
 - **Route validation**: every route accepting user input (query, body, path)
@@ -152,10 +148,10 @@ silent until a user reports them.
 - **CI** (`test.yml`) runs the full suite on every push and PR to `master` and
   is the authoritative backstop.
 - **Before opening a PR**, `bun run check` MUST pass locally, plus
-  `bun test server/db/migrations.test.ts` for any migration.
+  `bun run eval:migrations` for any migration.
 - **Code review**: every PR MUST be verified for compliance with these
   principles. A reviewer SHOULD block any PR that adds untested behavior,
-  breaks runtime parity, performs an unsafe migration, or introduces `any` /
+  breaks the IPC contract, performs an unsafe migration, or introduces `any` /
   lint warnings in source.
 - In worktrees, use `bun install --ignore-scripts` to avoid the lefthook
   prepare step failing on a shared `core.hooksPath`.

@@ -1,5 +1,10 @@
-import { describe, it, expect } from "bun:test";
-import { isFileLikePath, isScannerProbePath } from "./spa-fallback";
+import { afterAll, beforeAll, describe, it, expect } from "bun:test";
+import { Hono } from "hono";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import type { AppEnv } from "../types";
+import { isFileLikePath, registerSpaFallback } from "./spa-fallback";
 
 describe("isFileLikePath", () => {
   it("returns true for scanner-probe file paths", () => {
@@ -25,18 +30,52 @@ describe("isFileLikePath", () => {
   });
 });
 
-describe("isScannerProbePath", () => {
-  it("flags non-API file-like paths", () => {
-    expect(isScannerProbePath("/.env.local")).toBe(true);
-    expect(isScannerProbePath("/wp-content/debug.log")).toBe(true);
+describe("frontend routing", () => {
+  const app = new Hono<AppEnv>();
+  let root: string;
+
+  beforeAll(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), "remindarr-spa-"));
+    fs.writeFileSync(path.join(root, "index.html"), "<main>Remindarr</main>");
+    fs.writeFileSync(path.join(root, "icon.svg"), "<svg/>");
+    app.get("/api/feed/calendar.ics", (c) => c.text("calendar"));
+    registerSpaFallback(app, root);
   });
 
-  it("never flags API routes, even with a dot (calendar feed)", () => {
-    expect(isScannerProbePath("/api/feed/calendar.ics")).toBe(false);
+  afterAll(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  it("serves real assets and dotted API paths ahead of fallback routing", async () => {
+    expect(await (await app.request("/api/feed/calendar.ics")).text()).toBe(
+      "calendar",
+    );
+    const icon = await app.request("/icon.svg");
+    expect(icon.headers.get("Content-Type")).toContain("image/svg+xml");
+    expect(await icon.text()).toBe("<svg/>");
   });
 
-  it("does not flag SPA or username routes", () => {
-    expect(isScannerProbePath("/title/movie-123")).toBe(false);
-    expect(isScannerProbePath("/u/john.doe")).toBe(false);
+  it("serves the SPA for deep links, including usernames with dots", async () => {
+    for (const route of ["/", "/settings", "/title/movie-123", "/u/john.doe"]) {
+      const response = await app.request(route);
+      expect(response.status).toBe(200);
+      expect(await response.text()).toBe("<main>Remindarr</main>");
+    }
+  });
+
+  it("returns 404 for missing assets, API paths and unsupported methods", async () => {
+    for (const route of [
+      "/.env.local",
+      "/assets/missing.js",
+      "/wp-content/debug.log",
+    ]) {
+      expect((await app.request(route)).status).toBe(404);
+    }
+    for (const method of ["GET", "POST"]) {
+      const response = await app.request("/api/missing", { method });
+      expect(response.status).toBe(404);
+      expect(await response.json()).toEqual({ error: "Not Found" });
+    }
+    expect((await app.request("/settings", { method: "POST" })).status).toBe(
+      404,
+    );
   });
 });

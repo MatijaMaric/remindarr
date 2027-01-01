@@ -11,7 +11,7 @@ export async function savePlexPin(
   userId: string,
   expiresAt: string,
 ) {
-  // Reuse persisted verification state in both Bun and D1; never store the Plex token.
+  // Reuse persisted verification state; never store the Plex token.
   await getDb()
     .insert(verification)
     .values({
@@ -41,7 +41,7 @@ export async function hasPlexPin(pinId: number, userId: string) {
 }
 
 export async function consumePlexPin(pinId: number, userId: string) {
-  // DELETE RETURNING makes completion single-use even across concurrent Worker requests.
+  // DELETE RETURNING makes completion single-use even across concurrent requests.
   const consumed = await getDb()
     .delete(verification)
     .where(ownedPlexPin(pinId, userId))

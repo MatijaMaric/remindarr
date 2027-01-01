@@ -12,9 +12,13 @@ const DELAY_MS = 500;
  * One-time migration: fetches English titles and original titles from TMDB
  * for all existing titles that don't have original_title set yet.
  */
-export async function migrateTitles(): Promise<{
+export async function migrateTitles(
+  afterId = "",
+  batchSize = 20,
+): Promise<{
   updated: number;
   failed: number;
+  nextCursor?: string;
 }> {
   if (!CONFIG.TMDB_API_KEY) {
     log.info("Skipping migration", { reason: "TMDB_API_KEY not configured" });
@@ -22,17 +26,27 @@ export async function migrateTitles(): Promise<{
   }
 
   const db = getRawDb();
+  // Seek past each processed ID, including failed lookups. A missing title
+  // must not pin the worker to the same failing page forever.
   const rows = db
-    .prepare(
-      "SELECT id, object_type, tmdb_id FROM titles WHERE original_title IS NULL AND tmdb_id IS NOT NULL",
+    .query(
+      `SELECT id, object_type, tmdb_id FROM titles
+       WHERE original_title IS NULL AND tmdb_id IS NOT NULL AND id > ?
+       ORDER BY id LIMIT ?`,
     )
-    .all() as { id: string; object_type: string; tmdb_id: string }[];
+    .all(afterId, batchSize + 1) as {
+    id: string;
+    object_type: string;
+    tmdb_id: string;
+  }[];
 
   if (rows.length === 0) {
     log.info("No titles need migration");
     return { updated: 0, failed: 0 };
   }
 
+  const hasMore = rows.length > batchSize;
+  if (hasMore) rows.pop();
   log.info("Migrating titles", { count: rows.length });
   let updated = 0;
   let failed = 0;
@@ -53,7 +67,7 @@ export async function migrateTitles(): Promise<{
         originalTitle = details.original_name;
       }
 
-      db.prepare(
+      db.query(
         "UPDATE titles SET title = ?, original_title = ? WHERE id = ?",
       ).run(englishTitle, originalTitle, row.id);
       updated++;
@@ -66,5 +80,7 @@ export async function migrateTitles(): Promise<{
   }
 
   log.info("Migration complete", { updated, failed });
-  return { updated, failed };
+  return hasMore
+    ? { updated, failed, nextCursor: rows.at(-1)!.id }
+    : { updated, failed };
 }

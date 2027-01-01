@@ -18,10 +18,17 @@ declare let self: ServiceWorkerGlobalScope;
 precacheAndRoute(self.__WB_MANIFEST);
 cleanupOutdatedCaches();
 
-// Navigation: try fresh network first (ensures post-deploy HTML has current chunk hashes),
-// fall back to the "pages" runtime cache when offline. /api/ and /share/watchlist/ are
-// excluded — the former are API calls; the latter gets per-token OG tags injected at
-// request time by the Worker and must not be served from cache.
+// Revoked shares must never reuse token-specific Open Graph metadata.
+const sharedPage = /^\/share\/(?:watchlist|wrapped)\//;
+registerRoute(
+  ({ url, request }) =>
+    url.origin === self.location.origin &&
+    request.mode === "navigate" &&
+    sharedPage.test(url.pathname),
+  ({ request }) => fetch(request, { cache: "no-store" }),
+);
+
+// Ordinary navigations can fall back to cached HTML when offline.
 const navigationStrategy = new NetworkFirst({
   cacheName: "pages",
   networkTimeoutSeconds: 2,
@@ -29,7 +36,7 @@ const navigationStrategy = new NetworkFirst({
 });
 registerRoute(
   new NavigationRoute(navigationStrategy, {
-    denylist: [/^\/api\//, /^\/share\/watchlist\//],
+    denylist: [/^\/api\//, sharedPage],
   }),
 );
 

@@ -7,10 +7,12 @@ import { CONFIG } from "../config";
 
 // ─── Mocks ───────────────────────────────────────────────────────────────────
 
+import * as http from "../lib/http";
 import * as tmdbClient from "../tmdb/client";
 import * as tmdbParser from "../tmdb/parser";
 import * as repository from "../db/repository";
 
+const delay = spyOn(http, "sleep").mockResolvedValue(undefined);
 const mockFetchMovieDetails = spyOn(
   tmdbClient,
   "fetchMovieDetails",
@@ -85,6 +87,7 @@ beforeEach(() => {
 });
 
 afterAll(() => {
+  delay.mockRestore();
   CONFIG.TMDB_API_KEY = originalApiKey;
   mockFetchMovieDetails.mockRestore();
   mockFetchTvDetails.mockRestore();

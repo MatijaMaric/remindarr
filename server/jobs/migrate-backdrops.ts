@@ -14,7 +14,7 @@ const DEFAULT_BATCH_SIZE = 20;
  * One-time migration: fetches backdrop_path from TMDB for existing titles
  * that don't have backdrop_url set yet.
  *
- * Processes at most `batchSize` titles per call to stay within CF CPU limits.
+ * Limit each job to a batch so other work can run between batches.
  * Sets `backdrop_checked = 1` after each lookup (including "no backdrop" and
  * failures) so those rows are not selected again. Titles that already have a
  * backdrop are left alone.

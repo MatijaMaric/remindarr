@@ -1,166 +1,99 @@
 /**
- * TMDB parser golden-set eval.
- *
- * Purpose: detect TMDB API response field drift before users notice.
- * When TMDB changes a field name or type, these tests fail with a clear diff
- * against the recorded expected output — even if no application code changed.
- *
- * How to update golden files after a legitimate TMDB shape change:
- *   1. Delete the relevant `expected/*.json`
- *   2. Run this test once — it will regenerate the expected files
- *   3. Inspect the diff, commit if the change is intentional
- *
- * Usage:
- *   bun run eval:tmdb
+ * Offline reference outputs from revision 1a3f317e, using the checked-in
+ * responses and their US region. Run `bun run eval:tmdb`. Review any intended
+ * contract changes in the JSON diff. Tests never create or rewrite snapshots.
  */
-
-import { describe, it, expect } from "bun:test";
+import { afterAll, beforeAll, describe, expect, it } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { CONFIG } from "../../server/config";
 import { parseMovieDetails, parseTvDetails } from "../../server/tmdb/parser";
 import type { TmdbMovieDetails, TmdbTvDetails } from "../../server/tmdb/types";
-import { readFileSync, writeFileSync, existsSync } from "fs";
-import { join } from "path";
 
-const FIXTURES_DIR = join(import.meta.dir, "fixtures");
-const EXPECTED_DIR = join(import.meta.dir, "expected");
+const { COUNTRY, FALLBACK_COUNTRIES } = CONFIG;
 
-function loadFixture<T>(name: string): T {
-  const path = join(FIXTURES_DIR, `${name}.json`);
-  return JSON.parse(readFileSync(path, "utf-8")) as T;
+beforeAll(() => {
+  CONFIG.COUNTRY = "US";
+  CONFIG.FALLBACK_COUNTRIES = [];
+});
+
+afterAll(() => {
+  CONFIG.COUNTRY = COUNTRY;
+  CONFIG.FALLBACK_COUNTRIES = FALLBACK_COUNTRIES;
+});
+
+function fixture<T>(name: string): T {
+  const path = join(import.meta.dir, "fixtures", `${name}.json`);
+  return JSON.parse(readFileSync(path, "utf8")) as T;
 }
 
-function loadOrCreateExpected(
-  name: string,
-  actual: unknown,
-): { matched: boolean; diff?: string } {
-  const path = join(EXPECTED_DIR, `${name}.json`);
-  const actualJson = JSON.stringify(actual, null, 2);
-
-  if (!existsSync(path)) {
-    // First run: write the golden file
-    writeFileSync(path, actualJson, "utf-8");
-    console.log(`[eval] Created golden file: ${path}`);
-    return { matched: true };
-  }
-
-  const expected = readFileSync(path, "utf-8");
-  if (expected === actualJson) return { matched: true };
-
-  return {
-    matched: false,
-    diff: `Expected:\n${expected}\n\nActual:\n${actualJson}`,
-  };
+function checkSnapshot(name: string, actual: unknown) {
+  const path = join(import.meta.dir, "expected", `${name}.parsed.json`);
+  expect(actual).toStrictEqual(JSON.parse(readFileSync(path, "utf8")));
 }
-
-// ─── Movie parse eval ─────────────────────────────────────────────────────────
 
 describe("parseMovieDetails golden set", () => {
-  it("standard movie with watch providers", () => {
-    const fixture = loadFixture<TmdbMovieDetails>("movie-with-providers");
-    const result = parseMovieDetails(fixture);
-
-    // Structural assertions (always run)
+  it("includes the subscription and rental providers", () => {
+    const name = "movie-with-providers";
+    const result = parseMovieDetails(fixture<TmdbMovieDetails>(name));
     expect(result.objectType).toBe("MOVIE");
     expect(result.id).toMatch(/^movie-\d+$/);
-    expect(typeof result.title).toBe("string");
     expect(result.title.length).toBeGreaterThan(0);
-
-    // Golden-set assertion
-    const { matched, diff } = loadOrCreateExpected(
-      "movie-with-providers.parsed",
-      result,
-    );
-    if (!matched) {
-      throw new Error(`TMDB parser output drifted from golden set:\n${diff}`);
-    }
+    expect(result.offers.map((offer) => offer.monetizationType)).toEqual([
+      "FLATRATE",
+      "RENT",
+    ]);
+    checkSnapshot(name, result);
   });
 
-  it("movie without watch providers", () => {
-    const fixture = loadFixture<TmdbMovieDetails>("movie-no-providers");
-    const result = parseMovieDetails(fixture);
-
-    expect(result.objectType).toBe("MOVIE");
+  it("distinguishes an empty provider response from missing data", () => {
+    const name = "movie-no-providers";
+    const result = parseMovieDetails(fixture<TmdbMovieDetails>(name));
+    expect(result.offersFetched).toBe(true);
     expect(result.offers).toHaveLength(0);
-
-    const { matched, diff } = loadOrCreateExpected(
-      "movie-no-providers.parsed",
-      result,
-    );
-    if (!matched) {
-      throw new Error(`TMDB parser output drifted from golden set:\n${diff}`);
-    }
+    checkSnapshot(name, result);
   });
 
-  it("movie with null/missing optional fields", () => {
-    const fixture = loadFixture<TmdbMovieDetails>("movie-sparse");
-    const result = parseMovieDetails(fixture);
-
-    expect(result.objectType).toBe("MOVIE");
-    // Sparse movie: posterUrl, releaseYear, runtime should be null-safe
-    expect(() => result.posterUrl).not.toThrow();
-    expect(() => result.releaseYear).not.toThrow();
-    expect(() => result.runtimeMinutes).not.toThrow();
-
-    const { matched, diff } = loadOrCreateExpected(
-      "movie-sparse.parsed",
-      result,
-    );
-    if (!matched) {
-      throw new Error(`TMDB parser output drifted from golden set:\n${diff}`);
-    }
+  it("retains nulls and marks missing provider data as unfetched", () => {
+    const name = "movie-sparse";
+    const result = parseMovieDetails(fixture<TmdbMovieDetails>(name));
+    expect(result.posterUrl).toBeNull();
+    expect(result.releaseYear).toBeNull();
+    expect(result.runtimeMinutes).toBeNull();
+    expect(result.offersFetched).toBe(false);
+    checkSnapshot(name, result);
   });
 });
 
-// ─── TV show parse eval ───────────────────────────────────────────────────────
-
 describe("parseTvDetails golden set", () => {
-  it("standard show with watch providers", () => {
-    const fixture = loadFixture<TmdbTvDetails>("show-with-providers");
-    const result = parseTvDetails(fixture);
-
+  it("includes watch providers for shows", () => {
+    const name = "show-with-providers";
+    const result = parseTvDetails(fixture<TmdbTvDetails>(name));
     expect(result.objectType).toBe("SHOW");
     expect(result.id).toMatch(/^tv-\d+$/);
-    expect(typeof result.title).toBe("string");
-
-    const { matched, diff } = loadOrCreateExpected(
-      "show-with-providers.parsed",
-      result,
-    );
-    if (!matched) {
-      throw new Error(`TMDB parser output drifted from golden set:\n${diff}`);
-    }
+    expect(result.title.length).toBeGreaterThan(0);
+    expect(result.offers).toHaveLength(1);
+    checkSnapshot(name, result);
   });
 
-  it("show with dedup logic: FLATRATE beats FREE beats ADS for same provider", () => {
-    const fixture = loadFixture<TmdbTvDetails>("show-provider-dedup");
-    const result = parseTvDetails(fixture);
+  it("preserves separate offer types from the same provider", () => {
+    const name = "show-provider-dedup";
+    const result = parseTvDetails(fixture<TmdbTvDetails>(name));
+    expect(
+      result.offers.map((offer) => [offer.providerId, offer.monetizationType]),
+    ).toEqual([
+      [8, "FLATRATE"],
+      [8, "FREE"],
+      [386, "ADS"],
+    ]);
+    checkSnapshot(name, result);
+  });
 
-    expect(result.objectType).toBe("SHOW");
-
-    // Find providers appearing more than once — all should be FLATRATE variants
-    const providerCounts = new Map<number, string[]>();
-    for (const offer of result.offers) {
-      const existing = providerCounts.get(offer.providerId) ?? [];
-      providerCounts.set(offer.providerId, [
-        ...existing,
-        offer.monetizationType,
-      ]);
-    }
-
-    for (const [, types] of providerCounts) {
-      if (types.length > 1) {
-        // Shouldn't happen — dedup removes lower-priority types for same provider
-        throw new Error(
-          `Provider appears with multiple monetization types: ${types.join(", ")}`,
-        );
-      }
-    }
-
-    const { matched, diff } = loadOrCreateExpected(
-      "show-provider-dedup.parsed",
-      result,
-    );
-    if (!matched) {
-      throw new Error(`TMDB parser output drifted from golden set:\n${diff}`);
-    }
+  it("collapses duplicate offers within a provider and offer type", () => {
+    const name = "show-provider-dedup";
+    const data = fixture<TmdbTvDetails>(name);
+    const entries = data["watch/providers"]!.results.US.flatrate!;
+    entries.push({ ...entries[0] });
+    checkSnapshot(name, parseTvDetails(data));
   });
 });

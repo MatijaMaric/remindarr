@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { mockLoggedOut, mockLoggedIn } from "./helpers";
+import { mockLoggedOut, mockLoggedIn, mockTitleDestination } from "./helpers";
 import { UserOverlapPage } from "./pages/user-overlap-page";
 
 test.describe.configure({ mode: "serial" });
@@ -7,7 +7,7 @@ test.describe.configure({ mode: "serial" });
 const OVERLAP_RESPONSE = {
   titles: [
     {
-      id: "tt1234567",
+      id: "movie-27205",
       object_type: "MOVIE",
       title: "Inception",
       original_title: "Inception",
@@ -166,15 +166,7 @@ test.describe("User Overlap page", () => {
   }) => {
     const uop = new UserOverlapPage(page);
     await page.route("**/api/**", (route) => route.fulfill({ json: {} }));
-    await page.route("**/api/details/movie/tt1234567", (route) =>
-      route.fulfill({
-        json: {
-          title: OVERLAP_RESPONSE.titles[0],
-          tmdb: null,
-          country: "US",
-        },
-      }),
-    );
+    await mockTitleDestination(page, "movie-27205", "Inception");
     await page.route("**/api/overlap/alice", (route) =>
       route.fulfill({ json: OVERLAP_RESPONSE }),
     );
@@ -186,9 +178,12 @@ test.describe("User Overlap page", () => {
       .getByRole("link", { name: /Inception/i })
       .first()
       .click();
-    await page.waitForURL("**/title/tt1234567**", { waitUntil: "commit" });
+    await page.waitForURL("**/title/movie-27205**", { waitUntil: "commit" });
 
-    expect(page.url()).toContain("/title/tt1234567");
+    expect(page.url()).toContain("/title/movie-27205");
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Inception" }),
+    ).toBeVisible();
   });
 
   test("TC-06: filter 'Movies only' hides shows", async ({ page }) => {

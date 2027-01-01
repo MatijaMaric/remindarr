@@ -1,22 +1,23 @@
 # Configuration
 
-All configuration is via environment variables. Only `TMDB_API_KEY`, `BASE_URL`, and `BETTER_AUTH_SECRET` are required to run.
+The [standalone Compose service](../docker-compose.yml) starts with no settings. Copy [the template](../.env.example) to `.env` for overrides. Apply changes with `docker compose up -d --wait`. Configuration passed directly to the process takes effect when the server starts.
 
 ## Core
 
-| Variable             | Default          | Description                                                                                 |
-| -------------------- | ---------------- | ------------------------------------------------------------------------------------------- |
-| `TMDB_API_KEY`       | _(required)_     | TMDB API key — get one at [themoviedb.org](https://www.themoviedb.org/settings/api)         |
-| `BASE_URL`           | _(required)_     | Full public URL of the app (e.g. `https://remindarr.example.com`) — used for auth callbacks |
-| `BETTER_AUTH_SECRET` | _(required)_     | Random secret for signing sessions                                                          |
-| `PORT`               | `3000`           | Server port                                                                                 |
-| `DB_PATH`            | `./remindarr.db` | SQLite database file path                                                                   |
-| `LOG_LEVEL`          | `info`           | Log verbosity: `debug`, `info`, `warn`, `error`                                             |
-| `CORS_ORIGIN`        | _(empty)_        | Comma-separated allowed CORS origins                                                        |
+| Variable             | Default          | Description                                                                                                      |
+| -------------------- | ---------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `REMINDARR_PORT`     | `3000`           | Compose host port, bound to loopback                                                                             |
+| `BASE_URL`           | Localhost origin | Public origin including scheme and nonstandard port. Set the exact HTTPS origin behind a proxy.                  |
+| `BETTER_AUTH_SECRET` | Generated        | Persistent random session signing key in `auth-secret` next to the database when unset. Keep this secret stable. |
+| `PORT`               | `3000`           | HTTP port inside the process. Compose fixes this at 3000.                                                        |
+| `BIND_ADDRESS`       | `127.0.0.1`      | Source run listen address. Docker sets `0.0.0.0` inside the container.                                           |
+| `DB_PATH`            | `./remindarr.db` | SQLite file path. Compose uses `/app/data/remindarr.db`. Use a local disk and one instance per database.         |
+| `LOG_LEVEL`          | `info`           | One of `debug`, `info`, `warn` or `error`                                                                        |
+| `CORS_ORIGIN`        | _(empty)_        | Comma-separated allowed browser origins. Same-origin access needs no extra setting.                              |
 
 ## Rate limits and proxies
 
-Bun uses the network peer for rate-limit identity. `TRUSTED_PROXIES` defaults to empty; set exact comma-separated proxy IPs only when your reverse proxy overwrites `X-Forwarded-For` or appends the actual client address. Chains are traversed from the trusted peer toward the first untrusted address. Workers use the platform's `CF-Connecting-IP` and atomic D1 counters. Both runtimes return HTTP 503 with `Retry-After` when enforcement is unavailable.
+The server limits clients by the network peer address. Trust only explicit proxy IPs that replace or append the real client address in `X-Forwarded-For`. The server walks the chain from the trusted peer to the first untrusted IP. Leave the list empty for direct access. Rate limits use process-local counters and reset when the server restarts.
 
 | Variable                       | Default   | Description                                 |
 | ------------------------------ | --------- | ------------------------------------------- |
@@ -26,34 +27,44 @@ Bun uses the network peer for rate-limit identity. `TRUSTED_PROXIES` defaults to
 
 ## TMDB
 
+The local catalog works without a key. Configure a [TMDB API key](https://www.themoviedb.org/settings/api) to populate a new library or refresh imported data. The local database retains titles and metadata. Poster URLs can still point to external image hosts.
+
 | Variable                  | Default   | Description                                                              |
 | ------------------------- | --------- | ------------------------------------------------------------------------ |
+| `TMDB_API_KEY`            | _(empty)_ | Live metadata, discovery, CSV title resolution and sync                  |
 | `TMDB_COUNTRY`            | `HR`      | Primary country code for streaming availability (`US`, `GB`, `DE`, etc.) |
 | `TMDB_LANGUAGE`           | `en`      | Language for titles and metadata                                         |
 | `TMDB_FALLBACK_COUNTRIES` | _(empty)_ | Comma-separated fallback country codes                                   |
-| `TMDB_API_TIMEOUT_MS`     | `15000`   | TMDB API request timeout in milliseconds                                 |
+| `TMDB_API_TIMEOUT_MS`     | `5000`    | TMDB API request timeout in milliseconds                                 |
 
 ## Sync
 
-| Variable             | Default      | Description                    |
-| -------------------- | ------------ | ------------------------------ |
-| `SYNC_TITLES_CRON`   | `0 3 * * *`  | Cron schedule for title sync   |
-| `SYNC_EPISODES_CRON` | `30 3 * * *` | Cron schedule for episode sync |
+Set `ENABLE_BACKGROUND_JOBS=false` before rehearsing a [restore](restore.md). This keeps scheduled and queued work paused, including notification delivery, syncs, cleanup and backups. It does not sandbox manual requests or sign-ins. Review imported jobs and notification destinations before enabling them.
+
+| Variable                 | Default      | Description                            |
+| ------------------------ | ------------ | -------------------------------------- |
+| `ENABLE_BACKGROUND_JOBS` | `true`       | Enables the local worker and scheduler |
+| `JOB_HANDLER_TIMEOUT_MS` | `300000`     | Timeout for a job attempt              |
+| `SYNC_TRENDING_CRON`     | `0 5 * * *`  | Refresh trending metadata              |
+| `TRENDING_TIME_WINDOW`   | `week`       | Trending window, `day` or `week`       |
+| `SYNC_TITLES_CRON`       | `0 3 * * *`  | Cron schedule for title sync           |
+| `SYNC_EPISODES_CRON`     | `30 3 * * *` | Cron schedule for episode sync         |
 
 ## Authentication
 
 ### OIDC
 
-OIDC settings can be set via env vars (take precedence) or configured at runtime via the admin UI.
+Local sign-in is enabled by default. Configure OpenID Connect through the admin UI or environment. Register `${BASE_URL}/api/auth/callback/pocketid` with the provider. Before turning on exclusive login, link existing users in **Settings → Account** and verify that an administrator can log in through the provider. See [homelab setup](homelab.md) for the exact callback, proxy and role settings.
 
-| Variable             | Default   | Description                            |
-| -------------------- | --------- | -------------------------------------- |
-| `OIDC_ISSUER_URL`    | _(empty)_ | OIDC provider issuer URL               |
-| `OIDC_CLIENT_ID`     | _(empty)_ | OIDC client ID                         |
-| `OIDC_CLIENT_SECRET` | _(empty)_ | OIDC client secret                     |
-| `OIDC_REDIRECT_URI`  | _(empty)_ | OIDC callback URL                      |
-| `OIDC_ADMIN_CLAIM`   | _(empty)_ | JWT claim used to determine admin role |
-| `OIDC_ADMIN_VALUE`   | _(empty)_ | Expected value of the admin claim      |
+| Variable             | Default   | Description                                                                               |
+| -------------------- | --------- | ----------------------------------------------------------------------------------------- |
+| `OIDC_ONLY`          | `false`   | Require Pocket ID for every interactive login. Switching this setting signs everyone out. |
+| `OIDC_ISSUER_URL`    | _(empty)_ | OIDC provider issuer URL                                                                  |
+| `OIDC_CLIENT_ID`     | _(empty)_ | OIDC client ID                                                                            |
+| `OIDC_CLIENT_SECRET` | _(empty)_ | OIDC client secret                                                                        |
+| `OIDC_REDIRECT_URI`  | _(empty)_ | OIDC callback URL                                                                         |
+| `OIDC_ADMIN_CLAIM`   | _(empty)_ | JWT claim used to determine admin role                                                    |
+| `OIDC_ADMIN_VALUE`   | _(empty)_ | Expected value of the admin claim                                                         |
 
 ### Passkeys (WebAuthn)
 
@@ -67,7 +78,7 @@ OIDC settings can be set via env vars (take precedence) or configured at runtime
 
 ### Web Push (VAPID)
 
-Generate VAPID keys with: `npx web-push generate-vapid-keys`
+Generate VAPID keys with `npx web-push generate-vapid-keys`
 
 | Variable            | Default   | Description                                                        |
 | ------------------- | --------- | ------------------------------------------------------------------ |
@@ -76,6 +87,8 @@ Generate VAPID keys with: `npx web-push generate-vapid-keys`
 | `VAPID_SUBJECT`     | _(empty)_ | Contact URI for the push service (e.g. `mailto:admin@example.com`) |
 
 ## Database Backups
+
+See [backup setup and verification](backups.md). Backups require a writable local directory and an enabled worker.
 
 | Variable        | Default     | Description                                                |
 | --------------- | ----------- | ---------------------------------------------------------- |
@@ -91,24 +104,29 @@ Enables direct "Watch on Netflix/Disney+" links. Requires a [RapidAPI](https://r
 | -------------------------------- | ----------- | -------------------------------- |
 | `STREAMING_AVAILABILITY_API_KEY` | _(empty)_   | RapidAPI key                     |
 | `SYNC_DEEP_LINKS_CRON`           | `0 4 * * *` | Cron schedule for deep link sync |
-| `SA_DAILY_BUDGET`                | `95`        | Max API requests per day         |
 
-## Caching
+## Plex
 
-### Outbound integration destinations
+| Variable                 | Default                 | Description                       |
+| ------------------------ | ----------------------- | --------------------------------- |
+| `PLEX_CLIENT_ID`         | `remindarr-plex-client` | Client identity for Plex requests |
+| `SYNC_PLEX_CRON`         | `0 5 * * *`             | Watched state sync                |
+| `SYNC_PLEX_LIBRARY_CRON` | `0 6 * * *`             | Library sync                      |
+
+## Outbound integration destinations
 
 Custom webhook, ntfy, Gotify, Apprise, Plex and push-service origins must be approved by
-the operator. Set comma-separated **exact origins**, including a non-default port:
+the operator. Include the port for non-default ports and use comma-separated **exact origins**.
 
 ```dotenv
 OUTBOUND_ALLOWED_ORIGINS=https://hooks.example.com,https://notify.example.com
 OUTBOUND_PRIVATE_ORIGINS=http://192.168.1.20:32400,http://gotify.internal:8080
 ```
 
-The first setting permits public destinations only; DNS answers containing
+The first setting permits public destinations only. DNS answers containing
 loopback, private, link-local or reserved addresses are rejected. The second
 explicitly permits the named internal services. These settings come from the
-process environment or Workers bindings, never a user's integration settings.
+process environment. Users cannot change these settings through the integration form.
 No wildcards, paths, URL credentials or redirects are accepted. Requests time
 out after 10 seconds and response bodies are limited to 8 MiB. Provider response
 bodies are not returned by the notifier test API.
@@ -120,7 +138,7 @@ the public-address check is a DNS preflight, not connection-level DNS pinning.
 Use network egress controls when untrusted DNS or compromised allowed services
 are in the deployment's threat model.
 
-### Apprise
+## Apprise
 
 The Apprise notifier posts to your own
 [Apprise API](https://github.com/caronc/apprise-api) server, which forwards to
@@ -138,7 +156,7 @@ If Apprise reports that some services failed (HTTP 424), the delivery history
 shows a failure, but that message is not retried, because a retry would notify
 the working services again. The notifier stays on and sends the next one as usual.
 
-### Offline access
+## Offline access
 
 After an authenticated online visit, the browser may retain the current account's
 library, calendar and visited title details in IndexedDB. Access expires at the
@@ -155,17 +173,22 @@ of exactly one HTTP request after a crash. Queued work expires with offline
 access and is deliberately discarded by logout. Episode changes require an
 online connection. Browser storage must be enabled.
 
+## Caching
+
 | Variable                   | Default   | Description                                                |
 | -------------------------- | --------- | ---------------------------------------------------------- |
-| `CACHE_BACKEND`            | `memory`  | Cache backend: `memory`, `redis`, or `kv`                  |
+| `CACHE_BACKEND`            | `memory`  | Use `memory` or `redis`                                    |
 | `REDIS_URL`                | _(empty)_ | Redis connection URL (required when using `redis` backend) |
 | `CACHE_MAX_MEMORY_ENTRIES` | `1000`    | Max entries in the memory cache                            |
 | `CACHE_TTL_GENRES`         | `86400`   | Genre cache TTL in seconds                                 |
 | `CACHE_TTL_PROVIDERS`      | `86400`   | Provider cache TTL in seconds                              |
 | `CACHE_TTL_LANGUAGES`      | `86400`   | Language cache TTL in seconds                              |
 | `CACHE_TTL_SEARCH`         | `300`     | Search result cache TTL in seconds                         |
-| `CACHE_TTL_DETAILS`        | `3600`    | Title details cache TTL in seconds                         |
+| `CACHE_TTL_DETAILS`        | `86400`   | Title details cache TTL in seconds                         |
 | `CACHE_TTL_BROWSE`         | `900`     | Browse cache TTL in seconds                                |
+| `CACHE_TTL_FEED_ICS`       | `300`     | Calendar feed cache TTL in seconds                         |
+| `CACHE_TTL_STREAMING`      | `86400`   | Streaming availability cache TTL in seconds                |
+| `CACHE_TTL_TRENDING`       | `86400`   | Trending cache TTL in seconds                              |
 
 ## Observability
 

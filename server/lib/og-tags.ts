@@ -1,8 +1,11 @@
+import { CONFIG } from "../config";
 import {
   getYearInReview,
   type YearInReview,
 } from "../db/repository/year-in-review";
 import { getUserByWrappedShareToken } from "../db/repository/wrapped-shares";
+import { getUserByWatchlistShareToken } from "../db/repository/users";
+import { getSharedWatchlistTitles } from "../db/repository/tracked";
 
 export function escapeOg(value: string): string {
   return value
@@ -47,17 +50,23 @@ export function wrappedOgDescription(review: YearInReview): string {
   return parts.join(" · ");
 }
 
-export function wrappedOgImage(review: YearInReview): string | null {
-  const poster =
-    review.top_shows[0]?.poster_url ?? review.first_watch?.poster_url ?? null;
+function previewPoster(poster: string | null | undefined): string | null {
   if (!poster) return null;
-  if (poster.startsWith("http")) return poster;
-  return `https://image.tmdb.org/t/p/w342${poster}`;
+  // Local imports can contain a path while the parser stores a complete URL.
+  return /^https?:\/\//i.test(poster)
+    ? poster
+    : `${CONFIG.TMDB_IMAGE_BASE_URL}/w342${poster}`;
+}
+
+export function wrappedOgImage(review: YearInReview): string | null {
+  return previewPoster(
+    review.top_shows[0]?.poster_url ?? review.first_watch?.poster_url,
+  );
 }
 
 /**
- * OG tags for `/share/wrapped/:token/:year`, shared by the Bun and Workers
- * entry points. Only a Year in Review token for that exact year resolves;
+ * OG tags for `/share/wrapped/:token/:year`.
+ * Only a Year in Review token for that exact year resolves;
  * a watchlist share token or another year's token yields no tags.
  */
 export async function wrappedShareOgTags(
@@ -74,4 +83,40 @@ export async function wrappedShareOgTags(
     description: wrappedOgDescription(review),
     image: wrappedOgImage(review),
   });
+}
+
+export async function watchlistShareOgTags(token: string): Promise<string> {
+  if (!/^[a-f0-9]{32}$/.test(token)) return "";
+  const user = await getUserByWatchlistShareToken(token);
+  if (!user) return "";
+  const titles = await getSharedWatchlistTitles(user.id);
+  const count = titles.length;
+  const username = user.displayUsername ?? user.username;
+  return buildOgTags({
+    title: `${username}'s Watchlist — Remindarr`,
+    description: `${count} title${count !== 1 ? "s" : ""} tracked by @${username}`,
+    image: previewPoster(titles[0]?.poster_url),
+  });
+}
+
+/** Read the static shell without caching any user's revocable preview. */
+export async function renderSharePage(
+  tags: string,
+  index: Blob = Bun.file("./frontend/dist/index.html"),
+) {
+  const html = await index.text().catch(
+    () =>
+      // The frontend dev server may be running without a production build.
+      "<!DOCTYPE html><html><head><title>Remindarr</title></head><body></body></html>",
+  );
+  return new Response(
+    tags ? html.replace("</head>", () => `${tags}\n  </head>`) : html,
+    {
+      headers: {
+        "Content-Type": "text/html; charset=utf-8",
+        "Cache-Control": "private, no-store",
+        "Referrer-Policy": "no-referrer",
+      },
+    },
+  );
 }

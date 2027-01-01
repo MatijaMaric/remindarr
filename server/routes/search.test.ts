@@ -31,9 +31,11 @@ const searchApp = (await import("./search")).default;
 
 let app: Hono<AppEnv>;
 let spies: ReturnType<typeof spyOn>[] = [];
+const previousKey = CONFIG.TMDB_API_KEY;
 
 beforeEach(() => {
   setupTestDb();
+  CONFIG.TMDB_API_KEY = "test-key";
 
   app = new Hono<AppEnv>();
   app.route("/search", searchApp);
@@ -57,12 +59,80 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  CONFIG.TMDB_API_KEY = previousKey;
   for (const spy of spies) spy.mockRestore();
   spies = [];
 });
 
 afterAll(() => {
   teardownTestDb();
+});
+
+describe("GET /search without a TMDB key", () => {
+  beforeEach(() => {
+    CONFIG.TMDB_API_KEY = "";
+  });
+
+  it("searches original titles literally, respecting language, year and TMDB score", async () => {
+    await upsertTitles([
+      makeParsedTitle({
+        title: "Test",
+        originalTitle: "100% local",
+        originalLanguage: "hr",
+        scores: { imdbScore: null, imdbVotes: null, tmdbScore: 8.5 },
+      }),
+      makeParsedTitle({
+        id: "movie-2",
+        title: "1000 local",
+        originalLanguage: "hr",
+      }),
+      makeParsedTitle({
+        id: "movie-3",
+        title: "100% local",
+        originalLanguage: "en",
+      }),
+      makeParsedTitle({
+        id: "movie-4",
+        title: "100% local",
+        originalLanguage: "hr",
+        releaseYear: 2000,
+      }),
+      makeParsedTitle({
+        id: "movie-5",
+        title: "100% local",
+        originalLanguage: "hr",
+        scores: { imdbScore: 9, imdbVotes: 100, tmdbScore: 3 },
+      }),
+    ]);
+    const res = await app.request(
+      "/search?q=100%25&language=hr&year_min=2010&year_max=2025&min_rating=7",
+    );
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.count).toBe(1);
+    expect(body.titles[0]).toMatchObject({
+      id: "movie-123",
+      originalTitle: "100% local",
+      isTracked: false,
+      scores: { tmdbScore: 8.5 },
+    });
+    expect(body.people).toEqual([]);
+    expect(tmdbClient.searchMulti).not.toHaveBeenCalled();
+    expect(tmdbClient.getMovieGenres).not.toHaveBeenCalled();
+    expect(tmdbClient.fetchMovieDetails).not.toHaveBeenCalled();
+  });
+
+  it("does not use private follow history as a local people index", async () => {
+    const user = await createUser("follower", "hash");
+    await followPerson(
+      user,
+      { id: 1, name: "Test Person", profilePath: null },
+      [],
+    );
+    const res = await app.request("/search?q=test&type=PERSON");
+    expect(await res.json()).toEqual({ titles: [], people: [], count: 0 });
+    expect(tmdbClient.searchMulti).not.toHaveBeenCalled();
+  });
 });
 
 describe("GET /search", () => {

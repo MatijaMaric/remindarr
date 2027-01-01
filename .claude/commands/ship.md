@@ -9,7 +9,7 @@ Ship a feature branch as a pull request. Runs the full validation gauntlet, then
 
 Run steps 1 and 2 in parallel, then step 3:
 
-1. `bun run check` — full CI pipeline (tsc + lint + tests + build + wrangler dry-run)
+1. `bun run check` — full project validation
 2. `bun run sentry:env-check` — Sentry env vars (warn if `SENTRY_AUTH_TOKEN` missing, don't block)
 3. `bun run test:e2e -- --project=chromium` — Playwright e2e suite
 

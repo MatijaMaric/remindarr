@@ -1,7 +1,11 @@
-import { describe, it, expect, afterEach, spyOn } from "bun:test";
+import { describe, it, expect, beforeEach, afterEach, spyOn } from "bun:test";
+import { getCache, initCache } from "../cache";
+import { MemoryCache } from "../cache/memory";
+import { CONFIG } from "../config";
 import * as tmdbClient from "./client";
 import { getRegionProviders } from "./region-providers";
 
+let originalKey: string;
 let spies: ReturnType<typeof spyOn>[] = [];
 
 function mockProviders(
@@ -14,12 +18,39 @@ function mockProviders(
   ];
 }
 
+beforeEach(() => {
+  initCache(new MemoryCache(10));
+  originalKey = CONFIG.TMDB_API_KEY;
+  CONFIG.TMDB_API_KEY = "test-key";
+});
+
 afterEach(() => {
+  CONFIG.TMDB_API_KEY = originalKey;
   for (const spy of spies) spy.mockRestore();
   spies = [];
 });
 
 describe("getRegionProviders", () => {
+  it("returns an empty list without fetching on a keyless miss", async () => {
+    CONFIG.TMDB_API_KEY = "";
+    mockProviders([], []);
+    expect(await getRegionProviders()).toEqual([]);
+    for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("uses a cached TV list without fetching missing movie providers", async () => {
+    CONFIG.TMDB_API_KEY = "";
+    mockProviders([], []);
+    const cache = getCache();
+    const key = `tmdb:providers:tv:${CONFIG.COUNTRY}:${tmdbClient.tmdbLanguage()}`;
+    const provider = { id: 119, name: "Prime Video", iconUrl: "pv.jpg" };
+    await cache.set(key, [provider], 60);
+    expect(await getRegionProviders()).toEqual([
+      { ...provider, id: 9, technicalName: "prime_video" },
+    ]);
+    for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+  });
+
   it("merges movie and TV lists and dedupes by ID", async () => {
     mockProviders(
       [

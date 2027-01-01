@@ -442,6 +442,34 @@
       "when": 1791158400000,
       "tag": "0062_users_deletion_requested_at",
       "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "6",
+      "when": 1798818960000,
+      "tag": "0063_local_rate_limits",
+      "breakpoints": true
+    },
+    {
+      "idx": 64,
+      "version": "6",
+      "when": 1798818960001,
+      "tag": "0064_pending_job_order",
+      "breakpoints": true
+    },
+    {
+      "idx": 65,
+      "version": "6",
+      "when": 1798819320000,
+      "tag": "0065_credential_account_ids",
+      "breakpoints": true
+    },
+    {
+      "idx": 66,
+      "version": "6",
+      "when": 1798819320001,
+      "tag": "0066_kiosk_token_index",
+      "breakpoints": true
     }
   ]
 }

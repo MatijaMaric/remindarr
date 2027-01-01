@@ -1,0 +1,25 @@
+{
+  "id": "movie-12345",
+  "objectType": "MOVIE",
+  "title": "Obscure Film",
+  "originalTitle": "Obscure Film",
+  "releaseYear": 2020,
+  "releaseDate": "2020-03-01",
+  "runtimeMinutes": 90,
+  "shortDescription": "A film with no streaming providers in the configured country.",
+  "genres": ["Horror"],
+  "originalLanguage": "en",
+  "imdbId": null,
+  "tmdbId": "12345",
+  "posterUrl": null,
+  "backdropUrl": null,
+  "ageCertification": null,
+  "tmdbUrl": "https://www.themoviedb.org/movie/12345",
+  "offers": [],
+  "offersFetched": true,
+  "scores": {
+    "imdbScore": null,
+    "imdbVotes": null,
+    "tmdbScore": 5.2
+  }
+}

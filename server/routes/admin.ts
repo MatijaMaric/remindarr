@@ -71,7 +71,7 @@ const userIdParam = z.object({ id: userIdSchema });
 
 /**
  * Callback to recreate the auth instance after OIDC settings change.
- * Registered by the entry point (index.ts on Bun, no-op on CF Workers).
+ * Registered by the HTTP server on startup.
  */
 let _onOidcSettingsChanged: (() => Promise<void>) | null = null;
 
@@ -161,7 +161,7 @@ app.put("/settings", zValidator("json", updateSettingsSchema), async (c) => {
     }
   }
 
-  // On Bun, recreate auth instance to pick up new OIDC config
+  // Recreate auth so new settings take effect without restarting.
   if (_onOidcSettingsChanged) {
     try {
       await _onOidcSettingsChanged();
@@ -310,14 +310,19 @@ const SAFE_CONFIG_KEYS: Array<{
     envVar: "CACHE_BACKEND",
   },
   {
-    key: "JOB_QUEUE_BACKEND",
-    value: () => CONFIG.JOB_QUEUE_BACKEND,
-    envVar: "JOB_QUEUE_BACKEND",
+    key: "ENABLE_BACKGROUND_JOBS",
+    value: () => CONFIG.ENABLE_BACKGROUND_JOBS,
+    envVar: "ENABLE_BACKGROUND_JOBS",
   },
   {
     key: "CORS_ORIGIN",
     value: () => CONFIG.CORS_ORIGIN,
     envVar: "CORS_ORIGIN",
+  },
+  {
+    key: "OIDC_ONLY",
+    value: () => CONFIG.OIDC_ONLY,
+    envVar: "OIDC_ONLY",
   },
   {
     key: "OIDC_ISSUER_URL",
@@ -477,6 +482,9 @@ app.put(
   zValidator("param", userIdParam),
   zValidator("json", resetPasswordSchema),
   async (c) => {
+    if (CONFIG.OIDC_ONLY) {
+      return c.json({ error: "Pocket ID sign-in required" }, 403);
+    }
     const { id } = c.req.valid("param");
     const { password } = c.req.valid("json");
     const actingUser = c.get("user")!;

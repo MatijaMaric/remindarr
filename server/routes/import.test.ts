@@ -65,27 +65,29 @@ function createMockAuth() {
 // ─── CSV unit tests ─────────────────────────────────────────────────────────
 
 describe("parseCsv", () => {
-  it("parses a simple CSV", () => {
+  beforeEach(setupTestDb);
+  afterEach(teardownTestDb);
+  it("parses a simple CSV", async () => {
     const csv = "Name,Year\nInception,2010\nDune,2021";
-    const rows = parseCsv(csv);
+    const rows = await parseCsv(csv);
     expect(rows).toHaveLength(2);
     expect(rows[0]).toEqual({ Name: "Inception", Year: "2010" });
     expect(rows[1]).toEqual({ Name: "Dune", Year: "2021" });
   });
 
-  it("handles quoted fields with commas", () => {
+  it("handles quoted fields with commas", async () => {
     const csv = `Title,Note\n"Hello, World",Test`;
-    const rows = parseCsv(csv);
+    const rows = await parseCsv(csv);
     expect(rows[0]["Title"]).toBe("Hello, World");
   });
 
-  it("returns empty array for header-only CSV", () => {
-    const rows = parseCsv("Name,Year\n");
+  it("returns empty array for header-only CSV", async () => {
+    const rows = await parseCsv("Name,Year\n");
     expect(rows).toHaveLength(0);
   });
 
-  it("returns empty array for empty string", () => {
-    expect(parseCsv("")).toHaveLength(0);
+  it("returns empty array for empty string", async () => {
+    expect(await parseCsv("")).toHaveLength(0);
   });
 });
 
@@ -355,6 +357,16 @@ describe("POST /import/csv", () => {
     expect(body.error).toBe("Validation failed");
     expect(Array.isArray(body.issues)).toBe(true);
     expect(body.issues.length).toBeGreaterThan(0);
+  });
+
+  it("rejects CSV rows with an oversized header before resolving titles", async () => {
+    const res = await app.request("/import/csv", {
+      method: "POST",
+      headers: { Cookie: userCookie },
+      body: makeFormData("Const" + ",".repeat(4096) + "\ntt1234567"),
+    });
+    expect(res.status).toBe(400);
+    expect((await res.json()).error).toContain("too many columns");
   });
 
   it("returns 400 for unrecognized CSV format", async () => {
@@ -694,7 +706,9 @@ describe("POST /import/csv batching", () => {
 
   it("reports every row as failed when the database is down", async () => {
     resolveById();
-    (repository.upsertTitles as any).mockRejectedValue(new Error("D1 down"));
+    (repository.upsertTitles as any).mockRejectedValue(
+      new Error("SQLite unavailable"),
+    );
     const body = await importCsv(imdbCsv(3));
 
     expect(body).toMatchObject({ imported: 0, failed: 3, skipped: 0 });

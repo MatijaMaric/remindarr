@@ -7,7 +7,7 @@ interface CacheEntry {
 
 /**
  * In-memory cache with TTL expiry and max-entries eviction.
- * Values are JSON-serialized for consistency with Redis/KV backends.
+ * Values are JSON-serialized for consistency with Redis.
  */
 export class MemoryCache implements Cache {
   private store = new Map<string, CacheEntry>();

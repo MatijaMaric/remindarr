@@ -4,6 +4,8 @@ description: "Task list for Known For on Person Detail Page"
 
 # Tasks: Known For on Person Detail Page
 
+> **Historical record.** This document describes the original release. See the [current runtime decision](../../docs/adr/0001-local-runtime.md) for deployment and verification.
+
 **Input**: Design documents from `/specs/002-person-known-for/`
 
 **Prerequisites**: plan.md ✅, spec.md ✅, research.md ✅, data-model.md ✅, contracts/known-for-ui.md ✅, quickstart.md ✅

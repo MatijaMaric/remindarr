@@ -1,5 +1,7 @@
-import { describe, expect, it } from "bun:test";
-import { crc32, createZip, toCsv } from "./zip";
+import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { nativeQuery } from "../native";
+import { setupTestDb, teardownTestDb } from "../test-utils/setup";
+import { crc32, createZip } from "./zip";
 import { readZip } from "../test-utils/read-zip";
 
 describe("crc32", () => {
@@ -24,19 +26,28 @@ describe("createZip", () => {
   });
 });
 
-describe("toCsv", () => {
-  it("quotes separators, quotes and newlines and blanks nulls", () => {
-    expect(toCsv([{ a: 'say "hi", ok', b: null, c: "two\nlines" }])).toBe(
+describe("Rust CSV export", () => {
+  beforeEach(setupTestDb);
+  afterEach(teardownTestDb);
+  async function toCsv(rows: Record<string, unknown>[]) {
+    const result = await nativeQuery<Record<string, string>>("csv.export", {
+      tables: { rows },
+    });
+    return result.rows;
+  }
+
+  it("quotes separators, quotes and newlines and blanks nulls", async () => {
+    expect(await toCsv([{ a: 'say "hi", ok', b: null, c: "two\nlines" }])).toBe(
       'a,b,c\r\n"say ""hi"", ok",,"two\nlines"\r\n',
     );
   });
 
-  it("uses the union of keys as the header", () => {
-    expect(toCsv([{ a: 1 }, { b: 2 }])).toBe("a,b\r\n1,\r\n,2\r\n");
+  it("uses the union of keys as the header", async () => {
+    expect(await toCsv([{ a: 1 }, { b: 2 }])).toBe("a,b\r\n1,\r\n,2\r\n");
   });
 
-  it("neutralises spreadsheet formulas in strings but not numbers", () => {
-    expect(toCsv([{ a: "=HYPERLINK(1)", b: -3 }])).toBe(
+  it("neutralises spreadsheet formulas in strings but not numbers", async () => {
+    expect(await toCsv([{ a: "=HYPERLINK(1)", b: -3 }])).toBe(
       "a,b\r\n'=HYPERLINK(1),-3\r\n",
     );
   });

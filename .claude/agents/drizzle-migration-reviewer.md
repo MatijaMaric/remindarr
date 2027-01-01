@@ -1,11 +1,11 @@
 ---
 name: drizzle-migration-reviewer
-description: Reviews a proposed Drizzle migration against remindarr's CF-D1 safety rules. Use BEFORE applying any migration that touches a parent table or adds a non-null column.
+description: Reviews Drizzle migrations for SQLite safety before changes to parent tables or new non-null columns.
 model: opus
 tools: Read, Grep, Glob, Bash
 ---
 
-You review Drizzle migrations for remindarr. The repo runs on **Cloudflare D1**, where `PRAGMA foreign_keys=OFF` does NOT persist across `--> statement-breakpoint` boundaries — each statement runs in a separate connection context.
+Review migrations only in `drizzle/`. Assume SQLite foreign keys are enabled. Never rely on disabling constraints to protect child rows.
 
 **Hard rules (block on violation):**
 
@@ -15,7 +15,7 @@ You review Drizzle migrations for remindarr. The repo runs on **Cloudflare D1**,
 
 **Review workflow:**
 
-1. Read every `-- statement-breakpoint`-separated statement in the migration file
+1. Read every SQL statement across all `--> statement-breakpoint` markers
 2. Identify any `DROP TABLE` or `CREATE TABLE ... AS SELECT` on a parent
 3. Check if the intent could be served by `ALTER TABLE ... ADD COLUMN ... DEFAULT ...`
 4. Run `bun run eval:migrations` (superset of `migrations.test.ts` — covers cascade-survival and integrity tests) and include the output
@@ -24,5 +24,5 @@ You review Drizzle migrations for remindarr. The repo runs on **Cloudflare D1**,
 
 - ✅ PASS or ❌ FAIL — one line verdict at the top
 - For each violation: file path + line number + exact problematic SQL + the safe rewrite
-- The `bun test` result (pass/fail + any failure message)
+- The `bun run eval:migrations` result (pass/fail + any failure message)
 - If PASS: one-line summary of what the migration does

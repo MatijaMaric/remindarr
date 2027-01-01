@@ -729,10 +729,7 @@ app.patch(
             await enqueueAdhoc(
               "release-reminder",
               { userId: user.id, titleId },
-              {
-                runAt: releaseDateTime,
-                maxAttempts: 1,
-              },
+              { runAt: releaseDateTime },
             );
             scheduledFor = releaseDateTime.toISOString();
             log.info("Scheduled release reminder", {
@@ -747,7 +744,7 @@ app.patch(
       }
     } catch (err) {
       // Do not show a reminder as enabled after its queue operation failed.
-      // A delayed job that was accepted before an RPC failure also sees this flag.
+      // The worker checks this flag before sending any remaining pending job.
       if (enabled) await setRemindOnRelease(titleId, user.id, false);
       throw err;
     }

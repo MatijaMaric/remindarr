@@ -11,36 +11,41 @@ import {
   failJob,
   tickCrons,
   recoverStaleJobs,
-  cleanupOldJobs,
   getCronExpression,
   type JobHandler,
 } from "./queue";
 
 const POLL_INTERVAL_MS = 30_000; // Check for jobs every 30s
 const CRON_TICK_INTERVAL_MS = 60_000; // Check cron schedules every 60s
-const CLEANUP_INTERVAL_MS = 24 * 60 * 60_000; // Clean old jobs daily
 // Per name, keep claiming jobs until the queue is empty or this much time has
 // passed, so fan-out jobs drain in one tick without starving other names (#1442).
 const NAME_BUDGET_MS = 10_000;
 
-const handlers = new Map<string, JobHandler>();
+const handlers = new Map<
+  string,
+  { handler: JobHandler; ready?: () => boolean }
+>();
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 let cronTimer: ReturnType<typeof setInterval> | null = null;
-let cleanupTimer: ReturnType<typeof setInterval> | null = null;
 // Guards: a tick never overlaps the previous one, and a name whose handler has
 // not settled (e.g. it lost the withTimeout race and is still running) is not
 // claimed again until it does.
-let processing = false;
-const unsettled = new Set<string>();
+let processing: Promise<void> | undefined;
+const unsettled = new Map<string, Promise<void>>();
 // Bumped by stopWorker so an in-flight tick stops claiming new jobs.
 let generation = 0;
 
-export function registerHandler(name: string, handler: JobHandler) {
-  handlers.set(name, handler);
+export function registerHandler(
+  name: string,
+  handler: JobHandler,
+  ready?: () => boolean,
+) {
+  handlers.set(name, { handler, ready });
 }
 
 export function getHandler(name: string): JobHandler | undefined {
-  return handlers.get(name);
+  const entry = handlers.get(name);
+  return entry?.ready && !entry.ready() ? undefined : entry?.handler;
 }
 
 async function withTimeout<T>(
@@ -71,10 +76,15 @@ async function withTimeout<T>(
 
 export async function processJobs(budgetMs = NAME_BUDGET_MS) {
   if (processing) return;
-  processing = true;
+  const tick = Promise.withResolvers<void>();
+  processing = tick.promise;
   const gen = generation;
   try {
-    for (const [name, handler] of handlers) {
+    for (const name of handlers.keys()) {
+      // Leave queued imports and backfills pending if their integration is
+      // temporarily unavailable. Completing a no-op would discard that work.
+      const handler = getHandler(name);
+      if (!handler) continue;
       const start = performance.now();
       while (
         gen === generation &&
@@ -88,7 +98,8 @@ export async function processJobs(budgetMs = NAME_BUDGET_MS) {
       }
     }
   } finally {
-    processing = false;
+    processing = undefined;
+    tick.resolve();
   }
 }
 
@@ -108,16 +119,12 @@ async function runNext(name: string, handler: JobHandler): Promise<boolean> {
   const jobStart = performance.now();
   try {
     const exec = () => {
-      unsettled.add(name);
-      let run: Promise<void>;
-      try {
-        // Call synchronously (before the timeout is armed), as before #1442.
-        run = Promise.resolve(handler(job));
-      } catch (err) {
-        unsettled.delete(name);
-        throw err;
-      }
-      run = run.finally(() => unsettled.delete(name));
+      // Call synchronously before arming the timer. A synchronous exception
+      // leaves no promise to drain.
+      const run = Promise.resolve(handler(job)).finally(() =>
+        unsettled.delete(name),
+      );
+      unsettled.set(name, run);
       return withTimeout(run, CONFIG.JOB_HANDLER_TIMEOUT_MS, name);
     };
     if (cronExpr) {
@@ -149,35 +156,45 @@ async function runNext(name: string, handler: JobHandler): Promise<boolean> {
 }
 
 export function startWorker() {
+  if (pollTimer) return;
   // Cron runs missed during downtime are not backfilled: `recoverStaleJobs`
   // only re-queues jobs that were already claimed when the process died, and
   // `tickCrons` computes the next run from "now" rather than "last run".
   // This is intentional — it prevents restart storms after long outages.
-  recoverStaleJobs();
+  recoverStaleJobs(0);
 
   // Poll for pending jobs
-  pollTimer = setInterval(() => processJobs(), POLL_INTERVAL_MS);
+  const poll = () => {
+    void processJobs().catch((err) => log.error("Job polling failed", { err }));
+  };
+  pollTimer = setInterval(poll, POLL_INTERVAL_MS);
 
   // Tick cron schedules
-  cronTimer = setInterval(tickCrons, CRON_TICK_INTERVAL_MS);
-
-  // Clean up old completed/failed jobs daily
-  cleanupTimer = setInterval(() => cleanupOldJobs(30), CLEANUP_INTERVAL_MS);
+  cronTimer = setInterval(() => {
+    try {
+      tickCrons();
+    } catch (err) {
+      log.error("Scheduling jobs failed", { err });
+    }
+  }, CRON_TICK_INTERVAL_MS);
 
   // Run an initial tick immediately
   tickCrons();
-  processJobs();
+  poll();
 
   log.info("Worker started");
 }
 
-export function stopWorker() {
+export async function stopWorker() {
   generation++;
   if (pollTimer) clearInterval(pollTimer);
   if (cronTimer) clearInterval(cronTimer);
-  if (cleanupTimer) clearInterval(cleanupTimer);
   pollTimer = null;
   cronTimer = null;
-  cleanupTimer = null;
+  // Keep the database and cache open until the tick records its result.
+  // A timed-out handler can outlive that tick and still use either service.
+  // The process shutdown deadline bounds the wait if a handler hangs.
+  await processing;
+  await Promise.allSettled(unsettled.values());
   log.info("Worker stopped");
 }

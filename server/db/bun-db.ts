@@ -1,13 +1,6 @@
-/**
- * Bun-specific database initialization.
- *
- * This module isolates the bun:sqlite dependency so that the CF Workers
- * entry point (which uses D1) never transitively imports it.
- */
 import { Database } from "bun:sqlite";
-import { drizzle, type BunSQLiteDatabase } from "drizzle-orm/bun-sqlite";
-import { migrate } from "drizzle-orm/bun-sqlite/migrator";
-import crypto from "node:crypto";
+import { drizzle } from "drizzle-orm/bun-sqlite";
+import { readMigrationFiles } from "drizzle-orm/migrator";
 import fs from "node:fs";
 import path from "node:path";
 import { CONFIG } from "../config";
@@ -16,9 +9,10 @@ import { schemaExports, setDbSingleton } from "./schema";
 import type { DrizzleDb } from "../platform/types";
 
 const log = logger.child({ module: "migration" });
+export const migrationsFolder = path.resolve(import.meta.dir, "../../drizzle");
 
-let drizzleDb: BunSQLiteDatabase<typeof schemaExports>;
-let rawDb: Database;
+let drizzleDb: DrizzleDb | undefined;
+let rawDb: Database | undefined;
 
 /**
  * Detect and transform a legacy (pre-Drizzle) database so that the
@@ -33,9 +27,9 @@ let rawDb: Database;
  * 1. Drops the old sessions table (ephemeral; users re-login)
  * 2. Adds missing columns to users
  * 3. Creates new tables (sessions, account, verification)
- * 4. Seeds __drizzle_migrations so migration 0000 is skipped
+ * 4. Signals the caller to record migration 0000 without replaying it
  */
-function migrateLegacyDb(db: Database, migrationsFolder: string): void {
+function migrateLegacyDb(db: Database): boolean {
   // Check what needs fixing. We look at concrete schema details rather than
   // __drizzle_migrations (Drizzle creates that table before running any SQL,
   // so after a failed attempt it exists but is empty/stale).
@@ -54,7 +48,7 @@ function migrateLegacyDb(db: Database, migrationsFolder: string): void {
   const needsUsersFix =
     existingCols.size > 0 && !existingCols.has("updated_at");
 
-  if (!needsSessionsFix && !needsUsersFix) return; // nothing to do
+  if (!needsSessionsFix && !needsUsersFix) return false;
 
   log.info("Legacy/partial database detected — transforming schema");
 
@@ -143,112 +137,56 @@ function migrateLegacyDb(db: Database, migrationsFolder: string): void {
 
   db.exec("DROP TABLE IF EXISTS schema_version");
 
-  // Seed __drizzle_migrations so migration 0000 is marked as already applied
-  const journal = JSON.parse(
-    fs.readFileSync(path.join(migrationsFolder, "meta/_journal.json"), "utf-8"),
-  );
-  const firstEntry = journal.entries[0];
-  const sqlContent = fs.readFileSync(
-    path.join(migrationsFolder, `${firstEntry.tag}.sql`),
-    "utf-8",
-  );
-  const hash = crypto.createHash("sha256").update(sqlContent).digest("hex");
-
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS "__drizzle_migrations" (
-      id INTEGER PRIMARY KEY AUTOINCREMENT,
-      hash TEXT NOT NULL,
-      created_at NUMERIC
-    )
-  `);
-  // Only insert if not already seeded (e.g. from a previous partial run)
-  const existing = db
-    .prepare(`SELECT id FROM "__drizzle_migrations" WHERE created_at = ?`)
-    .get(firstEntry.when);
-  if (!existing) {
-    db.prepare(
-      `INSERT INTO "__drizzle_migrations" ("hash", "created_at") VALUES (?, ?)`,
-    ).run(hash, firstEntry.when);
-  }
-
   log.info("Legacy database transformation complete");
+  return true;
 }
 
 /**
- * Fix databases where migrations 0002/0003 were skipped because their
- * `when` timestamps in _journal.json were smaller than the already-applied
- * migrations 0000/0001. Drizzle only applies migrations with
- * created_at > max(applied), so the misordered timestamps caused skips.
- *
- * We apply the skipped SQL directly and record them in __drizzle_migrations
- * so Drizzle won't re-run them. Migrations 0001/0002 aren't idempotent
- * (ALTER TABLE ADD COLUMN, CREATE INDEX without IF NOT EXISTS), so we
- * can't simply clear the tracker and let Drizzle re-run everything.
+ * Some historical migrations are dated earlier than their predecessors.
+ * Drizzle's MAX(created_at) watermark skips those when upgrading an existing
+ * file. Apply its journal in order, matching each entry separately. Hashes
+ * also identify 0002/0003 in files created before their timestamps changed.
  */
-function fixSkippedMigrations(db: Database, migrationsFolder: string): void {
-  const migrationsTable = db
-    .prepare(
-      "SELECT name FROM sqlite_master WHERE type='table' AND name='__drizzle_migrations'",
-    )
-    .get() as { name: string } | null;
-  if (!migrationsTable) return;
+export function migrateDatabase(
+  db: Database,
+  migrations = readMigrationFiles({ migrationsFolder }),
+): void {
+  db.transaction(() => {
+    const transformed = migrateLegacyDb(db);
+    db.run(`CREATE TABLE IF NOT EXISTS __drizzle_migrations (
+      id INTEGER PRIMARY KEY AUTOINCREMENT, hash TEXT NOT NULL, created_at NUMERIC
+    )`);
+    const applied = db
+      .query<
+        { created_at: number; hash: string },
+        []
+      >("SELECT created_at, hash FROM __drizzle_migrations")
+      .all();
+    const dates = new Set(applied.map((row) => row.created_at));
+    const hashes = new Set(applied.map((row) => row.hash));
+    const newest = Math.max(...migrations.map((entry) => entry.folderMillis));
+    if (applied.some((row) => row.created_at > newest)) {
+      throw new Error("Database was migrated by a newer version of Remindarr.");
+    }
 
-  const titleGenresTable = db
-    .prepare(
-      "SELECT name FROM sqlite_master WHERE type='table' AND name='title_genres'",
-    )
-    .get() as { name: string } | null;
-  if (titleGenresTable) return; // already migrated, nothing to fix
-
-  const count = db
-    .prepare("SELECT COUNT(*) as cnt FROM __drizzle_migrations")
-    .get() as { cnt: number };
-  if (count.cnt === 0) return;
-
-  log.info(
-    "Detected skipped migrations (title_genres missing) — applying manually",
-  );
-
-  const journal = JSON.parse(
-    fs.readFileSync(path.join(migrationsFolder, "meta/_journal.json"), "utf-8"),
-  );
-
-  // Apply migration 0002 (indexes) — use IF NOT EXISTS to be safe
-  db.exec(
-    "CREATE INDEX IF NOT EXISTS `idx_providers_technical_name` ON `providers` (`technical_name`)",
-  );
-  db.exec(
-    "CREATE INDEX IF NOT EXISTS `idx_watched_episodes_user_id` ON `watched_episodes` (`user_id`)",
-  );
-  const m0002 = journal.entries[2];
-  const hash0002 = crypto
-    .createHash("sha256")
-    .update(
-      fs.readFileSync(path.join(migrationsFolder, `${m0002.tag}.sql`), "utf-8"),
-    )
-    .digest("hex");
-  db.prepare(
-    `INSERT INTO "__drizzle_migrations" ("hash", "created_at") VALUES (?, ?)`,
-  ).run(hash0002, m0002.when);
-
-  // Apply migration 0003 (title_genres)
-  const m0003sql = fs.readFileSync(
-    path.join(migrationsFolder, `${journal.entries[3].tag}.sql`),
-    "utf-8",
-  );
-  const statements = m0003sql
-    .split("--> statement-breakpoint")
-    .map((s) => s.trim())
-    .filter(Boolean);
-  for (const stmt of statements) {
-    db.exec(stmt);
-  }
-  const hash0003 = crypto.createHash("sha256").update(m0003sql).digest("hex");
-  db.prepare(
-    `INSERT INTO "__drizzle_migrations" ("hash", "created_at") VALUES (?, ?)`,
-  ).run(hash0003, journal.entries[3].when);
-
-  log.info("Skipped migrations applied successfully");
+    for (const [index, migration] of migrations.entries()) {
+      if (dates.has(migration.folderMillis) || hashes.has(migration.hash))
+        continue;
+      if (!(index === 0 && transformed)) {
+        for (const statement of migration.sql) {
+          // A prepared statement propagates constraint errors even when the
+          // migration file ends with whitespace after its semicolon.
+          if (!statement.trim()) continue;
+          using prepared = db.prepare(statement);
+          prepared.run();
+        }
+      }
+      db.run(
+        "INSERT INTO __drizzle_migrations (hash, created_at) VALUES (?, ?)",
+        [migration.hash, migration.folderMillis],
+      );
+    }
+  }).immediate();
 }
 
 /**
@@ -257,53 +195,71 @@ function fixSkippedMigrations(db: Database, migrationsFolder: string): void {
  * then registers the Drizzle instance as the global singleton.
  */
 export function initBunDb(): DrizzleDb {
-  if (!drizzleDb) {
-    rawDb = new Database(CONFIG.DB_PATH, { create: true });
-    rawDb.run("PRAGMA journal_mode = WAL");
-    rawDb.run("PRAGMA foreign_keys = ON");
-
-    // Transform legacy schema before Drizzle migrations run
-    const migrationsFolder = path.resolve(import.meta.dir, "../../drizzle");
-    migrateLegacyDb(rawDb, migrationsFolder);
-
-    // Fix: migrations 0002/0003 had timestamps earlier than 0000/0001,
-    // causing Drizzle to skip them (it only applies migrations with
-    // created_at > last applied). Apply them manually if missing.
-    fixSkippedMigrations(rawDb, migrationsFolder);
-
-    drizzleDb = drizzle(rawDb, { schema: schemaExports });
-
-    // Run Drizzle migrations (idempotent, tracks state in __drizzle_migrations)
-    migrate(drizzleDb, { migrationsFolder });
-    log.info("Database migrations applied");
-
-    setDbSingleton(drizzleDb as DrizzleDb);
-  }
-  return drizzleDb as DrizzleDb;
+  if (drizzleDb) return drizzleDb;
+  return openDb(new Database(CONFIG.DB_PATH, { create: true }), false);
 }
 
-/** Get the raw bun:sqlite Database for edge cases (Bun only). */
+function openDb(db: Database, fromSnapshot: boolean): DrizzleDb {
+  try {
+    // Independent connections may take turns writing to the local file.
+    db.run("PRAGMA busy_timeout = 5000");
+    // Unjournaled exports must never be treated as an empty database or
+    // upgraded in place. The restore command checks them before publication.
+    if (
+      !fromSnapshot &&
+      db
+        .query(
+          `SELECT 1 FROM pragma_table_info('users')
+         WHERE name = 'deletion_requested_at'
+           AND NOT EXISTS (SELECT 1 FROM sqlite_schema WHERE name = '__drizzle_migrations')`,
+        )
+        .get()
+    ) {
+      throw new Error(
+        "Unjournaled database. Use bun run db:restore with a new destination.",
+      );
+    }
+    db.run("PRAGMA journal_mode = WAL");
+    db.run("PRAGMA foreign_keys = ON");
+
+    const connection = drizzle(db, { schema: schemaExports });
+    if (!fromSnapshot) {
+      migrateDatabase(db);
+      log.info("Database migrations applied");
+    }
+
+    rawDb = db;
+    drizzleDb = connection;
+    setDbSingleton(drizzleDb);
+    return drizzleDb;
+  } catch (error) {
+    db.close(true);
+    throw error;
+  }
+}
+
+/** Get the underlying SQLite connection, initializing it on first use. */
 export function getRawDb(): Database {
   if (!rawDb) initBunDb();
-  return rawDb;
+  return rawDb!;
 }
 
-/** Reset DB singletons (for testing with in-memory databases) */
+/** Finalize all statements so file-backed tests can delete the DB immediately. */
 export function resetDb() {
-  if (rawDb) rawDb.close();
-  drizzleDb = undefined!;
-  rawDb = undefined!;
-  setDbSingleton(undefined!);
+  rawDb?.close(true);
+  drizzleDb = undefined;
+  rawDb = undefined;
+  setDbSingleton(undefined);
 }
 
 /** Restore a DB from a serialized snapshot (test use only — skips migration replay). */
 export function initBunDbFromSnapshot(snapshot: Uint8Array): DrizzleDb {
-  if (drizzleDb) return drizzleDb as DrizzleDb;
-  rawDb = Database.deserialize(snapshot);
-  rawDb.run("PRAGMA foreign_keys = ON");
-  drizzleDb = drizzle(rawDb, { schema: schemaExports });
-  setDbSingleton(drizzleDb as DrizzleDb);
-  return drizzleDb as DrizzleDb;
+  if (drizzleDb) return drizzleDb;
+  if (CONFIG.DB_PATH === ":memory:") {
+    return openDb(Database.deserialize(snapshot), true);
+  }
+  fs.writeFileSync(CONFIG.DB_PATH, snapshot, { flag: "wx", mode: 0o600 });
+  return openDb(new Database(CONFIG.DB_PATH, { readwrite: true }), true);
 }
 
 /** Serialize the current raw DB to a buffer (test use only). */

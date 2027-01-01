@@ -33,61 +33,16 @@ function JobStatusBadge({ status }: { status: string }) {
   );
 }
 
-function minutesSince(iso: string | null): number | null {
-  if (!iso) return null;
-  return Math.floor((Date.now() - new Date(iso).getTime()) / 60_000);
-}
-
-function cronIntervalMinutes(cron: string): number {
-  // Handle common patterns: */5 * * * * → 5, 0 * * * * → 60, 0 0 * * * → 1440
-  const everyN = /^\*\/(\d+)\s/.exec(cron);
-  if (everyN) return parseInt(everyN[1], 10);
-  if (/^0 \* \* \* \*/.test(cron)) return 60;
-  if (/^0 0 \* \* \*/.test(cron)) return 1440;
-  return 60;
-}
-
-function BootstrapFreshnessBadge({
-  lastSeenAt,
+function BackgroundJobsSection({
+  data,
+  loading,
 }: {
-  lastSeenAt: string | null;
+  data?: api.JobsResponse;
+  loading: boolean;
 }) {
-  const mins = minutesSince(lastSeenAt);
-  if (mins === null) {
-    return <SStatusPill kind="error">Bootstrap: Never</SStatusPill>;
-  }
-  const kind: "ok" | "amber" | "error" | "neutral" =
-    mins <= 10 ? "ok" : mins <= 30 ? "amber" : "error";
-  return <SStatusPill kind={kind}>{`Bootstrap: ${mins}m ago`}</SStatusPill>;
-}
-
-function AlarmFreshnessBadge({
-  alarmLastCompletedAt,
-  cron,
-}: {
-  alarmLastCompletedAt: string | null;
-  cron: string;
-}) {
-  const mins = minutesSince(alarmLastCompletedAt);
-  if (mins === null) {
-    return <SStatusPill kind="neutral">Alarm: Never</SStatusPill>;
-  }
-  const interval = cronIntervalMinutes(cron);
-  const kind: "ok" | "amber" | "error" | "neutral" =
-    mins <= interval * 2 ? "ok" : mins <= interval * 4 ? "amber" : "error";
-  return <SStatusPill kind={kind}>{`Alarm: ${mins}m ago`}</SStatusPill>;
-}
-
-function BackgroundJobsSection() {
   const qc = useQueryClient();
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
-
-  const { data, isLoading: loading } = useQuery({
-    queryKey: ["admin-jobs"],
-    queryFn: ({ signal }) => api.getJobs(signal),
-    refetchInterval: 15_000,
-  });
 
   const triggerJobMutation = useMutation({
     mutationFn: (name: string) => api.triggerJob(name),
@@ -102,7 +57,7 @@ function BackgroundJobsSection() {
 
   if (loading) {
     return (
-      <SCard title="Background jobs" subtitle="Cron + queue workers.">
+      <SCard title="Background jobs">
         <div className="text-muted-foreground text-sm">Loading jobs...</div>
       </SCard>
     );
@@ -111,27 +66,26 @@ function BackgroundJobsSection() {
   return (
     <SCard
       title="Background jobs"
-      subtitle="Remindarr's cron + queue workers. Auto-refreshes every 15 seconds."
+      subtitle="Local schedules and queue history refresh every 15 seconds."
     >
       <div className="space-y-3">
         {msg && <SMessage kind="success">{msg}</SMessage>}
         {err && <SMessage kind="error">{err}</SMessage>}
 
-        {data?.crons.length === 0 && (
+        {!data && <SMessage kind="error">Could not load jobs.</SMessage>}
+        {data && !data.backgroundJobsEnabled && (
+          <p className="text-muted-foreground text-sm">
+            Background jobs are disabled. Set ENABLE_BACKGROUND_JOBS=true and
+            restart to resume them.
+          </p>
+        )}
+        {data?.backgroundJobsEnabled && data.crons.length === 0 && (
           <p className="text-muted-foreground text-sm">
             No scheduled jobs configured.
           </p>
         )}
 
-        {data && (
-          <div className="flex items-center gap-2">
-            <BootstrapFreshnessBadge
-              lastSeenAt={data.bootstrap?.lastSeenAt ?? null}
-            />
-          </div>
-        )}
-
-        {data && data.crons.length > 0 && (
+        {data?.backgroundJobsEnabled && data.crons.length > 0 && (
           <>
             <div className="hidden lg:grid grid-cols-[1.5fr_1fr_1.5fr_90px_100px] gap-3 px-3.5 pb-2 text-xs font-medium text-muted-foreground">
               <div>Job</div>
@@ -217,10 +171,6 @@ function BackgroundJobsSection() {
                     </div>
                     <div className="flex flex-col gap-1">
                       <SStatusPill kind={pillKind}>{pillText}</SStatusPill>
-                      <AlarmFreshnessBadge
-                        alarmLastCompletedAt={cron.alarmLastCompletedAt}
-                        cron={cron.cron}
-                      />
                     </div>
                     <div>
                       <SButton
@@ -228,8 +178,9 @@ function BackgroundJobsSection() {
                         small
                         onClick={() => triggerJobMutation.mutate(cron.name)}
                         disabled={
-                          triggerJobMutation.isPending &&
-                          triggerJobMutation.variables === cron.name
+                          !cron.enabled ||
+                          (triggerJobMutation.isPending &&
+                            triggerJobMutation.variables === cron.name)
                         }
                       >
                         {triggerJobMutation.isPending &&
@@ -336,6 +287,7 @@ function SettingField({
       ) : (
         <SInput
           type={type}
+          aria-label={label}
           value={value}
           onChange={onChange}
           placeholder={placeholder}
@@ -376,8 +328,7 @@ function AdminSection() {
       setClientSecret("");
       setRedirectUri(
         settings.oidc.redirect_uri.source !== "env"
-          ? settings.oidc.redirect_uri.value ||
-              `${window.location.origin}/api/auth/oidc/callback`
+          ? settings.oidc.redirect_uri.value
           : "",
       );
     }
@@ -389,18 +340,20 @@ function AdminSection() {
     setErr("");
     setSaving(true);
     try {
-      const body: Record<string, string> = {
-        oidc_issuer_url: issuerUrl,
-        oidc_client_id: clientId,
-        oidc_redirect_uri: redirectUri,
-      };
-      if (clientSecret) {
+      const body: Record<string, string> = {};
+      if (settings?.oidc.issuer_url.source !== "env")
+        body.oidc_issuer_url = issuerUrl.trim();
+      if (settings?.oidc.client_id.source !== "env")
+        body.oidc_client_id = clientId.trim();
+      if (settings?.oidc.redirect_uri.source !== "env")
+        body.oidc_redirect_uri = redirectUri.trim();
+      if (clientSecret && settings?.oidc.client_secret.source !== "env") {
         body.oidc_client_secret = clientSecret;
       }
       const result = await api.updateAdminSettings(body);
       setMsg(
         result.oidc_configured
-          ? "OIDC configured successfully"
+          ? "OIDC settings saved. Reload the page to manage linked accounts."
           : "Settings saved",
       );
       void qc.invalidateQueries({ queryKey: ["admin-settings"] });
@@ -415,6 +368,15 @@ function AdminSection() {
     return (
       <SCard title="OpenID Connect">
         <div className="text-muted-foreground text-sm">Loading settings...</div>
+      </SCard>
+    );
+  }
+  if (!settings) {
+    return (
+      <SCard title="OpenID Connect">
+        <SMessage kind="error">
+          Could not load OIDC settings. Reload to try again.
+        </SMessage>
       </SCard>
     );
   }
@@ -478,7 +440,7 @@ function AdminSection() {
           label="Redirect URI"
           value={redirectUri}
           onChange={setRedirectUri}
-          placeholder={`${window.location.origin}/api/auth/oidc/callback`}
+          placeholder={`${window.location.origin}/api/auth/callback/pocketid`}
           source={settings?.oidc.redirect_uri.source}
           envValue={
             settings?.oidc.redirect_uri.source === "env"
@@ -487,6 +449,10 @@ function AdminSection() {
           }
         />
 
+        <p className="text-sm text-muted-foreground">
+          Leave the redirect URI blank to use the callback under BASE_URL.
+          Register the exact callback URL with your provider.
+        </p>
         <div>
           <SButton type="submit" disabled={saving}>
             {saving ? "Saving..." : "Save OIDC settings"}
@@ -654,7 +620,7 @@ function LogTailSection() {
   );
 }
 
-function MaintenanceSection() {
+function MaintenanceSection({ backupEnabled }: { backupEnabled?: boolean }) {
   const [msg, setMsg] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
@@ -665,7 +631,7 @@ function MaintenanceSection() {
     setBusy(action);
     try {
       await fn();
-      setMsg(`${action} completed`);
+      setMsg(action);
     } catch (e: unknown) {
       setErr(e instanceof Error ? e.message : String(e));
     } finally {
@@ -704,17 +670,27 @@ function MaintenanceSection() {
                 run("Backup queued", api.triggerBackup);
               }
             }}
-            disabled={busy !== null}
+            disabled={busy !== null || !backupEnabled}
           >
             {busy === "Backup queued" ? "Queuing..." : "Backup now"}
           </SButton>
         </div>
+        {backupEnabled === false && (
+          <p className="text-sm text-muted-foreground">
+            Backups require a writable BACKUP_DIR and enabled background jobs.
+          </p>
+        )}
       </div>
     </SCard>
   );
 }
 
 export default function AdminTab() {
+  const { data: jobs, isLoading } = useQuery({
+    queryKey: ["admin-jobs"],
+    queryFn: ({ signal }) => api.getJobs(signal),
+    refetchInterval: 15_000,
+  });
   return (
     <>
       <Link
@@ -728,11 +704,13 @@ export default function AdminTab() {
           →
         </span>
       </Link>
-      <BackgroundJobsSection />
+      <BackgroundJobsSection data={jobs} loading={isLoading} />
       <AdminSection />
       <RuntimeConfigSection />
       <LogTailSection />
-      <MaintenanceSection />
+      <MaintenanceSection
+        backupEnabled={jobs && jobs.backgroundJobsEnabled && jobs.backupEnabled}
+      />
     </>
   );
 }

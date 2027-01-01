@@ -58,7 +58,7 @@ export function enqueueJob(
   const dataStr = data ? JSON.stringify(data) : null;
 
   const result = db
-    .prepare(
+    .query(
       "INSERT INTO jobs (name, data, run_at, max_attempts, created_at) VALUES (?, ?, ?, ?, ?)",
     )
     .run(name, dataStr, runAt, maxAttempts, now);
@@ -66,21 +66,31 @@ export function enqueueJob(
   return Number(result.lastInsertRowid);
 }
 
+/** Scheduled work is per instance. Repeat triggers share the active job ID. */
+export function enqueueCronJob(name: string): number {
+  const active = getRawDb()
+    .query(
+      "SELECT id FROM jobs WHERE name = ? AND status IN ('pending', 'running') LIMIT 1",
+    )
+    .get(name) as { id: number } | null;
+  return active?.id ?? enqueueJob(name);
+}
+
 export function claimNextJob(name: string): Job | null {
   const db = getRawDb();
   const now = new Date().toISOString();
 
-  // Normalize legacy SQLite timestamps when comparing against ISO timestamps.
-  // Atomically claim one pending job that's ready to run
+  // Keep this expression in sync with idx_jobs_pending_order. It sorts legacy
+  // SQLite and ISO dates together. The row ID breaks ties in submission order.
   const row = db
-    .prepare(
+    .query(
       `UPDATE jobs
        SET status = 'running', started_at = ?, attempts = attempts + 1
        WHERE id = (
          SELECT id FROM jobs
          WHERE name = ? AND status = 'pending'
            AND strftime('%Y-%m-%dT%H:%M:%fZ', run_at) <= ?
-         ORDER BY strftime('%Y-%m-%dT%H:%M:%fZ', run_at) ASC
+         ORDER BY strftime('%Y-%m-%dT%H:%M:%fZ', run_at) ASC, id ASC
          LIMIT 1
        )
        RETURNING *`,
@@ -92,8 +102,8 @@ export function claimNextJob(name: string): Job | null {
 
 export function completeJob(id: number) {
   const db = getRawDb();
-  db.prepare(
-    "UPDATE jobs SET status = 'completed', completed_at = ? WHERE id = ?",
+  db.query(
+    "UPDATE jobs SET status = 'completed', completed_at = ?, error = NULL WHERE id = ?",
   ).run(new Date().toISOString(), id);
 }
 
@@ -116,17 +126,18 @@ export function failJob(id: number, error: string) {
 }
 
 /**
- * Returns true if a job with the given name is already pending, running, or completed.
- * Used to prevent duplicate one-time migration jobs from being enqueued on every restart.
+ * A one-time job can have multiple pages. An earlier completed page must not
+ * block recovery if a later page failed and there is no outstanding work.
  */
 export function hasActiveJob(name: string): boolean {
   const db = getRawDb();
   const row = db
-    .prepare(
-      "SELECT id FROM jobs WHERE name = ? AND status IN ('pending', 'running', 'completed') LIMIT 1",
+    .query(
+      `SELECT status FROM jobs WHERE name = ?
+       ORDER BY status IN ('pending', 'running') DESC, id DESC LIMIT 1`,
     )
-    .get(name);
-  return row !== null;
+    .get(name) as { status: JobStatus } | null;
+  return row != null && row.status !== "failed";
 }
 
 export function cleanupOldJobs(retentionDays: number = 30) {
@@ -142,17 +153,18 @@ export function cleanupOldJobs(retentionDays: number = 30) {
   return result.changes;
 }
 
-// Reset jobs that were left running (e.g., after a crash)
+// At startup (zero minutes), every running job belongs to the previous
+// process. Recover even an immediately preceding crash or a missing timestamp.
 export function recoverStaleJobs(staleMinutes: number = 30) {
   const db = getRawDb();
   const cutoff = new Date(Date.now() - staleMinutes * 60_000).toISOString();
   const result = db
     .prepare(
-      `UPDATE jobs SET status = 'pending', error = 'Recovered after stale timeout'
+      `UPDATE jobs SET status = 'pending', started_at = NULL, error = 'Recovered interrupted job'
        WHERE status = 'running'
-       AND strftime('%Y-%m-%dT%H:%M:%fZ', started_at) < ?`,
+       AND (? = 0 OR strftime('%Y-%m-%dT%H:%M:%fZ', started_at) < ?)`,
     )
-    .run(cutoff);
+    .run(staleMinutes, cutoff);
   if (result.changes > 0) {
     log.info("Recovered stale jobs", { count: result.changes });
   }
@@ -172,7 +184,7 @@ export function getJobStats(): Record<
   const stats: Record<
     string,
     { pending: number; running: number; completed: number; failed: number }
-  > = {};
+  > = Object.create(null);
   for (const row of rows) {
     if (!stats[row.name]) {
       stats[row.name] = { pending: 0, running: 0, completed: 0, failed: 0 };
@@ -197,6 +209,11 @@ export function registerCron(name: string, cron: string) {
   log.info("Registered cron", { name, cron, nextRun });
 }
 
+/** Drop a persisted schedule when its integration is no longer configured. */
+export function unregisterCron(name: string) {
+  getRawDb().query("DELETE FROM cron_jobs WHERE name = ?").run(name);
+}
+
 export function tickCrons() {
   const db = getRawDb();
   const now = new Date().toISOString();
@@ -206,30 +223,21 @@ export function tickCrons() {
     .all(now) as CronJob[];
 
   for (const cron of dueCrons) {
-    // Check if there's already a pending/running job for this cron
-    const existing = db
-      .prepare(
-        "SELECT id FROM jobs WHERE name = ? AND status IN ('pending', 'running') LIMIT 1",
-      )
-      .get(cron.name);
-
-    if (!existing) {
-      enqueueJob(cron.name);
-      log.info("Cron enqueued", { name: cron.name });
-    }
-
     // Advance to next run
     const nextRun = getNextCronDate(cron.cron, new Date()).toISOString();
-    db.prepare(
-      "UPDATE cron_jobs SET last_run = ?, next_run = ? WHERE name = ?",
-    ).run(now, nextRun, cron.name);
+    db.transaction(() => {
+      enqueueCronJob(cron.name);
+      db.query(
+        "UPDATE cron_jobs SET last_run = ?, next_run = ? WHERE name = ?",
+      ).run(now, nextRun, cron.name);
+    })();
   }
 }
 
 export function getCronExpression(name: string): string | null {
   const db = getRawDb();
   const row = db
-    .prepare("SELECT cron FROM cron_jobs WHERE name = ? AND enabled = 1")
+    .query("SELECT cron FROM cron_jobs WHERE name = ? AND enabled = 1")
     .get(name) as { cron: string } | null;
   return row?.cron ?? null;
 }

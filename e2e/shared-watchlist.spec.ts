@@ -1,11 +1,15 @@
 import { test, expect } from "@playwright/test";
-import { isAuthGetSession, mockLoggedOut } from "./helpers";
+import {
+  isAuthGetSession,
+  mockLoggedOut,
+  mockTitleDestination,
+} from "./helpers";
 import { SharedWatchlistPage } from "./pages/shared-watchlist-page";
 
 test.describe.configure({ mode: "serial" });
 
 const MOCK_TITLE = {
-  id: "tt1234567",
+  id: "movie-12345",
   object_type: "MOVIE",
   title: "Test Movie",
   original_title: "Test Movie",
@@ -162,15 +166,19 @@ test.describe("Shared Watchlist page", () => {
     await swp.gotoWatchlist("nav-token");
     await swp.waitForVisible(swp.heading());
 
-    // Title card link is present with href to /title/tt1234567
+    // Title card link is present with href to /title/movie-12345
     const titleLink = page.getByRole("link", { name: "Test Movie" }).first();
     await expect(titleLink).toBeVisible();
-    await expect(titleLink).toHaveAttribute("href", "/title/tt1234567");
+    await expect(titleLink).toHaveAttribute("href", "/title/movie-12345");
 
     // Navigate via click and check URL
+    await mockTitleDestination(page, "movie-12345", "Test Movie");
     await titleLink.click();
-    await page.waitForURL("**/title/tt1234567**", { waitUntil: "commit" });
-    expect(page.url()).toContain("/title/tt1234567");
+    await page.waitForURL("**/title/movie-12345**", { waitUntil: "commit" });
+    expect(page.url()).toContain("/title/movie-12345");
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Test Movie" }),
+    ).toBeVisible();
   });
 
   test("TC-06: Loading skeleton is shown while the API request is in flight", async ({

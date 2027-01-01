@@ -1,5 +1,7 @@
 # Lighthouse Baseline Audit — 2026-05-04
 
+> **Historical record.** This document describes the original release. See the [current runtime decision](../../docs/adr/0001-local-runtime.md) for deployment and verification.
+
 ## Overview
 
 First structured Lighthouse audit for Remindarr (#505). Pages audited: Home, Browse, Title Detail, Settings, Calendar, and Profile — desktop and mobile form factors each.

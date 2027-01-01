@@ -95,7 +95,7 @@ type AuthHomeData = {
 };
 
 export default function HomePage() {
-  const { user, loading: authLoading } = useAuth();
+  const { user, providers, loading: authLoading } = useAuth();
   const { t } = useTranslation();
   const qc = useQueryClient();
   const [confirmingTitleId, setConfirmingTitleId] = useState<string | null>(
@@ -333,12 +333,14 @@ export default function HomePage() {
             >
               {t("landing.signIn")}
             </Link>
-            <Link
-              to="/signup"
-              className="px-6 py-2.5 border border-input hover:border-input text-foreground font-semibold rounded-md transition-colors"
-            >
-              {t("landing.signUp")}
-            </Link>
+            {providers?.local && (
+              <Link
+                to="/signup"
+                className="px-6 py-2.5 border border-input hover:border-input text-foreground font-semibold rounded-md transition-colors"
+              >
+                {t("landing.signUp")}
+              </Link>
+            )}
           </div>
         </div>
 

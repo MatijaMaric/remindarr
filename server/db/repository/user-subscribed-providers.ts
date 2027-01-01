@@ -25,16 +25,16 @@ export async function setSubscribedProviderIds(
   return traceDbQuery("setSubscribedProviderIds", async () => {
     const db = getDb();
     const canonical = Array.from(new Set(providerIds.map(canonicalProviderId)));
-    await db
-      .delete(userSubscribedProviders)
-      .where(eq(userSubscribedProviders.userId, userId))
-      .run();
-    if (canonical.length > 0) {
-      await db
-        .insert(userSubscribedProviders)
-        .values(canonical.map((providerId) => ({ userId, providerId })))
+    db.transaction((tx) => {
+      tx.delete(userSubscribedProviders)
+        .where(eq(userSubscribedProviders.userId, userId))
         .run();
-    }
+      if (canonical.length > 0) {
+        tx.insert(userSubscribedProviders)
+          .values(canonical.map((providerId) => ({ userId, providerId })))
+          .run();
+      }
+    });
   });
 }
 

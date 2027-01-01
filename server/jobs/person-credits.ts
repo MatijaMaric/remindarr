@@ -108,11 +108,7 @@ export async function dispatchPersonCreditChecks(): Promise<void> {
   const personIds = await listFollowedPersonIds();
   for (const personId of personIds) {
     try {
-      await enqueueAdhoc(
-        "check-person-credits",
-        { personId },
-        { detachTick: true },
-      );
+      await enqueueAdhoc("check-person-credits", { personId });
     } catch (err) {
       log.warn("Failed to enqueue person credit check", {
         personId,

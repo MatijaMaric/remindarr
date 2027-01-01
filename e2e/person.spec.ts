@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { mockLoggedOut } from "./helpers";
+import { mockLoggedOut, mockTitleDestination } from "./helpers";
 import { PersonPage } from "./pages/person-page";
 
 test.describe.configure({ mode: "serial" });
@@ -149,17 +149,16 @@ test.describe("Person page", () => {
     await pp.goto(287);
     await pp.waitForVisible(pp.heading());
 
-    // Find the Fight Club credit link and click it
+    await mockTitleDestination(page, "movie-550", "Fight Club");
     const fightClubLink = pp.creditLink("Fight Club");
     await pp.waitForVisible(fightClubLink);
     await fightClubLink.click();
     await page.waitForURL("**/title/movie-550**");
 
     expect(page.url()).toContain("/title/movie-550");
-    // Person page heading is no longer the primary h1 — URL confirms navigation succeeded
     await expect(
-      page.getByRole("heading", { level: 1, name: "Brad Pitt" }),
-    ).not.toBeVisible();
+      page.getByRole("heading", { level: 1, name: "Fight Club" }),
+    ).toBeVisible();
   });
 
   test("TC-04: empty state — person has no known credits", async ({ page }) => {

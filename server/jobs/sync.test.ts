@@ -1,12 +1,4 @@
-import {
-  describe,
-  it,
-  expect,
-  beforeEach,
-  afterAll,
-  mock,
-  spyOn,
-} from "bun:test";
+import { describe, it, expect, beforeEach, afterAll, spyOn } from "bun:test";
 import { setupTestDb, teardownTestDb } from "../test-utils/setup";
 import {
   enqueueJob,
@@ -15,13 +7,13 @@ import {
   claimNextJob,
   getJobStats,
 } from "./queue";
-import { registerHandler, processJobs, stopWorker } from "./worker";
+import { processJobs, stopWorker } from "./worker";
 
 // ─── Mocks ───────────────────────────────────────────────────────────────────
 
 // Mock Sentry to avoid side effects
 import Sentry from "../sentry";
-spyOn(Sentry, "withMonitor").mockImplementation(((
+const withMonitorSpy = spyOn(Sentry, "withMonitor").mockImplementation(((
   _slug: string,
   fn: () => unknown,
 ) => fn()) as typeof Sentry.withMonitor);
@@ -56,7 +48,7 @@ const mockListTrackedShows = spyOn(
 ).mockResolvedValue([]);
 
 // Mock enqueueAdhoc so the sync-episodes fan-out can be asserted without
-// touching the DO/jobs backend.
+// executing per-show work in the same polling pass.
 import * as backendModule from "./backend";
 const mockEnqueueAdhoc = spyOn(backendModule, "enqueueAdhoc").mockResolvedValue(
   undefined,
@@ -174,7 +166,12 @@ import { registerSyncJobs } from "./sync";
 
 // ─── Setup ───────────────────────────────────────────────────────────────────
 
+const originalTMDB = CONFIG.TMDB_API_KEY;
+const originalSA = CONFIG.STREAMING_AVAILABILITY_API_KEY;
+
 beforeEach(() => {
+  CONFIG.TMDB_API_KEY = "test-key";
+  CONFIG.STREAMING_AVAILABILITY_API_KEY = "";
   setupTestDb();
   mockFetchNewReleases.mockClear();
   mockUpsertTitles.mockClear();
@@ -201,8 +198,12 @@ beforeEach(() => {
   mockCheckStreamingDepartures.mockClear();
 });
 
-afterAll(() => {
-  stopWorker();
+afterAll(async () => {
+  CONFIG.TMDB_API_KEY = originalTMDB;
+  CONFIG.STREAMING_AVAILABILITY_API_KEY = originalSA;
+  await stopWorker();
+  withMonitorSpy.mockRestore();
+  captureExceptionSpy.mockRestore();
   teardownTestDb();
   // Restore all spies so they don't leak into other test files
   mockFetchNewReleases.mockRestore();
@@ -232,6 +233,51 @@ afterAll(() => {
 // ─── registerSyncJobs ────────────────────────────────────────────────────────
 
 describe("registerSyncJobs", () => {
+  it("leaves restored work queued until its integration is configured", async () => {
+    CONFIG.TMDB_API_KEY = "";
+    registerSyncJobs();
+    enqueueJob("sync-show-episodes", {
+      titleId: "tv-9",
+      tmdbId: "9",
+      title: "Pending",
+      userId: "user-9",
+      watchedEpisodes: [{ season: 1, episode: 1 }],
+    });
+    enqueueJob("migrate-offers");
+    await processJobs();
+    expect(getJobStats()["sync-show-episodes"].pending).toBe(1);
+    expect(getJobStats()["migrate-offers"].pending).toBe(1);
+    expect(mockSyncEpisodesForShow).not.toHaveBeenCalled();
+    expect(mockMigrateOffers).not.toHaveBeenCalled();
+
+    CONFIG.TMDB_API_KEY = "test-key";
+    registerSyncJobs();
+    await processJobs();
+    expect(mockSyncEpisodesForShow).toHaveBeenCalledTimes(1);
+    expect(mockGetEpisodeIdsBySE).toHaveBeenCalledWith("tv-9", [
+      { season: 1, episode: 1 },
+    ]);
+    expect(mockMigrateOffers).toHaveBeenCalledTimes(1);
+    expect(getJobStats()["sync-show-episodes"].completed).toBe(1);
+  });
+
+  it("omits unconfigured schedules and defers one-time backfills until a key exists", () => {
+    CONFIG.TMDB_API_KEY = "";
+    registerCron("sync-trending", "0 1 * * *");
+    registerCron("sync-deep-links", "0 1 * * *");
+    registerSyncJobs();
+    expect(getCronJobs().map((cron) => cron.name)).toEqual([
+      "sync-plex-library",
+      "sync-plex-watched",
+    ]);
+    expect(Object.keys(getJobStats())).toHaveLength(0);
+    CONFIG.TMDB_API_KEY = "configured";
+    registerSyncJobs();
+    expect(getJobStats()["migrate-titles"].pending).toBe(1);
+    expect(getJobStats()["migrate-backdrops"].pending).toBe(1);
+    expect(getJobStats()["migrate-offers"].pending).toBe(1);
+  });
+
   it("registers cron schedules for sync-titles and sync-episodes", () => {
     registerSyncJobs();
 
@@ -398,7 +444,7 @@ describe("sync-titles handler", () => {
     enqueueJob("sync-titles");
     await processJobs();
 
-    // Job should complete — alert failure must not propagate to the DO retry loop
+    // Job should complete without retrying the entire sync.
     expect(captureExceptionSpy).not.toHaveBeenCalled();
     // Departures check still runs despite alerts failure
     expect(mockCheckStreamingDepartures).toHaveBeenCalledWith(["title-1"]);
@@ -445,24 +491,16 @@ describe("sync-episodes handler", () => {
     await processJobs();
 
     expect(mockEnqueueAdhoc).toHaveBeenCalledTimes(2);
-    expect(mockEnqueueAdhoc).toHaveBeenCalledWith(
-      "sync-show-episodes",
-      {
-        titleId: "tv-1",
-        tmdbId: "1",
-        title: "Show One",
-      },
-      { detachTick: true },
-    );
-    expect(mockEnqueueAdhoc).toHaveBeenCalledWith(
-      "sync-show-episodes",
-      {
-        titleId: "tv-2",
-        tmdbId: "2",
-        title: "Show Two",
-      },
-      { detachTick: true },
-    );
+    expect(mockEnqueueAdhoc).toHaveBeenCalledWith("sync-show-episodes", {
+      titleId: "tv-1",
+      tmdbId: "1",
+      title: "Show One",
+    });
+    expect(mockEnqueueAdhoc).toHaveBeenCalledWith("sync-show-episodes", {
+      titleId: "tv-2",
+      tmdbId: "2",
+      title: "Show Two",
+    });
     // Fan-out only — no inline per-show sync in the cron handler.
     expect(mockSyncEpisodesForShow).not.toHaveBeenCalled();
     expect(mockSyncEpisodes).not.toHaveBeenCalled();
@@ -476,6 +514,28 @@ describe("sync-episodes handler", () => {
 
     expect(mockListTrackedShows).not.toHaveBeenCalled();
     expect(mockEnqueueAdhoc).not.toHaveBeenCalled();
+  });
+
+  it("continues after one failed enqueue but retries when all shows fail", async () => {
+    const shows = [
+      { id: "tv-1", tmdb_id: "1", title: "Show One" },
+      { id: "tv-2", tmdb_id: "2", title: "Show Two" },
+    ];
+    mockListTrackedShows
+      .mockResolvedValueOnce(shows)
+      .mockResolvedValueOnce(shows);
+    mockEnqueueAdhoc.mockRejectedValueOnce(new Error("first failed"));
+    enqueueJob("sync-episodes");
+    await processJobs();
+    expect(mockEnqueueAdhoc).toHaveBeenCalledTimes(2);
+    expect(getJobStats()["sync-episodes"].completed).toBe(1);
+    mockEnqueueAdhoc
+      .mockRejectedValueOnce(new Error("first failed"))
+      .mockRejectedValueOnce(new Error("second failed"));
+    enqueueJob("sync-episodes");
+    await processJobs();
+    expect(mockEnqueueAdhoc).toHaveBeenCalledTimes(4);
+    expect(getJobStats()["sync-episodes"].pending).toBe(1);
   });
 
   it("handles fan-out failure gracefully (job fails)", async () => {

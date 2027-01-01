@@ -1,9 +1,22 @@
-import { getMovieWatchProviders, getTvWatchProviders } from "./client";
+import { getCache } from "../cache";
+import { CONFIG } from "../config";
+import {
+  getMovieWatchProviders,
+  getTvWatchProviders,
+  tmdbLanguage,
+} from "./client";
 import { canonicalProviderId } from "../streaming-availability/provider-map";
 import type { ParsedProvider } from "./parser";
 
 function technicalName(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9]+/g, "_");
+}
+
+async function cachedProviders(type: "movie" | "tv") {
+  // Match the per-region keys used by the watch provider client.
+  const key = `tmdb:providers:${type}:${CONFIG.COUNTRY}:${tmdbLanguage()}`;
+  type Providers = Awaited<ReturnType<typeof getMovieWatchProviders>>;
+  return (await getCache().get<Providers>(key)) ?? [];
 }
 
 /**
@@ -16,10 +29,9 @@ function technicalName(name: string): string {
  * in Croatia) would otherwise be unselectable until such a title is synced.
  */
 export async function getRegionProviders(): Promise<ParsedProvider[]> {
-  const [movie, tv] = await Promise.all([
-    getMovieWatchProviders(),
-    getTvWatchProviders(),
-  ]);
+  const [movie, tv] = CONFIG.TMDB_API_KEY?.trim()
+    ? await Promise.all([getMovieWatchProviders(), getTvWatchProviders()])
+    : await Promise.all([cachedProviders("movie"), cachedProviders("tv")]);
   const all = [...movie, ...tv];
   // Canonical entries first, so when a duplicate TMDB entry (e.g. 119
   // "Amazon Prime Video") collapses onto a canonical ID, the canonical

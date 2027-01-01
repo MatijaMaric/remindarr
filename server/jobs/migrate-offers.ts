@@ -1,5 +1,5 @@
 import { eq, sql } from "drizzle-orm";
-import { getDb, titles, offers } from "../db/schema";
+import { getDb, titles } from "../db/schema";
 import { logger } from "../logger";
 import { fetchMovieDetails, fetchTvDetails } from "../tmdb/client";
 import { parseMovieDetails, parseTvDetails } from "../tmdb/parser";
@@ -16,7 +16,7 @@ const DEFAULT_BATCH_SIZE = 20;
  * One-time migration: fetches watch provider offers from TMDB
  * for all existing titles that have no offers in the database.
  *
- * Processes at most `batchSize` titles per call to stay within CF CPU limits.
+ * Limit each job to a batch so other work can run between batches.
  * Sets `offers_checked = 1` on each title after processing (regardless of
  * whether offers were found) so titles with no streaming availability are
  * not retried on every subsequent run.

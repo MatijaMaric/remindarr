@@ -27,6 +27,14 @@ jobs:
             server:
               - 'server/**'
               - 'drizzle/**'
+              - 'native/**'
+              - 'evals/**'
+              - 'scripts/**'
+              - 'e2e/**'
+              - 'Dockerfile'
+              - '.dockerignore'
+              - 'docker-compose.yml'
+              - 'examples/traefik/**'
               - 'package.json'
               - 'tsconfig.json'
               - 'bunfig.toml'
@@ -64,11 +72,17 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Type check (server)
-        run: bun run typecheck --noEmit
+      - name: Type check server and integration fixtures
+        run: bun run typecheck --noEmit && bun run typecheck --noEmit -p e2e/tsconfig.json && bun run typecheck --noEmit -p scripts/tsconfig.json
+
+      - name: Check Rust and tooling
+        run: bun run native:check && bun run test:scripts
 
       - name: Run server tests
         run: bun run test:server
+
+      - name: Run regression evaluations
+        run: bun run eval
 
   frontend:
     needs: detect
@@ -110,26 +124,51 @@ jobs:
       - name: Build frontend
         run: cd frontend && bun run build
 
-      - uses: actions/setup-node@v7
-        with:
-          node-version: "22"
-
       - name: Bundle size gate
-        run: bunx wrangler deploy --dry-run --outdir .wrangler/dry-run && bun run check:bundle
+        run: bun run check:bundle
+
+  container:
+    needs: detect
+    if: github.event_name == 'merge_group' || github.event_name == 'push' || needs.detect.outputs.server == 'true' || needs.detect.outputs.frontend == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+      - name: Check standalone and optional proxy configuration
+        env:
+          REMINDARR_HOST: remindarr.example.test
+          REMINDARR_LAN_CIDRS: 192.0.2.0/24
+          TRAEFIK_NETWORK: proxy
+        run: |
+          docker compose config --quiet
+          docker compose -f docker-compose.yml -f examples/traefik/compose.yml config --quiet
+      - name: Offline installation, restart and restore
+        run: bun run factory:smoke
 
   all-passed:
-    needs: [server, frontend]
+    needs: [server, frontend, container, detect]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - name: Check all jobs passed
         run: |
+          if [[ "${{ github.event_name }}" != "pull_request" ]]; then
+            [[ "${{ needs.server.result }}" == "success" ]]
+            [[ "${{ needs.frontend.result }}" == "success" ]]
+            [[ "${{ needs.container.result }}" == "success" ]]
+          fi
           if [[ "${{ needs.server.result }}" == "failure" || "${{ needs.server.result }}" == "cancelled" ]]; then
             echo "server job failed or was cancelled"
             exit 1
           fi
           if [[ "${{ needs.frontend.result }}" == "failure" || "${{ needs.frontend.result }}" == "cancelled" ]]; then
             echo "frontend job failed or was cancelled"
+            exit 1
+          fi
+          if [[ "${{ needs.container.result }}" == "failure" || "${{ needs.container.result }}" == "cancelled" || "${{ needs.detect.result }}" != "success" ]]; then
+            echo "change detection or container job failed or was cancelled"
             exit 1
           fi
           echo "All checks passed (or were skipped)"

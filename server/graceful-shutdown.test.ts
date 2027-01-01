@@ -26,6 +26,75 @@ afterAll(() => {
 });
 
 describe("createShutdownHandler", () => {
+  it("drains requests and in-flight jobs on repeated signals before closing shared resources", async () => {
+    capturedExitCode = undefined;
+    const jobs = Promise.withResolvers<void>();
+    const requests = Promise.withResolvers<void>();
+    const events: string[] = [];
+    const shutdown = createShutdownHandler({
+      server: {
+        stop: () => {
+          events.push("stop requests");
+          return requests.promise;
+        },
+      },
+      stopWorker: () => {
+        events.push("stop claims");
+        return jobs.promise;
+      },
+      closeCache: async () => {
+        events.push("close cache");
+      },
+      closeDb: () => {
+        events.push("close database");
+      },
+    });
+    const first = shutdown("SIGTERM");
+    const second = shutdown("SIGINT");
+    expect(first).toBe(second);
+    requests.resolve();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(events).toEqual(["stop requests", "stop claims"]);
+    expect(capturedExitCode).toBeUndefined();
+    jobs.resolve();
+    await Promise.all([first, second]);
+    expect(events).toEqual([
+      "stop requests",
+      "stop claims",
+      "close cache",
+      "close database",
+    ]);
+    expect(capturedExitCode ?? -1).toBe(0);
+  });
+
+  it("drains HTTP and the query engine before exit", async () => {
+    capturedExitCode = undefined;
+    const events: string[] = [];
+    const shutdown = createShutdownHandler({
+      server: {
+        stop: async () => {
+          await Promise.resolve();
+          events.push("requests completed");
+        },
+      },
+      stopWorker: () => {
+        events.push("no more jobs");
+      },
+      closeDb: async () => {
+        expect(capturedExitCode).toBeUndefined();
+        await Promise.resolve();
+        events.push("engine closed");
+      },
+    });
+    await shutdown("SIGTERM");
+    expect(events).toEqual([
+      "no more jobs",
+      "requests completed",
+      "engine closed",
+    ]);
+    expect(capturedExitCode ?? -1).toBe(0);
+  });
+
   it("stops the server, worker, flushes Sentry, closes DB, then exits 0", async () => {
     capturedExitCode = undefined;
     flushSpy.mockClear();

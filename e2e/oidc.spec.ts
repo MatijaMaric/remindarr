@@ -1,8 +1,13 @@
 import { test, expect } from "@playwright/test";
-import { MOCK_OIDC_URL, OIDC_PROVIDER_ID } from "./fixtures/constants";
+import { registerUser } from "./fixtures/auth";
+import {
+  MOCK_OIDC_URL,
+  OIDC_CALLBACK_PATH,
+  OIDC_PROVIDER_ID,
+} from "./fixtures/constants";
 
 test.describe("OIDC login flow", () => {
-  // The mock IdP's deny-next switch is shared state.
+  // The mock IdP's profile and deny-next switch are shared state.
   test.describe.configure({ mode: "serial" });
   // Conditional UI + virtual authenticators + social login all behave most
   // consistently on chromium. We only need the coverage once.
@@ -21,7 +26,8 @@ test.describe("OIDC login flow", () => {
       oidc: { name: string; providerId: string } | null;
     };
     expect(json.oidc).not.toBeNull();
-    expect(json.oidc?.providerId).toBe("pocketid");
+    expect(json.local).toBe(true);
+    expect(json.oidc?.providerId).toBe(OIDC_PROVIDER_ID);
   });
 
   test("completes OIDC roundtrip and signs the user in", async ({ page }) => {
@@ -38,7 +44,13 @@ test.describe("OIDC login flow", () => {
 
     // Clicking triggers better-auth's social sign-in, which 302s through the
     // mock authorize endpoint and lands back on the app with a session.
+    const callback = new URL(OIDC_CALLBACK_PATH, page.url()).href;
+    const authorization = page.waitForRequest(`${MOCK_OIDC_URL}/authorize?*`);
     await oidcButton.click();
+    const params = new URL((await authorization).url()).searchParams;
+    expect(params.get("redirect_uri")).toBe(callback);
+    expect(params.get("code_challenge_method")).toBe("S256");
+    expect(params.get("nonce")).toBeTruthy();
 
     // Successful flows land on "/" (callback `callbackURL: "/"` in LoginPage).
     await expect(page).toHaveURL("/", { timeout: 30_000 });
@@ -53,6 +65,82 @@ test.describe("OIDC login flow", () => {
       "expected get-session to return a non-null session body",
     ).not.toBeNull();
     expect(body?.user?.id).toBeTruthy();
+  });
+
+  test("a denied admin login cannot grant rights when the member links later", async ({
+    page,
+    request,
+    baseURL,
+  }) => {
+    const {
+      userId: localId,
+      username,
+      password,
+    } = await registerUser(request, {
+      email: "linkedmember@example.test",
+    });
+    expect(localId).toBeTruthy();
+    const setProfile = async (name: string) => {
+      const response = await request.post(
+        `${MOCK_OIDC_URL}/__test/profile?name=${name}`,
+      );
+      expect(response.status()).toBe(204);
+    };
+    const social = page.getByRole("button", {
+      name: /sign in with openid connect/i,
+    });
+    const expectMemberRole = async (role: "user" | "admin") => {
+      const session = await page.request.get(
+        "/api/auth/get-session?disableCookieCache=true",
+      );
+      expect(session.ok()).toBe(true);
+      const { user } = await session.json();
+      expect(user.id).toBe(localId);
+      expect(user.username).toBe(username);
+      expect(user.role).toBe(role);
+    };
+    const signInAgain = async () => {
+      const logout = await page.request.post("/api/auth/sign-out", {
+        headers: { Origin: baseURL! },
+        data: {},
+      });
+      expect(logout.ok()).toBe(true);
+      await page.goto("/login");
+      await social.click();
+      await expect(page).toHaveURL("/");
+    };
+
+    await setProfile("linked-admin");
+    try {
+      await page.goto("/login");
+      await social.click();
+      await expect(page).toHaveURL(/\/login\?.*error=account_not_linked/);
+      await expect(
+        page.getByText(/sign in with your existing account/i),
+      ).toBeVisible();
+
+      await setProfile("linked-member");
+      await page.getByLabel("Username").fill(username);
+      await page.getByLabel("Password", { exact: true }).fill(password);
+      await page.getByRole("button", { name: "Sign In", exact: true }).click();
+      await expect(page).toHaveURL("/");
+      await page.goto("/settings?tab=account");
+      await page.getByRole("button", { name: "Link account" }).click();
+      await expect(page.getByText(/your account is linked/i)).toBeVisible();
+      await expectMemberRole("user");
+      await signInAgain();
+      await expectMemberRole("user");
+
+      // Positive control: role mapping really is enabled for this issuer.
+      await setProfile("linked-admin");
+      await signInAgain();
+      await expectMemberRole("admin");
+      await setProfile("linked-member");
+      await signInAgain();
+      await expectMemberRole("user");
+    } finally {
+      await setProfile("default");
+    }
   });
 
   test("cancelling at the IdP returns to /login with an error and no session", async ({
@@ -81,7 +169,7 @@ test.describe("OIDC login flow", () => {
     page,
   }) => {
     await page.goto(
-      `/api/auth/oauth2/callback/${OIDC_PROVIDER_ID}?code=stale-code&state=expired-state`,
+      `${OIDC_CALLBACK_PATH}?code=stale-code&state=expired-state`,
     );
     await expect(page).toHaveURL(/\/login\?.*error=/, { timeout: 30_000 });
     await expect(page.getByText(/sign-in failed/i)).toBeVisible();

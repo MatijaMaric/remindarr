@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { CONFIG } from "../config";
 import { z } from "zod";
 import {
   ACCOUNT_DELETION_GRACE_DAYS,
@@ -6,7 +7,8 @@ import {
   getCredentialPasswordHash,
   requestAccountDeletion,
 } from "../db/repository/account-data";
-import { createZip, toCsv } from "../lib/zip";
+import { nativeQuery } from "../native";
+import { createZip } from "../lib/zip";
 import { zValidator } from "../lib/validator";
 import { err, ok } from "./response";
 import { logger } from "../logger";
@@ -26,6 +28,9 @@ app.get("/export", async (c) => {
   if (!data) return err(c, "User not found", 404);
 
   const exportedAt = new Date().toISOString();
+  const tables = await nativeQuery<Record<string, string>>("csv.export", {
+    tables: data.tables,
+  });
   const files = [
     {
       name: "profile.json",
@@ -41,9 +46,9 @@ app.get("/export", async (c) => {
         2,
       ),
     },
-    ...Object.entries(data.tables).map(([table, rows]) => ({
+    ...Object.entries(tables).map(([table, content]) => ({
       name: `${table}.csv`,
-      content: toCsv(rows),
+      content,
     })),
   ];
 
@@ -69,7 +74,11 @@ app.post("/delete", zValidator("json", deleteSchema), async (c) => {
     return err(c, "Type your username to confirm", 400);
   }
 
-  const hash = await getCredentialPasswordHash(user.id);
+  // A restored password is inactive in Pocket ID-only deployments. Require
+  // a recent provider sign-in for deletion, as for other SSO-only accounts.
+  const hash = CONFIG.OIDC_ONLY
+    ? null
+    : await getCredentialPasswordHash(user.id);
   if (hash) {
     const platform = c.get("platform");
     const valid =

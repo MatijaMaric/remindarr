@@ -1,5 +1,7 @@
 # Tasks: Trending on Home
 
+> **Historical record.** This document describes the original release. See the [current runtime decision](../../docs/adr/0001-local-runtime.md) for deployment and verification.
+
 **Input**: Design documents from `/specs/001-trending-home/`
 
 **Prerequisites**: plan.md, spec.md, research.md, data-model.md, contracts/trending-api.md

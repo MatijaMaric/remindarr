@@ -1,7 +1,14 @@
 import { describe, it, expect, beforeEach, afterAll } from "bun:test";
 import { setupTestDb, teardownTestDb } from "../../test-utils/setup";
-import { createUser } from "./users";
+import { getDb, account, sessions } from "../schema";
+import { eq } from "drizzle-orm";
+import { getCredentialPasswordHash } from "./account-data";
 import {
+  createSession,
+  createUser,
+  deleteExpiredSessions,
+  getSessionWithUser,
+  updateUserPassword,
   getWatchlistShareToken,
   setWatchlistShareToken,
   getUserByWatchlistShareToken,
@@ -15,6 +22,39 @@ beforeEach(() => {
 
 afterAll(() => {
   teardownTestDb();
+});
+
+describe("local accounts", () => {
+  it("uses the stable user ID for Better Auth credential lookup and password resets", async () => {
+    const userId = await createUser("admin", "initial");
+    const row = getDb()
+      .select()
+      .from(account)
+      .where(eq(account.userId, userId))
+      .get();
+    expect(row).toMatchObject({ accountId: userId, providerId: "credential" });
+    expect(await getCredentialPasswordHash(userId)).toBe("initial");
+    await updateUserPassword(userId, "replacement");
+    expect(await getCredentialPasswordHash(userId)).toBe("replacement");
+  });
+
+  it("expires ISO timestamps on the same UTC day and preserves active sessions", async () => {
+    const userId = await createUser("viewer", "hash");
+    const expired = await createSession(userId);
+    const active = await createSession(userId);
+    getDb()
+      .update(sessions)
+      .set({
+        expiresAt: new Date().toISOString().slice(0, 10) + "T00:00:00.000Z",
+      })
+      .where(eq(sessions.token, expired))
+      .run();
+    expect(await getSessionWithUser(expired)).toBeNull();
+    await deleteExpiredSessions();
+    expect(
+      getDb().select({ token: sessions.token }).from(sessions).all(),
+    ).toEqual([{ token: active }]);
+  });
 });
 
 describe("Watchlist share token", () => {
@@ -93,7 +133,7 @@ describe("getDepartureSettingsForUsers", () => {
     expect(result.has("missing-user")).toBe(false);
   });
 
-  it("returns settings for every user past the D1 parameter cap", async () => {
+  it("returns settings for every user in a large request", async () => {
     const ids: string[] = [];
     for (let i = 0; i < 101; i++) {
       ids.push(await createUser(`dep-chunk-${i}`, "hash"));

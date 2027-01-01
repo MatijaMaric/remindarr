@@ -5,7 +5,7 @@ single `bun test` process, so anything mutable that escapes a test file
 (module mocks, spies, singletons, `CONFIG`) leaks into every file that runs
 after it — these helpers exist to make that impossible for the common cases.
 
-## `setup.ts` — in-memory test database
+## `setup.ts` — isolated SQLite databases
 
 ```ts
 import { setupTestDb, teardownTestDb } from "../test-utils/setup";
@@ -14,16 +14,14 @@ beforeEach(() => setupTestDb());
 afterAll(() => teardownTestDb());
 ```
 
-- Importing `setup.ts` sets `CONFIG.DB_PATH = ":memory:"` as a module
-  side effect, so the test process can never touch a real database file.
-- `setupTestDb()` resets the DB singletons and initializes a fresh in-memory
-  SQLite database. The **first** call runs the full Drizzle migration chain and
-  caches a serialized snapshot of the migrated DB; every later call (across all
-  test files in the process) restores from that snapshot instead of replaying
-  migrations, which keeps the suite fast.
-- `teardownTestDb()` resets the singletons again.
-- Gotcha: never top-level-`await` a DB-dependent function in a test file — it
-  runs at module load, before any `beforeEach(setupTestDb)` hook has fired.
+- Importing `setup.ts` selects `:memory:` before any database is opened.
+- `setupTestDb()` migrates a blank in-memory database once, then copies the
+  serialized snapshot to a fresh temporary directory for each test. Bun and
+  the Rust engine need separate connections to the same SQLite file.
+- `teardownTestDb()` closes both connections and schedules directory cleanup
+  after the engine exits. Avoid accessing the database outside the test hooks.
+- Run `bun run native:build` before targeting individual files with
+  `bun test ./server/path/to/file.test.ts`. The server suite builds it for you.
 
 ## `fixtures.ts` — typed test data factories
 

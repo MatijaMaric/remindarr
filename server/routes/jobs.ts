@@ -4,16 +4,16 @@ import {
   getJobStats,
   getCronJobs,
   getRecentJobs,
-  enqueueJob,
+  enqueueCronJob,
+  getCronExpression,
 } from "../jobs/queue";
+import { CONFIG } from "../config";
 import type { AppEnv } from "../types";
-import { ok } from "./response";
+import { ok, err } from "./response";
 import { zValidator } from "../lib/validator";
 
 const app = new Hono<AppEnv>();
 
-// `:name` is the cron job name. Bun's queue accepts arbitrary registered
-// names so we only enforce shape (non-empty string) here.
 const jobNameParamSchema = z.object({
   name: z.string().min(1),
 });
@@ -21,6 +21,8 @@ const jobNameParamSchema = z.object({
 // GET /api/jobs — job stats, cron schedules, and recent history
 app.get("/", (c) => {
   return ok(c, {
+    backgroundJobsEnabled: CONFIG.ENABLE_BACKGROUND_JOBS,
+    backupEnabled: CONFIG.ENABLE_BACKGROUND_JOBS && !!CONFIG.BACKUP_DIR,
     stats: getJobStats(),
     crons: getCronJobs(),
     recentJobs: getRecentJobs(),
@@ -30,8 +32,13 @@ app.get("/", (c) => {
 // POST /api/jobs/:name — manually trigger a job
 app.post("/:name", zValidator("param", jobNameParamSchema), (c) => {
   const { name } = c.req.valid("param");
-  const id = enqueueJob(name);
-  return ok(c, { jobId: id });
+  if (!CONFIG.ENABLE_BACKGROUND_JOBS) {
+    return err(c, "Background jobs are disabled", 503);
+  }
+  if (!getCronExpression(name)) {
+    return err(c, `Unknown or disabled job: ${name}`);
+  }
+  return ok(c, { jobId: enqueueCronJob(name), success: true });
 });
 
 export default app;

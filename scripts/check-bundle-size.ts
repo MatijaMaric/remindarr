@@ -16,7 +16,6 @@ import path from "path";
 export interface Budgets {
   frontend_entry_gzip: number;
   frontend_css_gzip: number;
-  worker_gzip: number;
 }
 
 export interface CheckResult {
@@ -156,17 +155,11 @@ function run(): void {
 
   // Resolve artifact paths
   const distAssetsDir = path.join(REPO_ROOT, "frontend", "dist", "assets");
-  const workerPath = path.join(REPO_ROOT, ".wrangler", "dry-run", "worker.js");
 
   const missing: string[] = [];
 
   if (!existsSync(distAssetsDir)) {
     missing.push(`frontend/dist/assets/ — run "bun run build" first`);
-  }
-  if (!existsSync(workerPath)) {
-    missing.push(
-      `.wrangler/dry-run/worker.js — run "bunx wrangler deploy --dry-run --outdir .wrangler/dry-run" first`,
-    );
   }
 
   if (missing.length > 0) {
@@ -207,12 +200,6 @@ function run(): void {
       filePath: entryCssPath,
       actual: measureGzip(entryCssPath),
       budget: budgets.frontend_css_gzip,
-    },
-    {
-      label: "worker_gzip",
-      filePath: workerPath,
-      actual: measureGzip(workerPath),
-      budget: budgets.worker_gzip,
     },
   ];
 

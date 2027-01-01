@@ -1,9 +1,11 @@
 import { Hono } from "hono";
 import type { AppEnv } from "../types";
-import { ok } from "./response";
+import { err, ok } from "./response";
+import { CONFIG } from "../config";
 import { logger } from "../logger";
 import { getCache } from "../cache";
-import { getCronJobs, enqueueJob } from "../jobs/queue";
+import { getCronJobs, enqueueCronJob } from "../jobs/queue";
+import { BACKUP_JOB_NAME } from "../jobs/backup";
 
 const log = logger.child({ module: "admin-maintenance" });
 
@@ -23,12 +25,15 @@ app.post("/flush-cache", async (c) => {
 
 // POST /api/admin/maintenance/run-jobs — enqueue all registered cron jobs immediately
 app.post("/run-jobs", (c) => {
+  if (!CONFIG.ENABLE_BACKGROUND_JOBS) {
+    return err(c, "Background jobs are disabled", 503);
+  }
   const user = c.get("user")!;
   const crons = getCronJobs();
   const queued: string[] = [];
   for (const cron of crons) {
     if (cron.enabled) {
-      enqueueJob(cron.name);
+      enqueueCronJob(cron.name);
       queued.push(cron.name);
     }
   }
@@ -38,8 +43,14 @@ app.post("/run-jobs", (c) => {
 
 // POST /api/admin/maintenance/backup — enqueue an immediate DB backup
 app.post("/backup", (c) => {
+  if (!CONFIG.ENABLE_BACKGROUND_JOBS) {
+    return err(c, "Background jobs are disabled", 503);
+  }
+  if (!CONFIG.BACKUP_DIR) {
+    return err(c, "Set BACKUP_DIR to enable backups", 503);
+  }
   const user = c.get("user")!;
-  enqueueJob("backup");
+  enqueueCronJob(BACKUP_JOB_NAME);
   log.info("admin maintenance", { action: "backup", by: user.id });
   return ok(c, { queued: true });
 });

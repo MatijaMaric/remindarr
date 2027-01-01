@@ -5,6 +5,7 @@ import {
   stubAuthenticatedShell,
 } from "./helpers";
 import { SettingsAdminPage } from "./pages/settings-admin-page";
+import { OIDC_CALLBACK_PATH } from "./fixtures/constants";
 
 test.describe.configure({ mode: "serial" });
 
@@ -48,10 +49,18 @@ const UNCONFIGURED_SETTINGS = {
   oidc_configured: false,
 };
 
+const EMPTY_JOBS = {
+  crons: [],
+  stats: {},
+  recentJobs: [],
+  backgroundJobsEnabled: true,
+  backupEnabled: false,
+};
+
 async function mockAdminApis(page: SettingsAdminPage["page"]) {
   await page.route("**/api/jobs**", (route) =>
     route.fulfill({
-      json: { crons: [], stats: {}, recentJobs: [] },
+      json: EMPTY_JOBS,
     }),
   );
   await page.route("**/api/admin/settings**", (route) =>
@@ -176,7 +185,7 @@ test.describe("Settings — admin tab", () => {
 
     // Override admin/settings with env-sourced fields
     await page.route("**/api/jobs**", (route) =>
-      route.fulfill({ json: { crons: [], stats: {}, recentJobs: [] } }),
+      route.fulfill({ json: EMPTY_JOBS }),
     );
     await page.route("**/api/admin/settings**", (route) =>
       route.fulfill({
@@ -220,7 +229,9 @@ test.describe("Settings — admin tab", () => {
     await expect(page.getByText("ENV").first()).toBeVisible();
 
     // Redirect URI still an editable input (source "unset")
-    await expect(page.getByPlaceholder(/localhost.*callback/i)).toBeVisible();
+    await expect(
+      page.getByPlaceholder(new URL(OIDC_CALLBACK_PATH, page.url()).href),
+    ).toBeVisible();
   });
 
   test("TC-05: Saving OIDC settings calls the API and shows success message", async ({
@@ -253,7 +264,7 @@ test.describe("Settings — admin tab", () => {
     await sap.saveOidcButton().click();
 
     await expect(
-      page.getByText("OIDC configured successfully").first(),
+      page.getByText(/OIDC settings saved\. Reload the page/i),
     ).toBeVisible();
   });
 

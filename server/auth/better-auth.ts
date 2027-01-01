@@ -1,11 +1,17 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { betterAuth, type BetterAuthPlugin } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { username } from "better-auth/plugins/username";
 import { admin } from "better-auth/plugins/admin";
 import { passkey as passkeyPlugin } from "@better-auth/passkey";
 import { genericOAuth } from "better-auth/plugins/generic-oauth";
+import { canBindPocketId, checkPocketIdRequest } from "./oidc-only";
 import { CONFIG } from "../config";
-import { getOidcConfig, isOidcConfigured } from "../db/repository";
+import {
+  getOidcConfig,
+  isOidcConfigured,
+  updateUserAdmin,
+} from "../db/repository";
 import { cancelAccountDeletion } from "../db/repository/account-data";
 import {
   users,
@@ -13,7 +19,6 @@ import {
   sessions,
   verification,
   passkey as passkeyTable,
-  getDb,
 } from "../db/schema";
 import { eq, and } from "drizzle-orm";
 import { logger } from "../logger";
@@ -80,6 +85,31 @@ export function checkAdminClaim(
 
 export type BetterAuthInstance = ReturnType<typeof createAuth>;
 
+// A provider's preferred username and email prefix are suggestions only.
+// In particular, "admin" often already belongs to the local bootstrap account.
+function oidcUsername(
+  db: DrizzleDb,
+  preferred: unknown,
+  email?: string | null,
+) {
+  const raw =
+    (typeof preferred === "string" && preferred.trim()) ||
+    email?.split("@")[0] ||
+    "member";
+  const username = raw
+    .toLowerCase()
+    .replace(/[^a-z0-9_.-]+/g, "_")
+    .slice(0, 50);
+  const taken = db
+    .select({ id: users.id })
+    .from(users)
+    .where(eq(users.username, username))
+    .get();
+  if (!taken && /[a-z0-9]/.test(username)) return username;
+  const prefix = /[a-z0-9]/.test(username) ? username.slice(0, 41) : "member";
+  return `${prefix}-${crypto.randomUUID().slice(0, 8)}`;
+}
+
 export function createAuth(
   db: DrizzleDb,
   platform: Platform,
@@ -92,37 +122,56 @@ export function createAuth(
     adminValue: string;
   },
 ) {
-  // Per-request nonce → isAdmin mapping to avoid race conditions when the same
-  // sub logs in concurrently. Each getUserInfo call generates a unique nonce,
-  // and the corresponding database hook dequeues it in FIFO order.
-  const pendingOidcAdminStatus = new Map<string, boolean>(); // nonce → isAdmin
-  const pendingNoncesByAccountId = new Map<string, string[]>(); // sub → nonce queue
+  const oidcOnly = CONFIG.OIDC_ONLY;
+  // Only an actual OIDC sign-in can change a role. Linking a provider to an
+  // existing account and failed callbacks must leave no pending role change
+  // for a later password login, even when requests share a subject.
+  const oidcRequest = new AsyncLocalStorage<{
+    subject?: string;
+    verifiedEmail?: string;
+    isAdmin?: boolean;
+  }>();
 
-  if (!CONFIG.PASSKEY_RP_ID && !CONFIG.BASE_URL) {
+  function linkedSubject(userId: string, subject: string) {
+    return db
+      .select({ accountId: account.accountId })
+      .from(account)
+      .where(
+        and(
+          eq(account.userId, userId),
+          eq(account.providerId, "pocketid"),
+          eq(account.accountId, subject),
+        ),
+      )
+      .get();
+  }
+
+  if (!oidcOnly && !CONFIG.PASSKEY_RP_ID && !CONFIG.BASE_URL) {
     log.warn(
       "Passkey RP ID will fall back to localhost — set BASE_URL or PASSKEY_RP_ID for production deploys",
     );
   }
 
-  const plugins: BetterAuthPlugin[] = [
-    username({
-      minUsernameLength: 1,
-      maxUsernameLength: 100,
-      usernameValidator: (value) => /^[a-zA-Z0-9_.-]+$/.test(value),
-    }),
-    admin(),
-    passkeyPlugin({
-      rpID: CONFIG.PASSKEY_RP_ID || getPasskeyRpId(CONFIG.BASE_URL),
-      rpName: CONFIG.PASSKEY_RP_NAME || "Remindarr",
-      origin: CONFIG.PASSKEY_ORIGIN
-        ? CONFIG.PASSKEY_ORIGIN.split(",")
-            .map((o) => o.trim())
-            .filter(Boolean)
-        : CONFIG.BASE_URL
-          ? buildPasskeyOrigins(CONFIG.BASE_URL)
-          : null,
-    }),
-  ];
+  const plugins: BetterAuthPlugin[] = [admin()];
+  if (!oidcOnly)
+    plugins.push(
+      username({
+        minUsernameLength: 1,
+        maxUsernameLength: 100,
+        usernameValidator: (value) => /^[a-zA-Z0-9_.-]+$/.test(value),
+      }),
+      passkeyPlugin({
+        rpID: CONFIG.PASSKEY_RP_ID || getPasskeyRpId(CONFIG.BASE_URL),
+        rpName: CONFIG.PASSKEY_RP_NAME || "Remindarr",
+        origin: CONFIG.PASSKEY_ORIGIN
+          ? CONFIG.PASSKEY_ORIGIN.split(",")
+              .map((o) => o.trim())
+              .filter(Boolean)
+          : CONFIG.BASE_URL
+            ? buildPasskeyOrigins(CONFIG.BASE_URL)
+            : null,
+      }),
+    );
 
   if (
     oidcConfig?.issuerUrl &&
@@ -134,6 +183,8 @@ export function createAuth(
       genericOAuth({
         config: [
           {
+            // Stable provider key for existing account links and callbacks.
+            // The issuer can be any compatible OpenID Connect provider.
             providerId: "pocketid",
             clientId: oidcConfig.clientId,
             clientSecret: oidcConfig.clientSecret,
@@ -142,30 +193,25 @@ export function createAuth(
             scopes: ["openid", "profile", "email", "groups"],
             redirectURI: oidcConfig.redirectUri || undefined,
             getUserInfo: async (tokens) => {
-              // Fetch user info from the OIDC provider's userinfo endpoint
-              // We need discovery first to get the userinfo endpoint
+              // Better Auth verifies the ID token against discovery metadata
+              // and the authorization nonce before invoking this callback.
+              if (!tokens.idToken) return null;
+              let claims: Record<string, unknown>;
+              try {
+                const payload = tokens.idToken.split(".")[1];
+                claims = JSON.parse(
+                  Buffer.from(payload, "base64url").toString("utf8"),
+                );
+              } catch {
+                return null;
+              }
+
+              // Some issuers only include groups in UserInfo. Check that the
+              // profile belongs to the subject of the verified ID token.
               const discoResp = await fetch(discoveryUrl);
               const disco = (await discoResp.json()) as {
                 userinfo_endpoint?: string;
               };
-
-              let claims: Record<string, unknown> = {};
-
-              // Decode id_token claims if available
-              if (tokens.idToken) {
-                try {
-                  const payload = tokens.idToken.split(".")[1];
-                  const bytes = Uint8Array.from(
-                    atob(payload.replace(/-/g, "+").replace(/_/g, "/")),
-                    (character) => character.charCodeAt(0),
-                  );
-                  claims = JSON.parse(new TextDecoder().decode(bytes));
-                } catch {
-                  /* ignore */
-                }
-              }
-
-              // Fetch userinfo (takes precedence)
               if (disco.userinfo_endpoint && tokens.accessToken) {
                 try {
                   const resp = await fetch(disco.userinfo_endpoint, {
@@ -177,50 +223,69 @@ export function createAuth(
                       unknown
                     >;
                     if (userinfo.sub !== claims.sub) return null;
+                    if (userinfo.email && userinfo.email !== claims.email) {
+                      // Verification applies to the address it came with.
+                      claims.email_verified = false;
+                    }
                     claims = { ...claims, ...userinfo };
                   }
                 } catch {
-                  /* ignore */
+                  // A complete, verified ID token can supply the profile.
                 }
               }
 
-              if (!claims.sub) return null;
+              if (
+                typeof claims.sub !== "string" ||
+                !claims.sub ||
+                typeof claims.email !== "string" ||
+                !claims.email
+              )
+                return null;
 
-              // Enqueue admin status keyed by a per-request nonce so that
-              // concurrent logins for the same sub don't overwrite each other.
-              if (oidcConfig.adminClaim && oidcConfig.adminValue) {
-                const isAdmin = checkAdminClaim(
-                  claims,
-                  oidcConfig.adminClaim,
-                  oidcConfig.adminValue,
-                );
-                const nonce = crypto.randomUUID();
-                pendingOidcAdminStatus.set(nonce, isAdmin);
-                const queue =
-                  pendingNoncesByAccountId.get(String(claims.sub)) ?? [];
-                queue.push(nonce);
-                pendingNoncesByAccountId.set(String(claims.sub), queue);
+              if (
+                oidcOnly &&
+                (claims.email_verified !== true ||
+                  !canBindPocketId(db, claims.email, claims.sub))
+              )
+                return null;
+
+              const request = oidcRequest.getStore();
+              if (request) {
+                request.subject = String(claims.sub);
+                if (oidcOnly) request.verifiedEmail = claims.email;
+                if (oidcConfig.adminClaim && oidcConfig.adminValue) {
+                  request.isAdmin = checkAdminClaim(
+                    claims,
+                    oidcConfig.adminClaim,
+                    oidcConfig.adminValue,
+                  );
+                }
               }
 
               return {
                 sub: String(claims.sub),
                 id: String(claims.sub),
-                name: (claims.name ||
-                  claims.preferred_username ||
-                  String(claims.sub)) as string,
-                email: claims.email as string | undefined,
+                preferred_username: claims.preferred_username,
+                name: String(
+                  claims.name || claims.preferred_username || claims.sub,
+                ),
+                email: claims.email,
                 emailVerified: claims.email_verified === true,
-                image: claims.picture as string | undefined,
+                image:
+                  typeof claims.picture === "string"
+                    ? claims.picture
+                    : undefined,
               };
             },
             mapProfileToUser: (profile) => ({
               name: profile.name,
               email: profile.email || undefined,
               image: profile.image,
-              username:
-                profile.email?.split("@")[0] ||
-                profile.name?.replace(/\s+/g, "_").toLowerCase() ||
-                profile.id,
+              username: oidcUsername(
+                db,
+                profile.preferred_username,
+                profile.email,
+              ),
             }),
           },
         ],
@@ -235,7 +300,8 @@ export function createAuth(
     );
   }
 
-  const baseURL = CONFIG.BASE_URL || `http://localhost:${CONFIG.PORT}`;
+  const baseURL =
+    CONFIG.BASE_URL.replace(/\/$/, "") || `http://localhost:${CONFIG.PORT}`;
   const auth = betterAuth({
     database: drizzleAdapter(db, {
       provider: "sqlite",
@@ -268,12 +334,14 @@ export function createAuth(
       ...(CONFIG.BASE_URL ? [] : ["http://localhost:5173"]),
     ].filter((v, i, a) => a.indexOf(v) === i),
     advanced: {
+      ...(oidcOnly ? { cookiePrefix: "remindarr-pocketid" } : {}),
       ipAddress: {
-        ipAddressHeaders: ["cf-connecting-ip", "x-forwarded-for"],
+        // The HTTP entry point replaces this with the resolved client address.
+        ipAddressHeaders: ["x-forwarded-for"],
       },
     },
     emailAndPassword: {
-      enabled: true,
+      enabled: !oidcOnly,
       password: {
         hash: (password) => platform.hashPassword(password),
         verify: ({ password, hash }) => platform.verifyPassword(password, hash),
@@ -296,7 +364,7 @@ export function createAuth(
     session: {
       modelName: "session",
       cookieCache: {
-        enabled: true,
+        enabled: !oidcOnly,
         maxAge: 60, // seconds — cached session lasts 60s, skipping per-request DB lookup
         // 60-second cache: role/ban changes take up to 60s to propagate to normal routes.
         // Admin routes bypass this via requireAdmin's fresh DB check.
@@ -304,41 +372,44 @@ export function createAuth(
     },
     account: {
       modelName: "account",
-      // A matching email is not proof of ownership of an existing local account.
-      // Existing linked identities still sign in; new links require a session.
-      accountLinking: { disableImplicitLinking: true },
+      // Keep Better Auth's local email verification requirement. Pocket
+      // ID-only deployments also check both addresses and subject ownership
+      // in canBindPocketId. Other deployments require a signed-in owner.
+      accountLinking: { disableImplicitLinking: !oidcOnly },
     },
     plugins,
     databaseHooks: {
-      account: {
+      user: {
         create: {
-          after: async (acc) => {
-            // Sync admin role for new OIDC users
-            if (acc.providerId === "pocketid") {
-              const queue = pendingNoncesByAccountId.get(acc.accountId);
-              if (queue && queue.length > 0) {
-                const nonce = queue.shift()!;
-                if (queue.length === 0)
-                  pendingNoncesByAccountId.delete(acc.accountId);
-                const isAdmin = pendingOidcAdminStatus.get(nonce);
-                if (isAdmin !== undefined) {
-                  pendingOidcAdminStatus.delete(nonce);
-                  const role = isAdmin ? "admin" : "user";
-                  const currentDb = getDb();
-                  await currentDb
-                    .update(users)
-                    .set({ role })
-                    .where(eq(users.id, acc.userId))
-                    .run();
-                  log.info("Set OIDC user role", { userId: acc.userId, role });
-                }
-              }
+          after: async (user) => {
+            // The admin user list uses these columns to decide whether to
+            // offer password reset. Explicit links retain the local identity.
+            const identity = oidcRequest.getStore();
+            if (identity?.subject) {
+              await db
+                .update(users)
+                .set({
+                  authProvider: "oidc",
+                  providerSubject: identity.subject,
+                  // Better Auth lowercases new addresses. Preserve the exact
+                  // verified spelling for subsequent Pocket ID-only logins.
+                  ...(identity.verifiedEmail
+                    ? { email: identity.verifiedEmail }
+                    : {}),
+                })
+                .where(eq(users.id, user.id))
+                .run();
             }
           },
         },
       },
       session: {
         create: {
+          before: async (sess) => {
+            if (!oidcOnly) return;
+            const subject = oidcRequest.getStore()?.subject;
+            if (!subject || !linkedSubject(sess.userId, subject)) return false;
+          },
           after: async (sess) => {
             // Signing in during the deletion grace period keeps the account.
             if (await cancelAccountDeletion(sess.userId)) {
@@ -347,42 +418,10 @@ export function createAuth(
               });
             }
 
-            // Sync admin role for returning OIDC users
-            if (pendingNoncesByAccountId.size === 0) return;
-
-            const currentDb = getDb();
-            const acc = await currentDb
-              .select({ accountId: account.accountId })
-              .from(account)
-              .where(
-                and(
-                  eq(account.userId, sess.userId),
-                  eq(account.providerId, "pocketid"),
-                ),
-              )
-              .get();
-
-            if (acc) {
-              const queue = pendingNoncesByAccountId.get(acc.accountId);
-              if (queue && queue.length > 0) {
-                const nonce = queue.shift()!;
-                if (queue.length === 0)
-                  pendingNoncesByAccountId.delete(acc.accountId);
-                const isAdmin = pendingOidcAdminStatus.get(nonce);
-                if (isAdmin !== undefined) {
-                  pendingOidcAdminStatus.delete(nonce);
-                  const role = isAdmin ? "admin" : "user";
-                  await currentDb
-                    .update(users)
-                    .set({ role })
-                    .where(eq(users.id, sess.userId))
-                    .run();
-                  log.info("Synced OIDC user role", {
-                    userId: sess.userId,
-                    role,
-                  });
-                }
-              }
+            const role = oidcRequest.getStore();
+            if (!role?.subject || role.isAdmin === undefined) return;
+            if (linkedSubject(sess.userId, role.subject)) {
+              await updateUserAdmin(sess.userId, role.isAdmin);
             }
           },
         },
@@ -393,13 +432,33 @@ export function createAuth(
   // Better Auth 1.7 consolidated generic OAuth callbacks. Keep existing IdP
   // registrations working while operators migrate their registered URI.
   const handler = auth.handler;
-  auth.handler = (request: Request) => {
+  auth.handler = async (request: Request) => {
     const url = new URL(request.url);
-    if (url.pathname === "/api/auth/oauth2/callback/pocketid") {
+    if (
+      url.pathname === "/api/auth/oauth2/callback/pocketid" ||
+      url.pathname === "/api/auth/oidc/callback"
+    ) {
       url.pathname = "/api/auth/callback/pocketid";
-      return handler(new Request(url, request));
+      request = new Request(url, request);
     }
-    return handler(request);
+    if (oidcOnly) {
+      const rejection = await checkPocketIdRequest(
+        request,
+        url.pathname,
+        async () =>
+          (await auth.$context).socialProviders.some(
+            (provider) =>
+              provider.id === "pocketid" &&
+              !!provider.issuer &&
+              provider.issuer.replace(/\/$/, "") ===
+                oidcConfig?.issuerUrl.replace(/\/$/, ""),
+          ),
+      );
+      if (rejection) return rejection;
+    }
+    return oidcConfig
+      ? oidcRequest.run({}, () => handler(request))
+      : handler(request);
   };
   return auth;
 }

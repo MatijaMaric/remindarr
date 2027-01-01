@@ -47,7 +47,7 @@ type SharedProvider = {
   icon_url: string;
 };
 
-// GET /overlap/:friendUsername — requires auth (wired in index.ts / worker.ts)
+// GET /overlap/:friendUsername — requires auth (wired in index.ts)
 app.get(
   "/:friendUsername",
   zValidator("param", friendUsernameParam),

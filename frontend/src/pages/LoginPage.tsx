@@ -11,6 +11,9 @@ function isWebAuthnSupported(): boolean {
   return typeof window !== "undefined" && !!window.PublicKeyCredential;
 }
 
+const PRIMARY_BUTTON =
+  "w-full py-2.5 px-4 bg-primary hover:bg-primary/90 text-primary-foreground font-medium rounded-md transition-colors disabled:opacity-50 cursor-pointer";
+
 const SECONDARY_BUTTON =
   "block w-full py-2.5 px-4 bg-muted-hover hover:bg-muted-hover/80 text-foreground font-medium rounded-md transition-colors text-center cursor-pointer disabled:opacity-50";
 
@@ -28,8 +31,9 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [passkeyLoading, setPasskeyLoading] = useState(false);
 
-  const oidcConfigured = !!providers?.oidc;
-  const passkeyAvailable = !!providers?.passkey && isWebAuthnSupported();
+  const local = providers?.local === true;
+  const oidc = providers?.oidc;
+  const passkeyAvailable = local && providers.passkey && isWebAuthnSupported();
   const usernamePlaceholder = useMemo(() => getDailyPlaceholder(), []);
 
   // The only redirect after sign-in: login/signup/refresh set `user`, and this
@@ -42,8 +46,14 @@ export default function LoginPage() {
   // OIDC callback errors: the code comes from the URL, so show a fixed message
   // rather than echoing whatever text the link carries.
   useEffect(() => {
-    if (searchParams.get("error")) setError(t("login.loginFailed"));
-  }, [searchParams, t]);
+    const code = searchParams.get("error");
+    if (code && providers)
+      setError(
+        code === "account_not_linked"
+          ? t(local ? "login.oidcNotLinked" : "login.oidcContactAdmin")
+          : t("login.loginFailed"),
+      );
+  }, [searchParams, providers, local, t]);
 
   // Passkey autofill (conditional UI) on the username field. An explicit
   // passkey button click aborts this pending ceremony and starts its own.
@@ -91,11 +101,21 @@ export default function LoginPage() {
     }
   }
 
-  function handleOidcLogin() {
-    authClient.signIn.social({
-      provider: "pocketid",
-      callbackURL: destination,
-    });
+  async function handleOidcLogin() {
+    if (!oidc || loading) return;
+    setError("");
+    setLoading(true);
+    try {
+      const result = await authClient.signIn.social({
+        provider: oidc.providerId,
+        callbackURL: destination,
+      });
+      if (result?.error) setError(t("login.loginFailed"));
+    } catch {
+      setError(t("login.loginFailed"));
+    } finally {
+      setLoading(false);
+    }
   }
 
   const handlePasskeyLogin = useCallback(async () => {
@@ -136,68 +156,88 @@ export default function LoginPage() {
           {t("login.title")}
         </h1>
 
-        {error && (
-          <div className="mb-4 p-3 rounded-md bg-destructive-soft border border-destructive/40 text-destructive text-sm select-text">
+        {!providers && (
+          <p role="status" className="text-center text-muted-foreground">
+            {t("common.loading")}
+          </p>
+        )}
+        {providers && !local && !oidc && (
+          <div className="space-y-4 text-center">
+            <p role="alert">{t("login.unavailable")}</p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className={SECONDARY_BUTTON}
+            >
+              {t("common.retry")}
+            </button>
+          </div>
+        )}
+        {error && (local || oidc) && (
+          <div
+            role="alert"
+            className="mb-4 p-3 rounded-md bg-destructive-soft border border-destructive/40 text-destructive text-sm select-text"
+          >
             {error}
           </div>
         )}
 
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div>
-            <label
-              htmlFor="username"
-              className="block text-sm font-medium text-foreground-secondary mb-1"
-            >
-              {t("login.username")}
-            </label>
-            <input
-              id="username"
-              type="text"
-              value={username}
-              onChange={(e) => setUsername(e.target.value)}
-              className="w-full px-3 py-2 bg-muted border border-border rounded-md text-foreground placeholder-muted-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-border focus-visible:border-transparent"
-              placeholder={usernamePlaceholder}
-              autoComplete="username webauthn"
-              required
-            />
-          </div>
-
-          <div>
-            <label
-              htmlFor="password"
-              className="block text-sm font-medium text-foreground-secondary mb-1"
-            >
-              {t("login.password")}
-            </label>
-            <input
-              id="password"
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="w-full px-3 py-2 bg-muted border border-border rounded-md text-foreground placeholder-muted-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-border focus-visible:border-transparent"
-              autoComplete="current-password"
-              required
-            />
-          </div>
-
-          <button
-            type="submit"
-            disabled={loading}
-            className="w-full py-2.5 px-4 bg-primary hover:bg-primary/90 text-primary-foreground font-medium rounded-md transition-colors disabled:opacity-50 cursor-pointer"
-          >
-            {loading ? t("login.signingIn") : t("login.signIn")}
-          </button>
-        </form>
-
-        {(passkeyAvailable || oidcConfigured) && (
-          <>
-            <div className="my-6 flex items-center gap-3">
-              <div className="flex-1 h-px bg-muted-hover" />
-              <span className="text-xs text-muted-foreground uppercase">
-                {t("login.or")}
-              </span>
-              <div className="flex-1 h-px bg-muted-hover" />
+        {local && (
+          <form onSubmit={handleSubmit} className="space-y-4">
+            <div>
+              <label
+                htmlFor="username"
+                className="block text-sm font-medium text-foreground-secondary mb-1"
+              >
+                {t("login.username")}
+              </label>
+              <input
+                id="username"
+                type="text"
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                className="w-full px-3 py-2 bg-muted border border-border rounded-md text-foreground placeholder-muted-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-border focus-visible:border-transparent"
+                placeholder={usernamePlaceholder}
+                autoComplete="username webauthn"
+                required
+              />
             </div>
+
+            <div>
+              <label
+                htmlFor="password"
+                className="block text-sm font-medium text-foreground-secondary mb-1"
+              >
+                {t("login.password")}
+              </label>
+              <input
+                id="password"
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className="w-full px-3 py-2 bg-muted border border-border rounded-md text-foreground placeholder-muted-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-border focus-visible:border-transparent"
+                autoComplete="current-password"
+                required
+              />
+            </div>
+
+            <button type="submit" disabled={loading} className={PRIMARY_BUTTON}>
+              {loading ? t("login.signingIn") : t("login.signIn")}
+            </button>
+          </form>
+        )}
+
+        {(passkeyAvailable || oidc) && (
+          <>
+            {local && (
+              <div className="my-6 flex items-center gap-3">
+                <div className="flex-1 h-px bg-muted-hover" />
+                <span className="text-xs text-muted-foreground uppercase">
+                  {t("login.or")}
+                </span>
+                <div className="flex-1 h-px bg-muted-hover" />
+              </div>
+            )}
 
             <div className="space-y-3">
               {passkeyAvailable && (
@@ -213,37 +253,41 @@ export default function LoginPage() {
                 </button>
               )}
 
-              {oidcConfigured && (
+              {oidc && (
                 <button
                   type="button"
                   onClick={handleOidcLogin}
-                  className={SECONDARY_BUTTON}
+                  disabled={loading}
+                  className={local ? SECONDARY_BUTTON : PRIMARY_BUTTON}
                 >
-                  {t("login.signInWith", { provider: providers.oidc!.name })}
+                  {t("login.signInWith", { provider: oidc.name })}
                 </button>
               )}
             </div>
           </>
         )}
 
-        <details className="mt-6 text-sm text-foreground-secondary">
-          <summary className="cursor-pointer underline">
-            {t("login.recoveryTitle")}
-          </summary>
-          <p className="mt-2">{t("login.recoveryHelp")}</p>
-        </details>
+        {local && (
+          <>
+            <details className="mt-6 text-sm text-foreground-secondary">
+              <summary className="cursor-pointer underline">
+                {t("login.recoveryTitle")}
+              </summary>
+              <p className="mt-2">{t("login.recoveryHelp")}</p>
+            </details>
 
-        <p className="mt-6 text-center text-sm text-muted-foreground">
-          {t("login.noAccount")}{" "}
-          <Link
-            to="/signup"
-            state={location.state}
-            className="text-primary-text hover:text-primary-text transition-colors underline underline-offset-2"
-          >
-            {t("login.signUp")}
-          </Link>
-        </p>
-
+            <p className="mt-6 text-center text-sm text-muted-foreground">
+              {t("login.noAccount")}{" "}
+              <Link
+                to="/signup"
+                state={location.state}
+                className="text-primary-text hover:text-primary-text transition-colors underline underline-offset-2"
+              >
+                {t("login.signUp")}
+              </Link>
+            </p>
+          </>
+        )}
         {/* Phones only: on wider screens the site footer has these links. */}
         <p className="mt-6 text-center text-xs text-muted-foreground md:hidden">
           <Link

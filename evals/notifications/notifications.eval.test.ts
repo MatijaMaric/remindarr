@@ -11,6 +11,8 @@
  */
 
 import { describe, it, expect, beforeEach, afterEach, spyOn } from "bun:test";
+import * as dns from "node:dns/promises";
+import { CONFIG } from "../../server/config";
 import { DiscordProvider } from "../../server/notifications/discord";
 import { TelegramProvider } from "../../server/notifications/telegram";
 import { GotifyProvider } from "../../server/notifications/gotify";
@@ -88,16 +90,52 @@ const emptyContent: NotificationContent = {
 
 const configs = {
   discord: { webhookUrl: "https://discord.com/api/webhooks/123456789/abcdef" },
-  telegram: { botToken: "123:ABC", chatId: "-100123456" },
-  gotify: { serverUrl: "https://gotify.example.com", appToken: "token123" },
-  apprise: { url: "https://apprise.example.com", key: "remindarr" },
-  ntfy: { serverUrl: "https://ntfy.example.com", topic: "remindarr" },
-  webhook: { url: "https://example.com/webhook" },
+  telegram: { botToken: `123:${"A".repeat(35)}`, chatId: "-100123456" },
+  gotify: { url: "https://gotify.example", token: "token123" },
+  apprise: { url: "https://apprise.example", key: "remindarr" },
+  ntfy: { url: "https://ntfy.example/remindarr" },
+  webhook: { url: "https://hooks.example/webhook" },
 };
+
+const providers: Array<[string, NotificationProvider, Record<string, string>]> =
+  [
+    ["discord", new DiscordProvider(), configs.discord],
+    ["telegram", new TelegramProvider(), configs.telegram],
+    ["gotify", new GotifyProvider(), configs.gotify],
+    ["apprise", new AppriseProvider(), configs.apprise],
+    ["ntfy", new NtfyProvider(), configs.ntfy],
+    ["webhook", new WebhookProvider(), configs.webhook],
+  ];
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
-type FetchCapture = { url: string; body: unknown };
+// Exercise the real outbound policy with fixture origins. Both DNS families
+// and the HTTP transport stay offline, including for built-in destinations.
+const originalOrigins = [
+  CONFIG.OUTBOUND_ALLOWED_ORIGINS,
+  CONFIG.OUTBOUND_PRIVATE_ORIGINS,
+];
+const dnsSpies: { mockRestore(): void }[] = [];
+beforeEach(() => {
+  CONFIG.OUTBOUND_ALLOWED_ORIGINS = [
+    configs.gotify,
+    configs.apprise,
+    configs.ntfy,
+    configs.webhook,
+  ]
+    .map(({ url }) => new URL(url).origin)
+    .join(",");
+  CONFIG.OUTBOUND_PRIVATE_ORIGINS = "";
+  dnsSpies.push(spyOn(dns, "resolve4").mockResolvedValue(["8.8.8.8"]));
+  dnsSpies.push(spyOn(dns, "resolve6").mockResolvedValue([]));
+});
+afterEach(() => {
+  for (const spy of dnsSpies.splice(0)) spy.mockRestore();
+  [CONFIG.OUTBOUND_ALLOWED_ORIGINS, CONFIG.OUTBOUND_PRIVATE_ORIGINS] =
+    originalOrigins;
+});
+
+type FetchCapture = { url: string; body: unknown; redirect?: RequestRedirect };
 
 function mockFetch(): { calls: FetchCapture[]; spy: ReturnType<typeof spyOn> } {
   const calls: FetchCapture[] = [];
@@ -111,7 +149,7 @@ function mockFetch(): { calls: FetchCapture[]; spy: ReturnType<typeof spyOn> } {
     } catch {
       body = options?.body;
     }
-    calls.push({ url: String(url), body });
+    calls.push({ url: String(url), body, redirect: options?.redirect });
     return new Response(JSON.stringify({ ok: true }), {
       status: 200,
       headers: { "Content-Type": "application/json" },
@@ -123,17 +161,6 @@ function mockFetch(): { calls: FetchCapture[]; spy: ReturnType<typeof spyOn> } {
 // ─── Invariant: empty content → no HTTP call ─────────────────────────────────
 
 describe("all providers: empty content sends nothing", () => {
-  const providers: Array<
-    [string, NotificationProvider, Record<string, string>]
-  > = [
-    ["discord", new DiscordProvider(), configs.discord],
-    ["telegram", new TelegramProvider(), configs.telegram],
-    ["gotify", new GotifyProvider(), configs.gotify],
-    ["apprise", new AppriseProvider(), configs.apprise],
-    ["ntfy", new NtfyProvider(), configs.ntfy],
-    ["webhook", new WebhookProvider(), configs.webhook],
-  ];
-
   for (const [name, provider, config] of providers) {
     it(`${name} sends no HTTP request when content is empty`, async () => {
       const { calls, spy } = mockFetch();
@@ -206,25 +233,40 @@ describe("validateConfig: all providers reject missing required fields", () => {
 // ─── Invariant: movie notification reaches all providers ─────────────────────
 
 describe("movie content: all providers send exactly one HTTP call", () => {
-  const providers: Array<
-    [string, NotificationProvider, Record<string, string>]
-  > = [
-    ["discord", new DiscordProvider(), configs.discord],
-    ["telegram", new TelegramProvider(), configs.telegram],
-    ["gotify", new GotifyProvider(), configs.gotify],
-    ["ntfy", new NtfyProvider(), configs.ntfy],
-    ["webhook", new WebhookProvider(), configs.webhook],
-  ];
-
   for (const [name, provider, config] of providers) {
     it(`${name} sends one request for movie content`, async () => {
       const { calls, spy } = mockFetch();
       try {
+        expect(provider.validateConfig(config).valid).toBe(true);
         await provider.send(config, movieContent);
         expect(calls).toHaveLength(1);
+        const host = new URL(calls[0].url).hostname;
+        expect(dns.resolve4).toHaveBeenCalledWith(host);
+        expect(dns.resolve6).toHaveBeenCalledWith(host);
+        expect(calls[0].redirect).toBe("manual");
+        expect(JSON.stringify(calls[0].body)).toContain(
+          movieContent.movies[0].title,
+        );
       } finally {
         spy.mockRestore();
       }
     });
+  }
+});
+
+it("blocks an unlisted webhook origin before DNS or HTTP", async () => {
+  const { calls, spy } = mockFetch();
+  try {
+    await expect(
+      new WebhookProvider().send(
+        { url: "https://unlisted.example/webhook" },
+        movieContent,
+      ),
+    ).rejects.toThrow("not allowed by the operator");
+    expect(dns.resolve4).not.toHaveBeenCalled();
+    expect(dns.resolve6).not.toHaveBeenCalled();
+    expect(calls).toHaveLength(0);
+  } finally {
+    spy.mockRestore();
   }
 });

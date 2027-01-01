@@ -179,7 +179,7 @@ describe("deleteStaleLibraryItems", () => {
     expect(removed).toBe(0);
   });
 
-  it("handles >99 titles without D1 param-limit errors (chunked delete)", async () => {
+  it("deletes stale titles only for the selected integration in a large library", async () => {
     const user2 = await createUser("user2", "hash2");
     insertIntegration("int-1", userId, "srv-1");
     insertIntegration("int-2", user2, "srv-2");
@@ -300,7 +300,7 @@ describe("getPlexOffersForUser", () => {
     expect(result.size).toBe(0);
   });
 
-  it("handles more than 99 titleIds without hitting D1 param limit", async () => {
+  it("fetches all offers in a large library", async () => {
     insertIntegration("int-1", userId, "srv-1");
     const titleIds: string[] = [];
     for (let i = 1; i <= 120; i++) {

@@ -462,7 +462,7 @@ describe("GET /social/friends-loved", () => {
     const spy = spyOn(
       repository,
       "getFriendsLovedThisWeek",
-    ).mockRejectedValueOnce(new Error("D1 connection lost"));
+    ).mockRejectedValueOnce(new Error("SQLite connection lost"));
     const captureSpy = spyOn(Sentry, "captureException");
     const res = await app.request("/social/friends-loved", {
       headers: authHeaders(userAToken),

@@ -10,7 +10,7 @@ Closes #
 
 - [ ] `bun run check` passes locally
 - [ ] New/changed routes have zod validation + happy-path tests
-- [ ] Migrations follow CF-D1 safety rules (no parent-table recreates — see `server/db/CLAUDE.md`)
+- [ ] Migrations preserve SQLite rows and foreign keys (see `server/db/CLAUDE.md`)
 - [ ] If touching notifications: `streamingAlerts.length` guard preserved
 
 ## Screenshots / recordings

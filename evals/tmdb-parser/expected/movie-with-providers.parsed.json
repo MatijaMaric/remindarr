@@ -1,0 +1,52 @@
+{
+  "id": "movie-550",
+  "objectType": "MOVIE",
+  "title": "Fight Club",
+  "originalTitle": "Fight Club",
+  "releaseYear": 1999,
+  "releaseDate": "1999-10-15",
+  "runtimeMinutes": 139,
+  "shortDescription": "A ticking-time-bomb insomniac and a slippery soap salesman channel primal male aggression into a shocking new form of therapy.",
+  "genres": ["Drama"],
+  "originalLanguage": "en",
+  "imdbId": "tt0137523",
+  "tmdbId": "550",
+  "posterUrl": "https://image.tmdb.org/t/p/w342/pB8BM7pdSp6B6Ih7QZ4DrQ3PmJK.jpg",
+  "backdropUrl": "https://image.tmdb.org/t/p/w1280/rr7E0NoGKxvbkb89eR1GwfoYjpA.jpg",
+  "ageCertification": null,
+  "tmdbUrl": "https://www.themoviedb.org/movie/550",
+  "offers": [
+    {
+      "titleId": "movie-550",
+      "providerId": 8,
+      "providerName": "Netflix",
+      "providerTechnicalName": "netflix",
+      "providerIconUrl": "https://image.tmdb.org/t/p/w92/pbpMk2JmcoNnQwx5JGpXngfoWtp.jpg",
+      "monetizationType": "FLATRATE",
+      "presentationType": "",
+      "priceValue": null,
+      "priceCurrency": null,
+      "url": "https://www.themoviedb.org/movie/550/watch?locale=US",
+      "availableTo": null
+    },
+    {
+      "titleId": "movie-550",
+      "providerId": 2,
+      "providerName": "Apple TV",
+      "providerTechnicalName": "apple_tv",
+      "providerIconUrl": "https://image.tmdb.org/t/p/w92/peURlLlr8jggOwK53fJ5wdQl05y.jpg",
+      "monetizationType": "RENT",
+      "presentationType": "",
+      "priceValue": null,
+      "priceCurrency": null,
+      "url": "https://www.themoviedb.org/movie/550/watch?locale=US",
+      "availableTo": null
+    }
+  ],
+  "offersFetched": true,
+  "scores": {
+    "imdbScore": null,
+    "imdbVotes": null,
+    "tmdbScore": 8.4
+  }
+}

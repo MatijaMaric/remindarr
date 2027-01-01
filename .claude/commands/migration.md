@@ -1,4 +1,4 @@
-Generate a safe Drizzle migration for remindarr (Cloudflare D1 + Bun SQLite).
+Generate a safe Drizzle migration for remindarr (SQLite).
 
 **Usage**: `/migration <table> <column> <type> <default>`
 
@@ -11,13 +11,13 @@ Example: `/migration users notification_mode text "email"`
 
 **Steps:**
 
-1. List `server/db/migrations/` and find the highest-numbered file (e.g., `0042_...sql`)
-2. Generate the next file as `<N+1>_add_<column>_to_<table>.sql`:
+1. Update the Drizzle schema and run `bun run db:generate` once. Inspect the new SQL and metadata in `drizzle/`.
+2. Verify the generated SQL uses this pattern:
    ```sql
    ALTER TABLE <table> ADD COLUMN <column> <type> NOT NULL DEFAULT '<default>';
    ```
-3. Run `bun run db:generate` and report whether Drizzle agrees with the manual migration (schema drift = error)
+3. Run `bun run eval:migrations` and stop on any data loss or integrity failure.
 4. Delegate the safety review to the `drizzle-migration-reviewer` subagent, passing the full path of the generated file. Surface the reviewer's verdict (✅ PASS / ❌ FAIL) and its complete output.
 5. Print the full path of the generated file.
 
-If the request would require recreating a parent table (e.g., changing a column type on `users`), explain why it's unsafe on D1 and propose the closest safe alternative (e.g., add a new column and deprecate the old one).
+If a change would recreate a parent table, explain how dropping it can cascade to child rows. Propose adding a column and deprecating the old one.

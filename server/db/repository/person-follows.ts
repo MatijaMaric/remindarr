@@ -1,5 +1,6 @@
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { getDb, notifiers, personCreditAlerts, personFollows } from "../schema";
+import { sqliteBatches } from "./sqlite";
 import { traceDbQuery } from "../../tracing";
 
 export interface FollowedPerson {
@@ -192,15 +193,17 @@ export async function insertPersonCreditAlerts(
 ) {
   return traceDbQuery("insertPersonCreditAlerts", async () => {
     const db = getDb();
-    for (const notifierId of notifierIds) {
-      for (const a of alerts) {
-        await db
-          .insert(personCreditAlerts)
-          .values({ notifierId, ...a })
-          .onConflictDoNothing()
-          .run();
+    if (!notifierIds.length || !alerts.length) return;
+    db.transaction((tx) => {
+      for (const notifierId of notifierIds) {
+        for (const batch of sqliteBatches(alerts)) {
+          tx.insert(personCreditAlerts)
+            .values(batch.map((alert) => ({ notifierId, ...alert })))
+            .onConflictDoNothing()
+            .run();
+        }
       }
-    }
+    });
   });
 }
 
@@ -233,18 +236,17 @@ export async function deletePersonCreditAlerts(
   if (sent.length === 0) return;
   return traceDbQuery("deletePersonCreditAlerts", async () => {
     const db = getDb();
-    // ponytail: one DELETE per row keeps under D1's 100-param limit; batch if digests grow large.
-    for (const a of sent) {
-      await db
-        .delete(personCreditAlerts)
-        .where(
-          and(
-            eq(personCreditAlerts.notifierId, notifierId),
-            eq(personCreditAlerts.personId, a.personId),
-            eq(personCreditAlerts.creditKey, a.creditKey),
-          ),
-        )
-        .run();
-    }
+    const keys = sent.map(({ personId, creditKey }) => [personId, creditKey]);
+    db.delete(personCreditAlerts)
+      .where(
+        and(
+          eq(personCreditAlerts.notifierId, notifierId),
+          sql`(${personCreditAlerts.personId}, ${personCreditAlerts.creditKey}) IN (
+        SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]')
+        FROM json_each(${JSON.stringify(keys)})
+      )`,
+        ),
+      )
+      .run();
   });
 }

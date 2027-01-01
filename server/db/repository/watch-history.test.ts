@@ -1,3 +1,4 @@
+import { SQLITE_BATCH_ROWS } from "./sqlite";
 import { describe, it, expect, beforeEach, afterAll, spyOn } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { setupTestDb, teardownTestDb } from "../../test-utils/setup";
@@ -523,12 +524,11 @@ describe("logWatchBulk", () => {
     ]);
   });
 
-  it("chunks past D1's 100-parameter limit and still writes every row", async () => {
+  it("writes every row across multiple insert batches", async () => {
     await upsertTitles([
       makeParsedTitle({ id: "show-lwb-chunk", objectType: "SHOW" }),
     ]);
-    // 19 rows × 5 binds = 95, over the 18-row chunk (90 binds).
-    const n = 19;
+    const n = SQLITE_BATCH_ROWS + 1;
     await upsertEpisodes(
       Array.from({ length: n }, (_, i) => makeEpisode("show-lwb-chunk", i + 1)),
     );

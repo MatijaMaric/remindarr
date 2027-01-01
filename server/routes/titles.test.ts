@@ -21,6 +21,8 @@ import titlesApp from "./titles";
 import type { AppEnv } from "../types";
 import * as tmdbClient from "../tmdb/client";
 import { CONFIG } from "../config";
+import { initCache } from "../cache";
+import { MemoryCache } from "../cache/memory";
 
 let app: Hono<AppEnv>;
 let spies: ReturnType<typeof spyOn>[] = [];
@@ -357,6 +359,31 @@ describe("GET /titles/languages", () => {
 });
 
 describe("GET /titles/providers", () => {
+  let originalKey: string;
+
+  beforeEach(() => {
+    initCache(new MemoryCache(10));
+    originalKey = CONFIG.TMDB_API_KEY;
+    CONFIG.TMDB_API_KEY = "test-key";
+  });
+
+  afterEach(() => {
+    CONFIG.TMDB_API_KEY = originalKey;
+  });
+
+  it("lists stored providers without fetching regional data when no key is configured", async () => {
+    CONFIG.TMDB_API_KEY = "";
+    await upsertTitles([makeParsedTitle({ offers: [makeParsedOffer()] })]);
+    const res = await app.request("/titles/providers");
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(body.providers).toMatchObject([{ id: 8, name: "Netflix" }]);
+    expect(body.regionProviderIds).toEqual([]);
+    expect(body.country).toBe(CONFIG.COUNTRY);
+    expect(tmdbClient.getMovieWatchProviders).not.toHaveBeenCalled();
+    expect(tmdbClient.getTvWatchProviders).not.toHaveBeenCalled();
+  });
+
   it("returns available providers with regionProviderIds", async () => {
     await upsertTitles([
       makeParsedTitle({

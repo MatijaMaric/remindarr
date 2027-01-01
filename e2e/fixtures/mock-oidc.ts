@@ -5,12 +5,12 @@
  *   GET  /.well-known/openid-configuration
  *   GET  /authorize      — immediately 302s back to the redirect_uri with a code
  *   POST /token          — issues access_token + id_token (RS256 JWT)
- *   GET  /userinfo       — returns the claims for the last-issued token
+ *   GET  /userinfo       — returns the selected test profile
  *   GET  /jwks           — JWKS with the public half of the signing key
  *   POST /__test/deny-next — next /authorize returns error=access_denied
+ *   POST /__test/profile — select a synthetic member and group membership
  *
- * Playwright runs this under plain Node in globalSetup, so it uses node:http
- * and node:url rather than Bun-specific APIs.
+ * Playwright starts this loopback-only server before the backend for discovery.
  */
 import http from "node:http";
 import { URL } from "node:url";
@@ -85,28 +85,41 @@ export async function startMockOidcServer(
     lastRedirectUri: string | null;
     nonce: string | null;
     denyNext: boolean;
+    profile: "default" | "linked-admin" | "linked-member";
   } = {
     lastCode: null,
     lastRedirectUri: null,
     nonce: null,
     denyNext: false,
+    profile: "default",
   };
 
-  const buildClaims = () => ({
-    sub,
-    name: username,
-    preferred_username: username,
-    email,
-    email_verified: true,
-    ...extraClaims,
-  });
+  const buildClaims = () => {
+    if (state.profile !== "default") {
+      return {
+        sub: "linked-member",
+        name: "Linked member",
+        preferred_username: "linkedmember",
+        email: "linkedmember@example.test",
+        email_verified: true,
+        groups: state.profile === "linked-admin" ? ["admins"] : [],
+      };
+    }
+    return {
+      sub,
+      name: username,
+      preferred_username: username,
+      email,
+      email_verified: true,
+      ...extraClaims,
+    };
+  };
 
   const mintIdToken = async (audience: string): Promise<string> => {
     return new SignJWT({ ...buildClaims(), nonce: state.nonce })
       .setProtectedHeader({ alg: "RS256", kid })
       .setIssuer(issuer)
       .setAudience(audience)
-      .setSubject(sub)
       .setIssuedAt()
       .setExpirationTime("5m")
       .sign(privateKey);
@@ -148,6 +161,20 @@ export async function startMockOidcServer(
 
       if (req.method === "GET" && pathname === "/jwks") {
         return sendJson(res, 200, { keys: [publicJwk] });
+      }
+
+      if (req.method === "POST" && pathname === "/__test/profile") {
+        const profile = url.searchParams.get("name");
+        if (
+          profile !== "default" &&
+          profile !== "linked-admin" &&
+          profile !== "linked-member"
+        ) {
+          return sendJson(res, 400, { error: "Unknown test profile" });
+        }
+        state.profile = profile;
+        res.writeHead(204).end();
+        return;
       }
 
       // Test control: the next /authorize behaves as if the user hit "Cancel".

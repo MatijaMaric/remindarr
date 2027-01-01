@@ -12,12 +12,14 @@ import { setupTestDb, teardownTestDb } from "../test-utils/setup";
 import {
   getNextCronDate,
   enqueueJob,
+  enqueueCronJob,
   claimNextJob,
   completeJob,
   failJob,
   getJobStats,
   getRecentJobs,
   registerCron,
+  tickCrons,
   getCronJobs,
   cleanupOldJobs,
   recoverStaleJobs,
@@ -94,6 +96,30 @@ describe("enqueueJob", () => {
 });
 
 describe("claimNextJob", () => {
+  it("finds the oldest due job through the partial index without sorting history", () => {
+    const now = new Date();
+    const earlier = new Date(now.getTime() - 3_600_000);
+    enqueueJob("sync", undefined, { runAt: now });
+    const first = enqueueJob("sync", undefined, { runAt: earlier });
+    const second = enqueueJob("sync", undefined, { runAt: earlier });
+    const plan = getRawDb()
+      .query(
+        `EXPLAIN QUERY PLAN SELECT id FROM jobs
+        WHERE name = ? AND status = 'pending'
+          AND strftime('%Y-%m-%dT%H:%M:%fZ', run_at) <= ?
+        ORDER BY strftime('%Y-%m-%dT%H:%M:%fZ', run_at) ASC, id ASC LIMIT 1`,
+      )
+      .all("sync", now.toISOString()) as { detail: string }[];
+    expect(
+      plan.some((step) => step.detail.includes("idx_jobs_pending_order")),
+    ).toBe(true);
+    expect(plan.some((step) => step.detail.includes("TEMP B-TREE"))).toBe(
+      false,
+    );
+    expect(claimNextJob("sync")?.id).toBe(first);
+    expect(claimNextJob("sync")?.id).toBe(second);
+  });
+
   it("claims a pending job", () => {
     enqueueJob("test-job");
     const job = claimNextJob("test-job");
@@ -188,6 +214,43 @@ describe("getRecentJobs", () => {
 // ─── Cron Registration ──────────────────────────────────────────────────────
 
 describe("cron registration", () => {
+  it("catches up one late tick, without replaying missed occurrences or duplicating active work", () => {
+    const now = new Date(2026, 8, 16, 2, 55);
+    setSystemTime(now);
+    registerCron("daily", "0 3 * * *");
+    tickCrons();
+    expect(getRecentJobs()).toHaveLength(0);
+    setSystemTime(new Date(2026, 8, 16, 3, 10));
+    tickCrons();
+    tickCrons();
+    const [job] = getRecentJobs();
+    expect(job.status).toBe("pending");
+    expect(enqueueCronJob("daily")).toBe(job.id);
+    expect(claimNextJob("daily")?.id).toBe(job.id);
+    setSystemTime(new Date(2026, 8, 18, 8));
+    tickCrons();
+    expect(getRecentJobs()).toHaveLength(1);
+    expect(getCronJobs()[0].next_run).toBe(
+      new Date(2026, 8, 19, 3).toISOString(),
+    );
+    completeJob(job.id);
+    setSystemTime(new Date(2026, 8, 19, 3));
+    tickCrons();
+    expect(getRecentJobs().map((row) => row.status)).toEqual([
+      "pending",
+      "completed",
+    ]);
+  });
+
+  it("recovers a recently interrupted job immediately on a single-instance restart", () => {
+    const id = enqueueJob("sync");
+    claimNextJob("sync");
+    recoverStaleJobs(0);
+    expect(claimNextJob("sync")).toMatchObject({ id, attempts: 2 });
+    completeJob(id);
+    expect(getRecentJobs()[0].error).toBeNull();
+  });
+
   it("registers and lists cron jobs", () => {
     registerCron("sync-titles", "0 3 * * *");
     const crons = getCronJobs();

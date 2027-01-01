@@ -3,14 +3,14 @@
 `/metrics` is disabled (404) until an operator sets `METRICS_TOKEN`. Configure
 the scraper to send `Authorization: Bearer <METRICS_TOKEN>` and restrict scraper
 access at the network boundary. Never put the metrics credential in a URL.
-Worker does not expose this endpoint. Both runtimes record registered route
+The server records registered route
 templates instead of token-bearing request paths in application telemetry.
 
 Instances running older versions may have retained share and kiosk URLs in
-logs and Prometheus labels. After upgrading:
+logs and Prometheus labels. After upgrading, take these steps.
 
 1. Restart the Bun process to discard existing in-memory metric labels and the
-   admin log buffer. Upgrade every Worker deployment receiving traffic.
+   admin log buffer.
 2. Revoke and regenerate watchlist share links (also used by Wrapped) and kiosk
    links that were requested while affected versions were running. Existing
    links are not automatically rotated because rotation invalidates recipients'

@@ -3,16 +3,7 @@ import { z } from "zod";
 import type { AppEnv } from "../types";
 import { ok, err } from "./response";
 import { zValidator } from "../lib/validator";
-import {
-  getStatsOverview,
-  getUserGenreBreakdown,
-  getUserLanguageBreakdown,
-  getMonthlyActivity,
-  getShowsByStatus,
-  getUserPace,
-  getWatchlistRemainingMinutes,
-  computeEta,
-} from "../db/repository/stats";
+import { getDashboardStats } from "../db/repository/stats";
 import { getYearInReview } from "../db/repository/year-in-review";
 
 const yearParam = z.object({
@@ -23,37 +14,7 @@ const app = new Hono<AppEnv>();
 
 app.get("/", async (c) => {
   const user = c.get("user")!;
-  const [
-    overview,
-    genres,
-    languages,
-    monthly,
-    showsByStatus,
-    pace,
-    remainingMinutes,
-  ] = await Promise.all([
-    getStatsOverview(user.id),
-    getUserGenreBreakdown(user.id, 10),
-    getUserLanguageBreakdown(user.id, 10),
-    getMonthlyActivity(user.id, 13),
-    getShowsByStatus(user.id),
-    getUserPace(user.id),
-    getWatchlistRemainingMinutes(user.id),
-  ]);
-
-  const watchlistEtaDays = computeEta(remainingMinutes, pace.minutesPerDay);
-
-  return ok(c, {
-    overview,
-    genres,
-    languages,
-    monthly,
-    shows_by_status: showsByStatus,
-    pace: {
-      minutesPerDay: pace.minutesPerDay,
-      watchlistEtaDays,
-    },
-  });
+  return ok(c, await getDashboardStats(user.id));
 });
 
 app.get("/year/:year", zValidator("param", yearParam), async (c) => {

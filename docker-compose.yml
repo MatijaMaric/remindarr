@@ -1,21 +1,36 @@
 services:
   remindarr:
-    image: ghcr.io/matijamaric/remindarr:latest
+    build: .
+    image: remindarr:local
+    pull_policy: never
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 20s
     ports:
-      - "3000:3000"
+      - "127.0.0.1:${REMINDARR_PORT:-3000}:3000"
     volumes:
       - remindarr-data:/app/data
+    env_file:
+      - path: .env
+        required: false
     environment:
-      - DB_PATH=/app/data/remindarr.db
-      - TMDB_API_KEY=${TMDB_API_KEY}
-      - BASE_URL=${BASE_URL:-http://localhost:3000}
-      - BETTER_AUTH_SECRET=${BETTER_AUTH_SECRET}
-      - OIDC_ISSUER_URL=${OIDC_ISSUER_URL:-}
-      - OIDC_CLIENT_ID=${OIDC_CLIENT_ID:-}
-      - OIDC_CLIENT_SECRET=${OIDC_CLIENT_SECRET:-}
-      - OIDC_REDIRECT_URI=${OIDC_REDIRECT_URI:-}
-      - OIDC_ADMIN_CLAIM=${OIDC_ADMIN_CLAIM:-}
-      - OIDC_ADMIN_VALUE=${OIDC_ADMIN_VALUE:-}
+      DB_PATH: /app/data/remindarr.db
+      PORT: "3000"
+      BIND_ADDRESS: 0.0.0.0
+      BASE_URL: "${BASE_URL:-http://localhost:${REMINDARR_PORT:-3000}}"
+      ENABLE_BACKGROUND_JOBS: "${ENABLE_BACKGROUND_JOBS:-true}"
+      TMDB_API_KEY: "${TMDB_API_KEY:-}"
+      BETTER_AUTH_SECRET: "${BETTER_AUTH_SECRET:-}"
+      OIDC_ONLY: "${OIDC_ONLY:-false}"
+      OIDC_ISSUER_URL: "${OIDC_ISSUER_URL:-}"
+      OIDC_CLIENT_ID: "${OIDC_CLIENT_ID:-}"
+      OIDC_CLIENT_SECRET: "${OIDC_CLIENT_SECRET:-}"
+      OIDC_REDIRECT_URI: "${OIDC_REDIRECT_URI:-}"
+      OIDC_ADMIN_CLAIM: "${OIDC_ADMIN_CLAIM:-}"
+      OIDC_ADMIN_VALUE: "${OIDC_ADMIN_VALUE:-}"
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
 
 volumes:
   remindarr-data:

@@ -38,11 +38,11 @@ Relationships:
 
 ## Authentication modes
 
-| Mode                    | How configured                                                     | E2E mock                                                                                              |
-| ----------------------- | ------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------- |
-| **Username + password** | Always available (better-auth)                                     | No mock needed — real signup/login in e2e.                                                            |
-| **OIDC (pocketid)**     | `OIDC_ISSUER_URL`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` env vars | `e2e/fixtures/mock-oidc.ts` — in-process RS256 OIDC provider on port `4321`. Provider ID: `pocketid`. |
-| **Passkey (WebAuthn)**  | UI toggle                                                          | CDP virtual WebAuthn authenticator. **Chromium-only**. See `passkey.spec.ts`.                         |
+| Mode                    | How configured                                                     | E2E mock                                                                                               |
+| ----------------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------ |
+| **Username + password** | Always available (better-auth)                                     | No mock needed — real signup/login in e2e.                                                             |
+| **OIDC (pocketid)**     | `OIDC_ISSUER_URL`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET` env vars | `e2e/fixtures/mock-oidc.ts` signs disposable ID tokens. The callback is `/api/auth/callback/pocketid`. |
+| **Passkey (WebAuthn)**  | UI toggle                                                          | CDP virtual WebAuthn authenticator. **Chromium-only**. See `passkey.spec.ts`.                          |
 
 The login page always shows the username/password form; passkey and OIDC buttons sit below it.
 
@@ -109,10 +109,10 @@ real external services.
 | Setting      | Value                                                                |
 | ------------ | -------------------------------------------------------------------- |
 | Base URL     | `http://localhost:5173` (Vite dev server; proxies `/api` to `:3000`) |
-| E2E database | `.e2e/remindarr.sqlite` (wiped per CLI invocation)                   |
-| Mock OIDC    | `http://localhost:4321`                                              |
-| Mock webhook | `http://localhost:4322`                                              |
-| Crons        | Disabled in e2e (`*_CRON` env vars unset)                            |
+| E2E database | `.e2e/default/remindarr.sqlite` (reset per CLI invocation)           |
+| Mock OIDC    | `http://127.0.0.1:4321` (override with `E2E_MOCK_OIDC_PORT`)         |
+| Mock webhook | `http://127.0.0.1:4322`                                              |
+| Crons        | Disabled in e2e (`ENABLE_BACKGROUND_JOBS=false`)                     |
 | TMDB         | Placeholder key — never real HTTP                                    |
 
 ---

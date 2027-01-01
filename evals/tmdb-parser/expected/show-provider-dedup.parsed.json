@@ -1,0 +1,65 @@
+{
+  "id": "tv-2000",
+  "objectType": "SHOW",
+  "title": "Dedup Show",
+  "originalTitle": "Dedup Show",
+  "releaseYear": 2022,
+  "releaseDate": "2022-06-01",
+  "runtimeMinutes": 30,
+  "shortDescription": "A show where the same provider appears as both FLATRATE and FREE — parser should keep only FLATRATE.",
+  "genres": ["Comedy"],
+  "originalLanguage": "en",
+  "imdbId": "tt9999999",
+  "tmdbId": "2000",
+  "posterUrl": "https://image.tmdb.org/t/p/w342/poster.jpg",
+  "backdropUrl": null,
+  "ageCertification": null,
+  "tmdbUrl": "https://www.themoviedb.org/tv/2000",
+  "offers": [
+    {
+      "titleId": "tv-2000",
+      "providerId": 8,
+      "providerName": "Netflix",
+      "providerTechnicalName": "netflix",
+      "providerIconUrl": "https://image.tmdb.org/t/p/w92/netflix.jpg",
+      "monetizationType": "FLATRATE",
+      "presentationType": "",
+      "priceValue": null,
+      "priceCurrency": null,
+      "url": "https://www.themoviedb.org/tv/2000/watch?locale=US",
+      "availableTo": null
+    },
+    {
+      "titleId": "tv-2000",
+      "providerId": 8,
+      "providerName": "Netflix",
+      "providerTechnicalName": "netflix",
+      "providerIconUrl": "https://image.tmdb.org/t/p/w92/netflix.jpg",
+      "monetizationType": "FREE",
+      "presentationType": "",
+      "priceValue": null,
+      "priceCurrency": null,
+      "url": "https://www.themoviedb.org/tv/2000/watch?locale=US",
+      "availableTo": null
+    },
+    {
+      "titleId": "tv-2000",
+      "providerId": 386,
+      "providerName": "Peacock",
+      "providerTechnicalName": "peacock",
+      "providerIconUrl": "https://image.tmdb.org/t/p/w92/peacock.jpg",
+      "monetizationType": "ADS",
+      "presentationType": "",
+      "priceValue": null,
+      "priceCurrency": null,
+      "url": "https://www.themoviedb.org/tv/2000/watch?locale=US",
+      "availableTo": null
+    }
+  ],
+  "offersFetched": true,
+  "scores": {
+    "imdbScore": null,
+    "imdbVotes": null,
+    "tmdbScore": 7.5
+  }
+}

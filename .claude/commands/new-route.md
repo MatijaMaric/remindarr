@@ -1,6 +1,6 @@
-Scaffold a new Hono route with zod validation, colocated tests, and dual wiring.
+Scaffold a new Hono route with zod validation and colocated tests.
 
-**Canonical references** (auto-loaded in your context): `server/routes/CLAUDE.md` — validation pattern and test block requirements; `server/CLAUDE.md` — entry-point sync invariant.
+**Canonical reference**: `server/routes/CLAUDE.md` — validation pattern and test block requirements.
 
 **Usage**: `/new-route <name>`
 
@@ -22,8 +22,6 @@ Example: `/new-route watchlist-export`
    - A happy-path case (`res.status === 200`) using the smallest realistic body
    - Auth fixtures from `server/test-utils/auth.ts`
 
-4. **Wire into BOTH** (CLAUDE.md: "Bun route wiring and CF route wiring must stay in sync"):
-   - `server/index.ts` — add `app.route("/api/<name>", <name>Route)`
-   - `server/worker.ts` — same import and route registration
+4. Import the router in `server/index.ts` and register it with `app.route("/api/<name>", <name>Route)`. Test that the mounted path reaches the handler.
 
 **After generating:** run `bun run check` and report pass/fail. If it fails, fix before reporting done.

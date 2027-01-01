@@ -20,7 +20,9 @@ import {
 } from "../db/repository";
 import * as timeUtils from "./time-utils";
 import * as registry from "../notifications/registry";
-import { handlers } from "./processor";
+import { registerNotificationJobs } from "./notifications";
+import { enqueueJob } from "./queue";
+import { processJobs } from "./worker";
 import { checkStreamingAlerts } from "./check-streaming-alerts";
 import { handleReleaseReminder } from "./release-reminders";
 import type { NotificationContent } from "../notifications/types";
@@ -61,6 +63,7 @@ async function notifier(
 
 beforeEach(async () => {
   setupTestDb();
+  await registerNotificationJobs();
   userId = await createUser("locale-user", "hash");
   send = mock(async () => {});
   spies.push(
@@ -94,7 +97,8 @@ describe("notification dispatch locale", () => {
   it("passes the user's locale to the provider for daily notifications", async () => {
     await setLocale(userId, "pt-BR");
     await notifier("daily");
-    await handlers["send-notifications"](null);
+    enqueueJob("send-notifications");
+    await processJobs();
     expect(send).toHaveBeenCalledTimes(1);
     expect(sentContent().locale).toBe("pt-BR");
   });
@@ -102,14 +106,16 @@ describe("notification dispatch locale", () => {
   it("passes the user's locale for weekly digests", async () => {
     await setLocale(userId, "ja");
     await notifier("weekly", 4); // Thursday in Auckland
-    await handlers["send-notifications"](null);
+    enqueueJob("send-notifications");
+    await processJobs();
     expect(send).toHaveBeenCalledTimes(1);
     expect(sentContent().locale).toBe("ja");
   });
 
   it("leaves locale unset (English) when the user has none", async () => {
     await notifier("daily");
-    await handlers["send-notifications"](null);
+    enqueueJob("send-notifications");
+    await processJobs();
     expect(send).toHaveBeenCalledTimes(1);
     expect(sentContent().locale).toBeUndefined();
   });

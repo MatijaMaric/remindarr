@@ -12,6 +12,7 @@ import {
 import { getRawDb } from "../db/bun-db";
 import statsApp from "./stats";
 import type { AppEnv } from "../types";
+import { requireAuth } from "../middleware/auth";
 
 let userId: string;
 
@@ -33,6 +34,8 @@ function makeAuthedApp() {
 
 function makeUnauthApp() {
   const a = new Hono<AppEnv>();
+  a.use("/stats/*", requireAuth);
+  a.use("/stats", requireAuth);
   a.route("/stats", statsApp);
   return a;
 }
@@ -352,12 +355,13 @@ describe("GET /stats", () => {
     expect(langs).toContain("ja");
   });
 
-  it("returns 401 without auth", async () => {
+  it("requires authentication for the dashboard and yearly review", async () => {
     const app = makeUnauthApp();
-    const res = await app.request("/stats");
-    // No auth middleware in unauthApp means user is undefined — should still return data shape
-    // but in real app requireAuth blocks it; here just verify the route exists
-    expect([200, 401, 500]).toContain(res.status);
+    for (const path of ["/stats", "/stats/year/2025"]) {
+      const res = await app.request(path);
+      expect(res.status).toBe(401);
+      expect(await res.json()).toEqual({ error: "Authentication required" });
+    }
   });
 });
 

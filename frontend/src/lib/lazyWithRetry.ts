@@ -23,9 +23,9 @@ window.addEventListener("beforeunload", () => {
   leavingAt = Date.now();
 });
 
-export async function loadWithRetry(
-  factory: () => Promise<{ default: React.ComponentType }>,
-): Promise<{ default: React.ComponentType }> {
+export async function loadWithRetry<T>(
+  factory: () => Promise<{ default: T }>,
+): Promise<{ default: T }> {
   try {
     const mod = await factory();
     sessionStorage.removeItem(LAZY_RETRY_KEY);
@@ -56,8 +56,8 @@ export async function loadWithRetry(
   }
 }
 
-export function lazyWithRetry(
-  factory: () => Promise<{ default: React.ComponentType }>,
+export function lazyWithRetry<P extends object>(
+  factory: () => Promise<{ default: React.ComponentType<P> }>,
 ) {
   return lazy(() => loadWithRetry(factory));
 }

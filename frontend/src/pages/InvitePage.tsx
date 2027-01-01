@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { useSearchParams, Link } from "react-router";
 import { Trans, useTranslation } from "react-i18next";
 import { toast } from "sonner";
@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { useQuery, useQueryClient, useMutation } from "@tanstack/react-query";
 import * as api from "../api";
+import { useAuth } from "../context/AuthContext";
 import type { InvitationItem } from "../types";
 import ShareButton from "../components/ShareButton";
 import { formatDate } from "../components/title-detail/utils";
@@ -33,10 +34,14 @@ function getStatus(inv: InvitationItem): "pending" | "used" | "expired" {
 
 export default function InvitePage() {
   const { t } = useTranslation();
+  const { providers } = useAuth();
+  const requiredProvider =
+    providers?.local === false ? providers.oidc?.name : undefined;
   const qc = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
   const [redeemResult, setRedeemResult] = useState<RedeemResult>(null);
   const [redeeming, setRedeeming] = useState(false);
+  const submittedCode = useRef<string | null>(null);
 
   const { data: invitationsData, isLoading } = useQuery({
     queryKey: ["invitations"],
@@ -73,9 +78,16 @@ export default function InvitePage() {
   // Auto-redeem from URL query parameter
   useEffect(() => {
     const code = searchParams.get("code");
-    if (!code || redeeming) return;
+    if (!code) {
+      submittedCode.current = null;
+      return;
+    }
+    // The router can still show the old URL after the request finishes.
+    // Send each one-time code only once, including under React Strict Mode.
+    if (redeeming || submittedCode.current === code) return;
+    submittedCode.current = code;
 
-    setRedeeming(true); // eslint-disable-line react-hooks/set-state-in-effect -- guards against running the effect twice
+    setRedeeming(true); // eslint-disable-line react-hooks/set-state-in-effect -- URL-driven request
     api
       .redeemInvitation(code)
       .then((result) => {
@@ -127,6 +139,11 @@ export default function InvitePage() {
       )}
 
       {/* Generate button */}
+      {requiredProvider && (
+        <p className="text-sm text-muted-foreground">
+          {t("invite.providerRequired", { provider: requiredProvider })}
+        </p>
+      )}
       <button
         onClick={() => createMutation.mutate()}
         disabled={createMutation.isPending}
@@ -158,6 +175,7 @@ export default function InvitePage() {
             <InvitationCard
               key={inv.id}
               invitation={inv}
+              requiredProvider={requiredProvider}
               revoking={
                 revokeMutation.isPending &&
                 revokeMutation.variables?.id === inv.id
@@ -173,10 +191,12 @@ export default function InvitePage() {
 
 function InvitationCard({
   invitation,
+  requiredProvider,
   revoking,
   onRevoke,
 }: {
   invitation: InvitationItem;
+  requiredProvider?: string;
   revoking: boolean;
   onRevoke: (id: string, expired: boolean) => void;
 }) {
@@ -218,7 +238,11 @@ function InvitationCard({
         <div className="flex items-center gap-2 mt-3">
           <ShareButton
             title={t("invite.shareTitle")}
-            text={t("invite.shareText")}
+            text={
+              requiredProvider
+                ? t("invite.shareViaProvider", { provider: requiredProvider })
+                : t("invite.shareText")
+            }
             url={inviteUrl}
           />
           <button

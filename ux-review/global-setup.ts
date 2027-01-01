@@ -2,12 +2,7 @@ import { execFileSync } from "node:child_process";
 import { request as playwrightRequest } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import {
-  UX_DB_PATH,
-  UX_MANIFEST_PATH,
-  UX_AUTH_STATE_PATH,
-  UX_BASE_URL,
-} from "./constants";
+import { UX_MANIFEST_PATH, UX_AUTH_STATE_PATH, UX_BASE_URL } from "./constants";
 import type { UxManifest } from "./constants";
 
 const SEED_USERNAME = "ux_seed";
@@ -86,13 +81,6 @@ export default async function globalSetup() {
       `--extra-user-ids=${extraUserIds.join(",")}`,
     ],
     {
-      env: {
-        ...process.env,
-        DB_PATH: path.resolve(UX_DB_PATH),
-        BETTER_AUTH_SECRET: "ux-review-better-auth-secret",
-        TMDB_API_KEY: "ux-review-placeholder",
-        BASE_URL: UX_BASE_URL,
-      },
       stdio: "inherit",
     },
   );

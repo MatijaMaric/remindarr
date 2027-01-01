@@ -19,19 +19,20 @@ import {
   type ParsedTitle,
 } from "../tmdb/parser";
 import {
-  getTrackedTitleIds,
+  getTrackedStatusForIds,
   upsertTitles,
   getSubscribedProviderIds,
   OWNED_PROVIDER_FILTER,
   getTitlesByTmdbIds,
 } from "../db/repository";
+import { browseCatalog } from "../db/repository/titles";
 import type { AppEnv } from "../types";
 import { logger } from "../logger";
 import { syncFailureTotal, browseCacheTotal } from "../metrics";
 import { ok, err } from "./response";
 import { setPublicCacheIfAnon } from "./cache-headers";
 import { zValidator } from "../lib/validator";
-import { expandGenreIds } from "../genres";
+import { expandGenreGroup, expandGenreIds } from "../genres";
 import { getCache } from "../cache";
 import Sentry from "../sentry";
 import { CONFIG } from "../config";
@@ -40,6 +41,16 @@ const log = logger.child({ module: "browse" });
 
 function errorText(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
+}
+
+async function withTracking(titles: ParsedTitle[], userId?: string) {
+  const ids = userId
+    ? await getTrackedStatusForIds(
+        userId,
+        titles.map((title) => title.id),
+      )
+    : new Set<string>();
+  return titles.map((title) => ({ ...title, isTracked: ids.has(title.id) }));
 }
 
 type DiscoverPage<T> = {
@@ -230,9 +241,12 @@ app.get("/", zValidator("query", browseQuerySchema), async (c) => {
     onlyMine,
   } = c.req.valid("query");
   const genreNames = genreParam ? genreParam.split(",").filter(Boolean) : [];
-  // TMDB discover can't see owned copies, so the owned filter is dropped here.
+  const local = !CONFIG.TMDB_API_KEY;
+  // Only the local catalog can filter by physical and digital copies.
   let providerValues = providerParam
-    ? providerParam.split(",").filter((p) => p && p !== OWNED_PROVIDER_FILTER)
+    ? providerParam
+        .split(",")
+        .filter((p) => p && (local || p !== OWNED_PROVIDER_FILTER))
     : [];
   const languageValues = languageParam
     ? languageParam.split(",").filter(Boolean)
@@ -240,14 +254,14 @@ app.get("/", zValidator("query", browseQuerySchema), async (c) => {
   const typeValues = type ? type.split(",").filter(Boolean) : [];
 
   const user = c.get("user");
+  const fetchMovies = typeValues.length === 0 || typeValues.includes("MOVIE");
+  const fetchShows = typeValues.length === 0 || typeValues.includes("SHOW");
 
   try {
     if (onlyMine && user) {
       const subscribedIds = await getSubscribedProviderIds(user.id);
-      if (subscribedIds.length === 0) {
-        return ok(c, { titles: [], page, totalPages: 0, totalResults: 0 });
-      }
       const subscribedStrings = subscribedIds.map(String);
+      if (local) subscribedStrings.push(OWNED_PROVIDER_FILTER);
       providerValues =
         providerValues.length > 0
           ? providerValues.filter((p) => subscribedStrings.includes(p))
@@ -255,6 +269,48 @@ app.get("/", zValidator("query", browseQuerySchema), async (c) => {
       if (providerValues.length === 0) {
         return ok(c, { titles: [], page, totalPages: 0, totalResults: 0 });
       }
+    }
+
+    if (local) {
+      const today = new Date();
+      const upcoming = category === "upcoming";
+      const end = new Date(today);
+      if (upcoming) end.setMonth(end.getMonth() + 6);
+      const perType = 20;
+      const load = (objectType: "MOVIE" | "SHOW") =>
+        browseCatalog(
+          {
+            objectType,
+            category,
+            start: upcoming ? formatDate(today) : undefined,
+            end: formatDate(end),
+            providers: providerValues,
+            genres: genreNames.flatMap(expandGenreGroup),
+            languages: languageValues,
+            yearMin,
+            yearMax,
+            minRating,
+            limit: perType,
+            offset: (page - 1) * perType,
+          },
+          user?.id,
+        );
+      const empty = { titles: [], totalResults: 0 };
+      const [movies, shows] = await Promise.all([
+        fetchMovies || !fetchShows ? load("MOVIE") : empty,
+        fetchShows || !fetchMovies ? load("SHOW") : empty,
+      ]);
+      // These rows include viewer-specific Plex links and tracking status.
+      // They must never enter the shared discovery cache.
+      setPublicCacheIfAnon(c, 60);
+      return ok(c, {
+        titles: interleave(movies.titles, shows.titles),
+        page,
+        totalPages: Math.ceil(
+          Math.max(movies.totalResults, shows.totalResults) / perType,
+        ),
+        totalResults: movies.totalResults + shows.totalResults,
+      });
     }
 
     // ── Browse response cache ──────────────────────────────────────────────
@@ -280,7 +336,7 @@ app.get("/", zValidator("query", browseQuerySchema), async (c) => {
     try {
       cachedPayload = await getCache().get(browseCacheKey);
     } catch (e: unknown) {
-      // KV/Redis blip: treat as a miss instead of failing the page.
+      // Treat the cache failure as a miss instead of failing the page.
       log.warn("Browse cache read failed", { error: errorText(e) });
     }
     if (cachedPayload !== null) {
@@ -291,13 +347,10 @@ app.get("/", zValidator("query", browseQuerySchema), async (c) => {
         level: "info",
         data: { cacheKey: browseCacheKey },
       });
-      const trackedIds = user
-        ? await getTrackedTitleIds(user.id)
-        : new Set<string>();
-      const titlesWithTracked = cachedPayload.titles.map((t) => ({
-        ...t,
-        isTracked: trackedIds.has(t.id),
-      }));
+      const titlesWithTracked = await withTracking(
+        cachedPayload.titles,
+        user?.id,
+      );
       setPublicCacheIfAnon(c, 1800);
       return ok(c, { ...cachedPayload, titles: titlesWithTracked });
     }
@@ -342,9 +395,6 @@ app.get("/", zValidator("query", browseQuerySchema), async (c) => {
     let basicTitles: ParsedTitle[] = [];
     let totalPages = 1;
     let totalResults = 0;
-
-    const fetchMovies = typeValues.length === 0 || typeValues.includes("MOVIE");
-    const fetchShows = typeValues.length === 0 || typeValues.includes("SHOW");
 
     if (fetchMovies && !fetchShows) {
       const movie = await loadDiscover("movie", () =>
@@ -391,7 +441,7 @@ app.get("/", zValidator("query", browseQuerySchema), async (c) => {
     }
 
     // Batch-read known titles from DB to skip TMDB calls for already-stored titles.
-    // A D1 timeout should fall through to the TMDB fan-out, not 500 the page.
+    // A failed lookup can fall through to the TMDB fan-out.
     let dbTitles: ParsedTitle[] = [];
     try {
       dbTitles = await getTitlesByTmdbIds(
@@ -459,8 +509,11 @@ app.get("/", zValidator("query", browseQuerySchema), async (c) => {
       },
     });
 
-    // Persist titles with offers to DB so stream buttons appear on subsequent views
-    const titlesWithOffers = titles.filter((t) => t.offers.length > 0);
+    // Only persist freshly enriched titles. A database hit already has offers,
+    // and replaying it could overwrite the results of a concurrent sync.
+    const titlesWithOffers = titles.filter(
+      (t) => t.offers.length > 0 && !dbByKey.has(`${t.objectType}:${t.tmdbId}`),
+    );
     if (titlesWithOffers.length > 0) {
       upsertTitles(titlesWithOffers).catch((e) => {
         log.error("Failed to persist browse titles", {
@@ -483,13 +536,7 @@ app.get("/", zValidator("query", browseQuerySchema), async (c) => {
       }
     }
 
-    const trackedIds = user
-      ? await getTrackedTitleIds(user.id)
-      : new Set<string>();
-    const titlesWithTracked = titles.map((t) => ({
-      ...t,
-      isTracked: trackedIds.has(t.id),
-    }));
+    const titlesWithTracked = await withTracking(titles, user?.id);
 
     if (degraded) {
       c.header("Cache-Control", "no-store");
@@ -501,8 +548,6 @@ app.get("/", zValidator("query", browseQuerySchema), async (c) => {
     const message = errorText(e);
     const stack = e instanceof Error ? e.stack : undefined;
     Sentry.captureException(e);
-    // Message text is in the template so CF Observability can show it without
-    // opening structured fields (the #1139 monitor only saw "Browse error").
     log.error(`Browse error: ${message}`, { error: message, stack });
     return err(c, "Browse failed", 500);
   }

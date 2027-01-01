@@ -1,5 +1,13 @@
 version: 2
 updates:
+  - package-ecosystem: "cargo"
+    directory: "/native"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      timezone: "Europe/Zagreb"
+    labels: ["dependencies"]
+
   # Root npm/Bun workspace
   - package-ecosystem: "npm"
     directory: "/"

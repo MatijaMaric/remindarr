@@ -1,0 +1,16 @@
+{
+  "repository": "MatijaMaric/remindarr",
+  "brief": "Two users can own copies of the same movie independently of tracking. Use only synthetic accounts. Preserve the existing HTTP and database contracts.",
+  "workers": [
+    {
+      "name": "ownership",
+      "task": "Exercise repeated PUTs that save an identical DVD copy to the first user. If it is not already covered, add one focused test. Show any reproducible failures.",
+      "paths": ["server/routes/owned.test.ts"]
+    },
+    {
+      "name": "isolation",
+      "task": "Verify that a save by the first user does not change the second user's owned media or either user's watchlist. Report test commands and coverage gaps.",
+      "review": true
+    }
+  ]
+}

@@ -1,86 +1,25 @@
-# Server guidance
+# Server guide
 
-See also: `server/db/CLAUDE.md` (migration safety), `server/routes/CLAUDE.md` (route validation + API catalog), `server/notifications/CLAUDE.md` (provider pattern).
+## Startup and persistence
 
-## Stack
+- Register routes and access control in `server/index.ts`. Preserve the existing order of public, optional-auth, authenticated and admin middleware. See [route guidelines](routes/CLAUDE.md).
+- Startup resolves persistent secrets, opens and migrates a single file-backed SQLite database, verifies the Rust engine, initializes the cache, migrates legacy credentials and configures Better Auth. Bootstrap a local administrator only for an empty installation with local login enabled. Switching login modes retires existing sessions and pending challenges together.
+- Use the repository layer for data access. Read [migration rules](db/CLAUDE.md) before changing tables. Keep applied migrations intact.
+- Use [server/native.ts](native.ts) for named Rust operations. An operation that writes related tables owns one transaction. Keep external I/O outside transactions and never hold a Bun write lock across IPC.
+- The memory cache is the default. Redis is optional. Include the region, language and user identity in cache keys whenever they affect the response. Private responses and revocable share HTML must stay out of public caches.
 
-- **Runtime**: Bun (primary) or Cloudflare Workers — same codebase, different entry points
-- **Framework**: Hono + TypeScript strict mode
-- **Database**: SQLite via Drizzle ORM (WAL mode under Bun; Cloudflare D1 on Workers)
-- **Auth**: better-auth (username + admin + passkey + generic OAuth/OIDC plugins)
-- **Cache**: in-memory, Redis, or Cloudflare KV (selected by `CACHE_BACKEND`)
-- **Observability**: Sentry (optional), Prometheus metrics at `/metrics`, structured JSON logging
+## Requests and authentication
 
-## Entry points
+Validate inputs at the route boundary. Derive account identity from the authenticated session. Rate limiting uses the network peer, or a forwarded chain from explicitly trusted addresses. Test both authorized and denied access. External integrations follow the origin controls in [configuration](../docs/configuration.md).
 
-| File               | Purpose                                                                           |
-| ------------------ | --------------------------------------------------------------------------------- |
-| `server/index.ts`  | Bun entry — Hono app setup, serves static frontend in prod                        |
-| `server/worker.ts` | CF Workers entry — patches CONFIG from env bindings; excludes Bun-only job worker |
-| `server/config.ts` | All configuration from env vars with defaults; `patchConfig()` for CF runtime     |
+Use the structured logger from `server/logger.ts` with a module name. Keep raw tokens, secrets, backups and private response data out of errors, telemetry and log messages.
 
-**Critical invariant**: every route registered in `server/index.ts` must also be registered in `server/worker.ts`. They must stay in sync — the CF worker must expose every API that the Bun server does.
+## Jobs and shutdown
 
-## Directory map
+The queue is persisted in SQLite. `server/jobs/worker.ts` claims due rows, retries failed work and recovers interrupted jobs. The scheduler uses five-field cron expressions. `ENABLE_BACKGROUND_JOBS=false` pauses job processing during restores. Keep handlers idempotent and test failures between batches.
 
-```
-server/
-  auth/         better-auth instance factory
-  cache/        memory / redis / cloudflare-kv backends
-  db/           schema, migrations, repositories — see server/db/CLAUDE.md
-  imdb/         IMDB URL resolution via autocomplete API
-  jobs/         in-memory queue + cron scheduler (Bun); DO alarms (CF)
-  lib/          shared utilities (validator.ts, etc.)
-  middleware/   auth, rate-limit
-  metrics/      Prometheus counters/histograms/gauges
-  notifications/ providers + content builder — see server/notifications/CLAUDE.md
-  platform/     Bun vs CF platform abstraction (password hashing, DB handle)
-  plex/         library sync, account linking, metadata enrichment
-  routes/       one file per domain — see server/routes/CLAUDE.md
-  streaming-availability/ deep-link enrichment via external API
-  tmdb/         TMDB API client, parser, sync
-  test-utils/   setupTestDb, teardownTestDb, fixtures, auth helpers
-```
+On shutdown stop accepting requests and claiming work. Drain in-flight handlers, close cache connections and flush telemetry, then shut down the native engine before closing SQLite.
 
-## Logging rules
+## Testing
 
-**All server-side code MUST use the structured logger from `server/logger.ts`. Never use `console.log/warn/error` directly.**
-
-```ts
-import { logger } from "server/logger.ts";
-const log = logger.child({ module: "my-module" });
-
-log.info("message", { key: value }); // structured, second arg is context
-log.debug("sync started", { titleId });
-log.error("request failed", { error: err.message });
-```
-
-- Log level: `LOG_LEVEL` env var (debug, info, warn, error), defaults to `"info"`
-- Frontend code may continue using `console.error`
-
-## Jobs system
-
-**Bun**: in-memory queue with SQLite persistence + exponential-backoff retry. Polling loop in `server/jobs/worker.ts`. 5-field cron via `cron-parser` in `server/jobs/schedule.ts`.
-
-**Cloudflare**: Durable Object alarms (`@cloudflare/actors/alarms`) for per-job scheduling. A single daily Worker cron acts as bootstrap/recovery tick. Entry: `server/jobs/worker-cf.ts`.
-
-Jobs: TMDB sync (`sync.ts`), notification dispatch (`notifications.ts`), DB backup (`backup.ts`), title migration (`migrate-titles.ts`).
-
-Notification jobs dynamically reschedule based on user timezone preferences.
-
-## Platform abstraction
-
-`server/platform/types.ts` defines the platform interface. Implementations:
-
-- `server/platform/bun.ts` — password hashing via Bun, DB handle
-- `server/platform/cloudflare.ts` — CF-specific impl
-
-Use the platform interface, not Bun-specific APIs, in shared code.
-
-## Key patterns (server-wide)
-
-- Rate limiting: Bun uses network peers, with forwarded chains accepted only from `TRUSTED_PROXIES`; Workers use the platform client IP and atomic D1 counters. Store errors fail closed (503) unless the limiter sets `failOpenReads`, which lets GET/HEAD through and logs `failOpen` with the warn. Opted in: `global`, `writes`, `ratings`, `episode-comments`, `suggestion-dismiss`; `auth` only for `isSafeAuthRead` paths (`get-session`, `custom/providers`). TMDB-backed scopes (`search`, `browse`, `details`, `suggestions`) stay closed because their GETs fan out to TMDB and upsert into D1, as do `import`, `account-export` and `sync`.
-- Auth middleware is composable: `optionalAuth` → `requireAuth` → `requireAdmin` (all in `server/middleware/auth.ts`)
-- OIDC settings have env-var precedence over DB (admin UI editable but env overrides)
-- All DB writes use transactions for consistency
-- Recommendations are 1-to-N broadcast (to followers), not 1-to-1
+Read [test fixtures](test-utils/README.md). Run `bun run native:build` before focused tests. Pair calls to `setupTestDb()` and `teardownTestDb()`. Use an isolated cache for cached routes. Restore configuration and spies after each test. Stub identity, metadata and delivery providers.

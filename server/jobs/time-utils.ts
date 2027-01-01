@@ -52,7 +52,6 @@ export function getCurrentTimeInTimezone(
 
 /**
  * Exponential-backoff retry delay in seconds: `2^attempts × 30`.
- * Shared by the Bun queue, the portable processor, and the CF Durable Object.
  */
 export function nextRetryDelaySec(attempts: number): number {
   return Math.pow(2, attempts) * 30;

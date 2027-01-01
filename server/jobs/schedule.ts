@@ -1,10 +1,3 @@
-/**
- * Portable notification scheduling logic.
- *
- * This module is intentionally free of bun:sqlite dependencies so that
- * the CF Workers entry point can import it without pulling in Bun-only code.
- * The actual cron registration is injected via setScheduleCallback().
- */
 import { logger } from "../logger";
 import { getEnabledNotifierSchedules } from "../db/repository";
 import { getCurrentTimeInTimezone } from "./time-utils";
@@ -14,11 +7,8 @@ const log = logger.child({ module: "schedule" });
 type ScheduleCallback = (name: string, cron: string) => void;
 let scheduleCallback: ScheduleCallback | null = null;
 
-/**
- * Register the function that persists cron schedules (e.g. registerCron from queue.ts).
- * On CF Workers this is never called, so refreshNotificationSchedule becomes a no-op.
- */
-export function setScheduleCallback(cb: ScheduleCallback) {
+/** Only attach a scheduler when background jobs are enabled. */
+export function setScheduleCallback(cb: ScheduleCallback | null) {
   scheduleCallback = cb;
 }
 
@@ -80,9 +70,6 @@ export async function computeNotificationCron(): Promise<string | null> {
  * Recompute and re-register the notification cron schedule based on
  * currently enabled notifiers. Call this when notifiers are created,
  * updated, or deleted.
- *
- * On CF Workers (where no callback is registered), this is a no-op
- * because cron triggers are defined statically in wrangler.toml.
  */
 export async function refreshNotificationSchedule() {
   if (!scheduleCallback) {

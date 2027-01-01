@@ -1,5 +1,6 @@
 import { eq, and, notInArray, inArray } from "drizzle-orm";
 import { getDb, titleTags } from "../schema";
+import { sqliteIds, sqliteBatches } from "./sqlite";
 import { traceDbQuery } from "../../tracing";
 
 /**
@@ -54,7 +55,10 @@ export async function getTagsForTitles(
       .select({ titleId: titleTags.titleId, tag: titleTags.tag })
       .from(titleTags)
       .where(
-        and(eq(titleTags.userId, userId), inArray(titleTags.titleId, titleIds)),
+        and(
+          eq(titleTags.userId, userId),
+          inArray(titleTags.titleId, sqliteIds(titleIds)),
+        ),
       )
       .all();
     const out = new Map<string, string[]>();
@@ -67,8 +71,6 @@ export async function getTagsForTitles(
   });
 }
 
-const BULK_TAG_CHUNK_SIZE = 30;
-
 export async function addTagToTitlesBulk(
   userId: string,
   titleIds: string[],
@@ -77,24 +79,20 @@ export async function addTagToTitlesBulk(
   return traceDbQuery("addTagToTitlesBulk", async () => {
     if (titleIds.length === 0) return;
     const db = getDb();
-    for (let i = 0; i < titleIds.length; i += BULK_TAG_CHUNK_SIZE) {
-      const chunk = titleIds.slice(i, i + BULK_TAG_CHUNK_SIZE);
-      await db
-        .insert(titleTags)
-        .values(chunk.map((titleId) => ({ userId, titleId, tag })))
-        .onConflictDoNothing()
-        .run();
-    }
+    db.transaction((tx) => {
+      for (const chunk of sqliteBatches(titleIds)) {
+        tx.insert(titleTags)
+          .values(chunk.map((titleId) => ({ userId, titleId, tag })))
+          .onConflictDoNothing()
+          .run();
+      }
+    });
   });
 }
 
 /**
  * Replaces all tags for a (user, title) pair with the provided list.
  * An empty array clears all tags.
- *
- * Uses a selective-delete + insert-ignore approach instead of
- * delete-all-then-insert, so a crash between the two writes never
- * leaves the row completely tag-less (only new tags would be missing).
  */
 export async function setTags(
   userId: string,
@@ -114,23 +112,23 @@ export async function setTags(
       return;
     }
 
-    // Remove tags that are no longer in the list
-    await db
-      .delete(titleTags)
-      .where(
-        and(
-          eq(titleTags.userId, userId),
-          eq(titleTags.titleId, titleId),
-          notInArray(titleTags.tag, tags),
-        ),
-      )
-      .run();
+    db.transaction((tx) => {
+      // Remove tags that are no longer in the list
+      tx.delete(titleTags)
+        .where(
+          and(
+            eq(titleTags.userId, userId),
+            eq(titleTags.titleId, titleId),
+            notInArray(titleTags.tag, tags),
+          ),
+        )
+        .run();
 
-    // Insert new tags; PK constraint silently ignores already-present ones
-    await db
-      .insert(titleTags)
-      .values(tags.map((tag) => ({ userId, titleId, tag })))
-      .onConflictDoNothing()
-      .run();
+      // Insert new tags; PK constraint silently ignores already-present ones
+      tx.insert(titleTags)
+        .values(tags.map((tag) => ({ userId, titleId, tag })))
+        .onConflictDoNothing()
+        .run();
+    });
   });
 }

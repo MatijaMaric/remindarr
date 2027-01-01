@@ -1,5 +1,7 @@
 import { describe, it, expect, beforeEach, afterAll } from "bun:test";
 import { Hono } from "hono";
+import { CONFIG } from "../config";
+import { withConfigGuard } from "../test-utils/config";
 import { eq } from "drizzle-orm";
 import { setupTestDb, teardownTestDb } from "../test-utils/setup";
 import { makeParsedTitle } from "../test-utils/fixtures";
@@ -23,6 +25,8 @@ const platform = {
   hashPassword: async (p: string) => `hashed:${p}`,
   verifyPassword: async (p: string, h: string) => h === `hashed:${p}`,
 };
+
+withConfigGuard();
 
 let userId: string;
 let username: string;
@@ -134,6 +138,17 @@ describe("POST /account/delete", () => {
     const res = await deleteRequest({ confirm: "alice", password: "nope" });
     expect(res.status).toBe(403);
     expect(await deletionRequestedAt(userId)).toBeNull();
+  });
+
+  it("requires a fresh Pocket ID session instead of an inactive local password", async () => {
+    CONFIG.OIDC_ONLY = true;
+    expect(
+      (await deleteRequest({ confirm: "alice", password: "secret-pass" }))
+        .status,
+    ).toBe(403);
+    expect(await deletionRequestedAt(userId)).toBeNull();
+    sessionCreatedAt = new Date();
+    expect((await deleteRequest({ confirm: "alice" })).status).toBe(200);
   });
 
   it("happy path — schedules deletion and revokes sessions", async () => {

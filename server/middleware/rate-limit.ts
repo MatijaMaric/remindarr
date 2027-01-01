@@ -1,5 +1,3 @@
-import { sql } from "drizzle-orm";
-import { getDb, rateLimitBuckets } from "../db/schema";
 import type { Context } from "hono";
 import { routePath } from "hono/route";
 import { createMiddleware } from "hono/factory";
@@ -83,40 +81,8 @@ export class MemoryRateLimitStore implements RateLimitStore {
   }
 }
 
-// ─── SQL-backed fixed-window store (Cloudflare Workers) ─────────────────────
-
-// D1 serializes each UPSERT: concurrent isolates cannot lose increments.
-export class SqlRateLimitStore implements RateLimitStore {
-  async consume(key: string, limit: number, windowMs: number, now: number) {
-    const expiresAt = (Math.floor(now / windowMs) + 1) * windowMs;
-    const row = await getDb()
-      .insert(rateLimitBuckets)
-      .values({ key, count: 1, expiresAt })
-      .onConflictDoUpdate({
-        target: rateLimitBuckets.key,
-        set: {
-          count: sql`CASE WHEN ${rateLimitBuckets.expiresAt} <= ${now} THEN 1 ELSE ${rateLimitBuckets.count} + 1 END`,
-          expiresAt,
-        },
-      })
-      .returning({ count: rateLimitBuckets.count })
-      .get();
-    if (!row) throw new Error("Missing rate-limit counter");
-    return {
-      allowed: row.count <= limit,
-      retryAfterMs: row.count <= limit ? 0 : expiresAt - now,
-    };
-  }
-}
-
-export async function pruneRateLimits(now = Date.now()) {
-  await getDb().run(
-    sql`DELETE FROM rate_limit_buckets WHERE expires_at <= ${now}`,
-  );
-}
-
 interface RateLimitOptions {
-  /** Shared store instance (MemoryRateLimitStore or SqlRateLimitStore). */
+  /** Shared store instance. */
   store: RateLimitStore;
   /** Bucket scope — buckets are keyed by `${scope}:${ip}`. Defaults to "global". */
   scope?: string;

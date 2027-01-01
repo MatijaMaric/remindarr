@@ -4,8 +4,8 @@ import {
   mockLoggedOut,
   mockLoggedIn,
   MOCK_MOVIE_DETAILS,
-  MOCK_SEARCH_TITLE,
-  MOCK_SHOW_DETAILS,
+  mockTitleSections,
+  mockTitleDestination,
 } from "./helpers";
 import { TitleDetailPage } from "./pages/title-detail-page";
 
@@ -16,6 +16,7 @@ const MOVIE_DETAILS = {
   ...MOCK_MOVIE_DETAILS,
   title: {
     ...MOCK_MOVIE_DETAILS.title,
+    id: "movie-12345",
     is_tracked: false,
   },
 };
@@ -25,6 +26,7 @@ const MOVIE_DETAILS_TRACKED = {
   ...MOCK_MOVIE_DETAILS,
   title: {
     ...MOCK_MOVIE_DETAILS.title,
+    id: "movie-12345",
     is_tracked: true,
   },
 };
@@ -35,33 +37,20 @@ async function setupMovieMocks(
 ) {
   // Catch-all first (lowest priority)
   await page.route("**/api/**", (route) => route.fulfill({ json: {} }));
-  await page.route("**/api/ratings/**", (route) =>
-    route.fulfill({ json: { rating: null } }),
-  );
-  await page.route("**/api/suggestions**", (route) =>
-    route.fulfill({ json: { flat: [], groups: [] } }),
-  );
+  await mockTitleSections(page);
   await page.route("**/api/watch-history**", (route) =>
     route.fulfill({ json: { history: [] } }),
   );
-  await page.route("**/api/details/movie/tt1234567", (route) =>
+  await page.route("**/api/details/movie/movie-12345", (route) =>
     route.fulfill({ json: details }),
   );
 }
 
 async function setupShowMocks(page: TitleDetailPage["page"]) {
   await page.route("**/api/**", (route) => route.fulfill({ json: {} }));
-  await page.route("**/api/ratings/**", (route) =>
-    route.fulfill({ json: { rating: null } }),
-  );
-  await page.route("**/api/suggestions**", (route) =>
-    route.fulfill({ json: { flat: [], groups: [] } }),
-  );
+  await mockTitleDestination(page, "tv-98765", "Test Show");
   await page.route("**/api/watch-history**", (route) =>
     route.fulfill({ json: { history: [] } }),
-  );
-  await page.route("**/api/details/show/tv-tt9876543", (route) =>
-    route.fulfill({ json: MOCK_SHOW_DETAILS }),
   );
 }
 
@@ -77,10 +66,16 @@ test.describe("Title detail page", () => {
     const tdp = new TitleDetailPage(page);
     await setupMovieMocks(page);
     await mockLoggedOut(page);
-    await tdp.goto("tt1234567");
+    await tdp.goto("movie-12345");
     await tdp.waitForVisible(tdp.heading());
 
     await expect(tdp.heading()).toHaveText("Test Movie");
+    await expect(
+      page.getByRole("button", { name: "Like", exact: true }),
+    ).toBeDisabled();
+    await expect(
+      page.getByText("Suggested movie", { exact: true }),
+    ).toBeVisible();
     await expect(page.getByText("Movie").first()).toBeVisible();
     await expect(page.getByText("2024").first()).toBeVisible();
     await expect(page.getByText("Action").first()).toBeVisible();
@@ -89,7 +84,7 @@ test.describe("Title detail page", () => {
       page.getByText("A test movie description").first(),
     ).toBeVisible();
     // No redirect to /login
-    expect(page.url()).toContain("/title/tt1234567");
+    expect(page.url()).toContain("/title/movie-12345");
   });
 
   test("TC-02: show detail page loads title, seasons grid, and metadata", async ({
@@ -98,10 +93,16 @@ test.describe("Title detail page", () => {
     const tdp = new TitleDetailPage(page);
     await setupShowMocks(page);
     await mockLoggedOut(page);
-    await tdp.goto("tv-tt9876543");
+    await tdp.goto("tv-98765");
     await tdp.waitForVisible(tdp.heading());
 
     await expect(tdp.heading()).toHaveText("Test Show");
+    await expect(
+      page.getByRole("button", { name: "Like", exact: true }),
+    ).toBeDisabled();
+    await expect(
+      page.getByText("Suggested movie", { exact: true }),
+    ).toBeVisible();
     await expect(page.getByText("TV Show").first()).toBeVisible();
     await expect(tdp.seasonsHeading()).toBeVisible();
     await expect(page.getByText("Season 1").first()).toBeVisible();
@@ -113,11 +114,11 @@ test.describe("Title detail page", () => {
     const tdp = new TitleDetailPage(page);
     await setupMovieMocks(page);
     await mockLoggedOut(page);
-    await tdp.goto("tt1234567");
+    await tdp.goto("movie-12345");
     await tdp.waitForVisible(tdp.heading());
 
     // URL stays on title page
-    expect(page.url()).toContain("/title/tt1234567");
+    expect(page.url()).toContain("/title/movie-12345");
     await expect(tdp.heading()).toHaveText("Test Movie");
     // Track button is hidden when logged out
     await expect(tdp.trackButton()).not.toBeVisible();
@@ -131,10 +132,10 @@ test.describe("Title detail page", () => {
     const tdp = new TitleDetailPage(page);
     await setupMovieMocks(page);
     await mockLoggedIn(page);
-    await page.route("**/api/track/tt1234567", (route) =>
-      route.fulfill({ json: { id: "tt1234567", is_tracked: true } }),
+    await page.route("**/api/track/movie-12345", (route) =>
+      route.fulfill({ json: { id: "movie-12345", is_tracked: true } }),
     );
-    await tdp.goto("tt1234567");
+    await tdp.goto("movie-12345");
     await tdp.waitForVisible(tdp.heading());
     await tdp.waitForVisible(tdp.trackButton());
 
@@ -153,10 +154,10 @@ test.describe("Title detail page", () => {
     const tdp = new TitleDetailPage(page);
     await setupMovieMocks(page, MOVIE_DETAILS_TRACKED);
     await mockLoggedIn(page);
-    await page.route("**/api/track/tt1234567", (route) =>
+    await page.route("**/api/track/movie-12345", (route) =>
       route.fulfill({ status: 200, json: {} }),
     );
-    await tdp.goto("tt1234567");
+    await tdp.goto("movie-12345");
     await tdp.waitForVisible(tdp.heading());
     await tdp.waitForVisible(tdp.trackedButton());
 
@@ -179,10 +180,10 @@ test.describe("Title detail page", () => {
     const tdp = new TitleDetailPage(page);
     await page.route("**/api/**", (route) => route.fulfill({ json: {} }));
     await mockLoggedOut(page);
-    await page.route("**/api/details/movie/tt0000000", (route) =>
+    await page.route("**/api/details/movie/movie-999999", (route) =>
       route.fulfill({ status: 404, json: { error: "Not found" } }),
     );
-    await tdp.goto("tt0000000");
+    await tdp.goto("movie-999999");
     await page.waitForTimeout(1000);
 
     // fetchJson parses the error body — the error message shown is from the response
@@ -196,15 +197,14 @@ test.describe("Title detail page", () => {
     const tdp = new TitleDetailPage(page);
     await setupShowMocks(page);
     await mockLoggedOut(page);
-    await tdp.goto("tv-tt9876543");
+    await tdp.goto("tv-98765");
     await tdp.waitForVisible(tdp.seasonsHeading());
 
     const season1Link = page.getByRole("link", { name: /Season 1/i }).first();
     await season1Link.click();
-    // The Link uses title.id from the response ("tt9876543"), not the URL param ("tv-tt9876543")
     await page.waitForURL("**/season/1**", { waitUntil: "commit" });
 
-    expect(page.url()).toContain("/season/1");
+    expect(page.url()).toContain("/title/tv-98765/season/1");
   });
 });
 
@@ -219,12 +219,7 @@ for (const theme of ["dark", "oled", "midnight", "moss", "plum", "light"]) {
       );
       await setupMovieMocks(page);
       await mockLoggedOut(page);
-      await page.route("**/api/ratings/**", (route) =>
-        route.fulfill({
-          json: { user_rating: null, aggregated: {}, friends_ratings: [] },
-        }),
-      );
-      await page.route("**/api/details/movie/tt1234567", (route) =>
+      await page.route("**/api/details/movie/movie-12345", (route) =>
         route.fulfill({
           json: {
             ...MOVIE_DETAILS,
@@ -245,27 +240,9 @@ for (const theme of ["dark", "oled", "midnight", "moss", "plum", "light"]) {
           },
         }),
       );
-      await page.route(
-        "**/api/details/movie/tt1234567/suggestions?*",
-        (route) =>
-          route.fulfill({
-            json: {
-              titles: [
-                {
-                  ...MOCK_SEARCH_TITLE,
-                  id: "tt7654321",
-                  title: "Suggested movie",
-                  releaseYear: 2025,
-                },
-              ],
-              page: 1,
-              totalPages: 1,
-            },
-          }),
-      );
 
       const details = new TitleDetailPage(page);
-      await details.goto("tt1234567");
+      await details.goto("movie-12345");
       await expect(details.heading()).toHaveText("Test Movie");
       await expect(page.locator("html")).toHaveClass(
         new RegExp(`theme-${theme}`),

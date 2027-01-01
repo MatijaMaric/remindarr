@@ -133,6 +133,17 @@ describe("unpinTitle", () => {
 });
 
 describe("reorderPinnedTitles", () => {
+  it("preserves the current order when a replacement title is missing", async () => {
+    const ids = await insertTitles(2);
+    await pinAll(ids);
+    await expect(
+      reorderPinnedTitles(userId, [ids[1], "missing"]),
+    ).rejects.toThrow();
+    expect(await getPositions()).toEqual(
+      ids.map((id, position) => ({ id, position })),
+    );
+  });
+
   it("applies a full permutation", async () => {
     const ids = await insertTitles(3);
     await pinAll(ids);

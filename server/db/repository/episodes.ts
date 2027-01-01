@@ -1,6 +1,7 @@
 import { eq, and, sql, gte, lt, asc, inArray } from "drizzle-orm";
 import { getDb } from "../schema";
 import { titles, episodes, tracked, watchedEpisodes } from "../schema";
+import { sqliteChanges, sqliteIds, sqliteBatches } from "./sqlite";
 import { traceDbQuery } from "../../tracing";
 import { logger } from "../../logger";
 import { getOffersWithPlex } from "./offers";
@@ -14,10 +15,6 @@ const log = logger.child({ module: "episodes-repo" });
 // keeps the front of the recency sort.
 export const MAX_UNWATCHED_PER_TITLE = 100;
 export const MAX_UNWATCHED_EPISODES = 2000;
-
-// D1 caps bound parameters at 100 per statement. Each row binds 8
-// (`updated_at` is inline SQL), so 12 rows bind 96.
-const EPISODE_INSERT_CHUNK = 12;
 
 export async function upsertEpisodes(
   episodeList: {
@@ -34,43 +31,44 @@ export async function upsertEpisodes(
   return traceDbQuery("upsertEpisodes", async () => {
     const db = getDb();
 
-    for (let i = 0; i < episodeList.length; i += EPISODE_INSERT_CHUNK) {
-      await db
-        .insert(episodes)
-        .values(
-          episodeList.slice(i, i + EPISODE_INSERT_CHUNK).map((ep) => ({
-            titleId: ep.title_id,
-            seasonNumber: ep.season_number,
-            episodeNumber: ep.episode_number,
-            name: ep.name,
-            overview: ep.overview,
-            airDate: ep.air_date,
-            stillPath: ep.still_path,
-            runtimeMinutes:
-              ep.runtime_minutes && ep.runtime_minutes > 0
-                ? ep.runtime_minutes
-                : null,
-            updatedAt: sql`datetime('now')`,
-          })),
-        )
-        .onConflictDoUpdate({
-          target: [
-            episodes.titleId,
-            episodes.seasonNumber,
-            episodes.episodeNumber,
-          ],
-          set: {
-            name: sql`excluded.name`,
-            overview: sql`excluded.overview`,
-            airDate: sql`excluded.air_date`,
-            stillPath: sql`excluded.still_path`,
-            runtimeMinutes: sql`COALESCE(excluded.runtime_minutes, episodes.runtime_minutes)`,
-            updatedAt: sql`datetime('now')`,
-          },
-        })
-        .run();
-    }
-
+    if (episodeList.length === 0) return 0;
+    db.transaction((tx) => {
+      for (const chunk of sqliteBatches(episodeList)) {
+        tx.insert(episodes)
+          .values(
+            chunk.map((ep) => ({
+              titleId: ep.title_id,
+              seasonNumber: ep.season_number,
+              episodeNumber: ep.episode_number,
+              name: ep.name,
+              overview: ep.overview,
+              airDate: ep.air_date,
+              stillPath: ep.still_path,
+              runtimeMinutes:
+                ep.runtime_minutes && ep.runtime_minutes > 0
+                  ? ep.runtime_minutes
+                  : null,
+              updatedAt: sql`datetime('now')`,
+            })),
+          )
+          .onConflictDoUpdate({
+            target: [
+              episodes.titleId,
+              episodes.seasonNumber,
+              episodes.episodeNumber,
+            ],
+            set: {
+              name: sql`excluded.name`,
+              overview: sql`excluded.overview`,
+              airDate: sql`excluded.air_date`,
+              stillPath: sql`excluded.still_path`,
+              runtimeMinutes: sql`COALESCE(excluded.runtime_minutes, episodes.runtime_minutes)`,
+              updatedAt: sql`datetime('now')`,
+            },
+          })
+          .run();
+      }
+    });
     return episodeList.length;
   });
 }
@@ -142,7 +140,7 @@ export async function getEpisodesByDateRange(
   startDate: string,
   endDate: string,
   userId?: string,
-  // ICS feeds never render offers; skipping them saves sequential D1 round-trips (#1345)
+  // ICS feeds never render offers. Skip the extra queries (#1345)
   { withOffers = true }: { withOffers?: boolean } = {},
 ) {
   return traceDbQuery("getEpisodesByDateRange", async () => {
@@ -560,11 +558,6 @@ export async function unwatchEpisode(episodeId: number, userId: string) {
   });
 }
 
-// Cloudflare D1 caps bound parameters per statement at 100. With 3 columns
-// per row (episode_id, user_id, watched_at) a chunk of 30 rows uses 90 params,
-// leaving headroom for future columns.
-const BULK_WATCHED_CHUNK_SIZE = 30;
-
 export async function watchEpisodesBulk(
   episodeIds: number[],
   userId: string,
@@ -573,21 +566,21 @@ export async function watchEpisodesBulk(
   return traceDbQuery("watchEpisodesBulk", async () => {
     if (episodeIds.length === 0) return;
     const db = getDb();
-    for (let i = 0; i < episodeIds.length; i += BULK_WATCHED_CHUNK_SIZE) {
-      const chunk = episodeIds.slice(i, i + BULK_WATCHED_CHUNK_SIZE);
-      await db
-        .insert(watchedEpisodes)
-        .values(
-          chunk.map((episodeId) => {
-            const watchedAt = watchedAtByEpisodeId?.get(episodeId);
-            return watchedAt
-              ? { episodeId, userId, watchedAt }
-              : { episodeId, userId };
-          }),
-        )
-        .onConflictDoNothing()
-        .run();
-    }
+    db.transaction((tx) => {
+      for (const chunk of sqliteBatches(episodeIds)) {
+        tx.insert(watchedEpisodes)
+          .values(
+            chunk.map((episodeId) => {
+              const watchedAt = watchedAtByEpisodeId?.get(episodeId);
+              return watchedAt
+                ? { episodeId, userId, watchedAt }
+                : { episodeId, userId };
+            }),
+          )
+          .onConflictDoNothing()
+          .run();
+      }
+    });
   });
 }
 
@@ -598,18 +591,15 @@ export async function unwatchEpisodesBulk(
   return traceDbQuery("unwatchEpisodesBulk", async () => {
     if (episodeIds.length === 0) return;
     const db = getDb();
-    for (let i = 0; i < episodeIds.length; i += BULK_WATCHED_CHUNK_SIZE) {
-      const chunk = episodeIds.slice(i, i + BULK_WATCHED_CHUNK_SIZE);
-      await db
-        .delete(watchedEpisodes)
-        .where(
-          and(
-            eq(watchedEpisodes.userId, userId),
-            inArray(watchedEpisodes.episodeId, chunk),
-          ),
-        )
-        .run();
-    }
+    await db
+      .delete(watchedEpisodes)
+      .where(
+        and(
+          eq(watchedEpisodes.userId, userId),
+          inArray(watchedEpisodes.episodeId, sqliteIds(episodeIds)),
+        ),
+      )
+      .run();
   });
 }
 
@@ -626,7 +616,7 @@ export async function backdateWatchedEpisodesToAirDate(
     const titleFilter = titleId
       ? sql`AND ${episodes.titleId} = ${titleId}`
       : sql``;
-    const result = await db.run(sql`
+    db.run(sql`
       UPDATE watched_episodes
       SET watched_at = (
         SELECT ${episodes.airDate} || ' 00:00:00'
@@ -641,9 +631,7 @@ export async function backdateWatchedEpisodesToAirDate(
             ${titleFilter}
         )
     `);
-    return typeof result === "object" && result !== null && "changes" in result
-      ? Number((result as { changes: number }).changes)
-      : 0;
+    return sqliteChanges(db);
   });
 }
 
@@ -739,9 +727,6 @@ export async function getEpisodeIdsBySE(
   });
 }
 
-// One bound param per title id. D1 caps a statement at 100.
-const EPISODE_LOOKUP_TITLE_CHUNK = 90;
-
 export async function getEpisodeIdsBySEForTitles(
   byTitle: Array<{
     titleId: string;
@@ -761,22 +746,19 @@ export async function getEpisodeIdsBySEForTitles(
 
     const db = getDb();
     const ids: number[] = [];
-    for (let i = 0; i < titleIds.length; i += EPISODE_LOOKUP_TITLE_CHUNK) {
-      const chunk = titleIds.slice(i, i + EPISODE_LOOKUP_TITLE_CHUNK);
-      const rows = await db
-        .select({
-          id: episodes.id,
-          titleId: episodes.titleId,
-          season: episodes.seasonNumber,
-          episode: episodes.episodeNumber,
-        })
-        .from(episodes)
-        .where(inArray(episodes.titleId, chunk))
-        .all();
-      for (const row of rows) {
-        if (wanted.get(row.titleId)?.has(`${row.season}:${row.episode}`)) {
-          ids.push(row.id);
-        }
+    const rows = await db
+      .select({
+        id: episodes.id,
+        titleId: episodes.titleId,
+        season: episodes.seasonNumber,
+        episode: episodes.episodeNumber,
+      })
+      .from(episodes)
+      .where(inArray(episodes.titleId, sqliteIds(titleIds)))
+      .all();
+    for (const row of rows) {
+      if (wanted.get(row.titleId)?.has(`${row.season}:${row.episode}`)) {
+        ids.push(row.id);
       }
     }
     return ids;

@@ -9,6 +9,7 @@ import {
   customType,
 } from "drizzle-orm/sqlite-core";
 import { relations, sql } from "drizzle-orm";
+import type { DrizzleDb } from "../platform/types";
 
 /**
  * Custom text column that accepts Date objects (auto-converted to ISO strings).
@@ -24,8 +25,6 @@ const dateText = customType<{ data: string; driverData: string }>({
     return String(value ?? "");
   },
 });
-import { AsyncLocalStorage } from "node:async_hooks";
-import type { DrizzleDb } from "../platform/types";
 
 // ─── Table Definitions ──────────────────────────────────────────────────────
 
@@ -39,16 +38,6 @@ export const wrappedShareTokens = sqliteTable(
     token: text("token").notNull().unique(),
   },
   (table) => [primaryKey({ columns: [table.userId, table.year] })],
-);
-
-export const rateLimitBuckets = sqliteTable(
-  "rate_limit_buckets",
-  {
-    key: text("key").primaryKey(),
-    count: integer("count").notNull(),
-    expiresAt: integer("expires_at").notNull(),
-  },
-  (table) => [index("idx_rate_limit_expiry").on(table.expiresAt)],
 );
 
 export const titles = sqliteTable(
@@ -592,6 +581,9 @@ export const jobs = sqliteTable(
   (table) => [
     index("idx_jobs_status_run_at").on(table.status, table.runAt),
     index("idx_jobs_name").on(table.name),
+    index("idx_jobs_pending_order")
+      .on(table.name, sql`strftime('%Y-%m-%dT%H:%M:%fZ', ${table.runAt})`)
+      .where(sql`${table.status} = 'pending'`),
   ],
 );
 
@@ -1241,7 +1233,6 @@ export type UserStreakRow = typeof userStreaks.$inferSelect;
 
 export const schemaExports = {
   wrappedShareTokens,
-  rateLimitBuckets,
   titles,
   providers,
   offers,
@@ -1307,41 +1298,18 @@ export const schemaExports = {
   notificationLogRelations,
 };
 
-// Re-export the union type from platform for convenience
 export type { DrizzleDb } from "../platform/types";
-
-/**
- * AsyncLocalStorage allows the CF Workers entry point to set a D1-backed
- * Drizzle instance per-request. The Bun entry point uses setDbSingleton().
- */
-const dbStorage = new AsyncLocalStorage<DrizzleDb>();
-
-/** Run a callback with a specific DrizzleDb bound to ALS (used by CF Workers). */
-export function runWithDb<T>(db: DrizzleDb, fn: () => T): T {
-  return dbStorage.run(db, fn);
-}
 
 let dbSingleton: DrizzleDb | undefined;
 
-/** Register a DrizzleDb singleton (called by bun-db.ts on init). */
-export function setDbSingleton(db: DrizzleDb) {
+/** Register or clear the process-local SQLite connection. */
+export function setDbSingleton(db: DrizzleDb | undefined) {
   dbSingleton = db;
 }
 
-/**
- * Get the current DrizzleDb instance.
- * - In CF Workers: returns the D1-backed instance from AsyncLocalStorage.
- * - In Bun: returns the singleton set by initBunDb().
- */
 export function getDb(): DrizzleDb {
-  // Check ALS first (CF Workers path)
-  const alsDb = dbStorage.getStore();
-  if (alsDb) return alsDb;
-
-  // Fall back to registered singleton (Bun path)
-  if (dbSingleton) return dbSingleton;
-
-  throw new Error(
-    "Database not initialized. Call initBunDb() or runWithDb() first.",
-  );
+  if (!dbSingleton) {
+    throw new Error("Database not initialized. Call initBunDb() first.");
+  }
+  return dbSingleton;
 }

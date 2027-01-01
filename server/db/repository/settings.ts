@@ -13,8 +13,7 @@ const OIDC_SETTING_KEYS = [
   "oidc_admin_value",
 ] as const;
 
-// One batched read per Drizzle handle. Workers build a new handle per request,
-// so this is a per-request cache. Bun keeps one handle; writes drop the entry.
+// One batched read per SQLite connection. Writes invalidate the cache.
 const oidcRowsCache = new WeakMap<object, Promise<Record<string, string>>>();
 
 async function readOidcRows(
@@ -103,8 +102,7 @@ export async function getSettingsByPrefix(
   });
 }
 
-// Same per-handle cache as OIDC. A /tick calls getVapidKeys once per web-push
-// send; without this each send re-reads the three vapid keys (#1330).
+// Avoid re-reading the VAPID keys for each web push in a digest (#1330).
 const vapidRowsCache = new WeakMap<object, Promise<Record<string, string>>>();
 
 export function getVapidSettings(): Promise<Record<string, string>> {
@@ -172,13 +170,12 @@ export async function createOidcState(state: string): Promise<void> {
 export async function consumeOidcState(state: string): Promise<boolean> {
   return traceDbQuery("consumeOidcState", async () => {
     const db = getDb();
-    const row = await db
-      .select()
-      .from(oidcStates)
+    const row = db
+      .delete(oidcStates)
       .where(eq(oidcStates.state, state))
+      .returning({ createdAt: oidcStates.createdAt })
       .get();
     if (!row) return false;
-    await db.delete(oidcStates).where(eq(oidcStates.state, state)).run();
     return Date.now() - row.createdAt < OIDC_STATE_TTL_MS;
   });
 }

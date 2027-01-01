@@ -14,6 +14,7 @@ import {
   getUnwatchedEpisodesWithMeta,
   MAX_UNWATCHED_PER_TITLE,
 } from "./episodes";
+import { SQLITE_BATCH_ROWS } from "./sqlite";
 import { getRawDb } from "../bun-db";
 
 let userId: string;
@@ -32,12 +33,12 @@ afterAll(() => {
 });
 
 describe("upsertEpisodes", () => {
-  // Two full chunks of 12 plus a remainder.
   const makeEpisodes = (
     name: string,
     runtime: (n: number) => number | null,
+    count = 30,
   ): Parameters<typeof upsertEpisodes>[0] =>
-    Array.from({ length: 30 }, (_, i) => ({
+    Array.from({ length: count }, (_, i) => ({
       title_id: "show-1",
       season_number: 1,
       episode_number: i + 1,
@@ -59,7 +60,7 @@ describe("upsertEpisodes", () => {
       runtime_minutes: number | null;
     }[];
 
-  it("inserts, then updates in place, across several chunks", async () => {
+  it("inserts, then updates in place, without losing known runtimes", async () => {
     expect(await upsertEpisodes(makeEpisodes("old", () => 40))).toBe(30);
     const before = readEpisodes();
     expect(before.map((e) => e.name)).toEqual(
@@ -78,14 +79,22 @@ describe("upsertEpisodes", () => {
     );
   });
 
-  it("sends one statement per chunk within D1's 100-parameter cap", async () => {
+  it("rolls back earlier batches when a later row violates a foreign key", async () => {
+    const episodes = makeEpisodes("ep", () => 30, SQLITE_BATCH_ROWS + 1);
+    episodes[SQLITE_BATCH_ROWS].title_id = "missing";
+    await expect(upsertEpisodes(episodes)).rejects.toThrow();
+    expect(readEpisodes()).toHaveLength(0);
+  });
+
+  it("inserts one full batch and a remainder in two statements", async () => {
     const prepare = spyOn(getRawDb(), "prepare");
     try {
-      await upsertEpisodes(makeEpisodes("ep", () => 40));
-      const paramCounts = prepare.mock.calls.map(
-        ([sql]) => String(sql).split("?").length - 1,
+      await upsertEpisodes(makeEpisodes("ep", () => 40, SQLITE_BATCH_ROWS + 1));
+      const inserts = prepare.mock.calls.filter(([sql]) =>
+        /insert into .episodes./i.test(String(sql)),
       );
-      expect(paramCounts).toEqual([96, 96, 48]);
+      expect(inserts).toHaveLength(2);
+      expect(readEpisodes()).toHaveLength(SQLITE_BATCH_ROWS + 1);
     } finally {
       prepare.mockRestore();
     }

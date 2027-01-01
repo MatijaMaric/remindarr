@@ -3,10 +3,12 @@ dist
 frontend/dist
 frontend/storybook-static
 frontend/public/mockServiceWorker.js
-.wrangler
+native/target
+.factory
+data
+backups
 coverage
 bun.lock
 bun.lockb
 *.min.js
 .claude/worktrees
-server/db/migrations

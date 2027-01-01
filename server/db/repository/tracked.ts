@@ -9,11 +9,25 @@ import {
   ratings,
   episodes,
 } from "../schema";
+import { sqliteIds, sqliteBatches } from "./sqlite";
 import { traceDbQuery } from "../../tracing";
 import { logger } from "../../logger";
 import { getOffersWithPlex } from "./offers";
 import { getGenresForTitles } from "./titles";
 import { getTagsForUser } from "./tags";
+
+// Walk each title's indexed episodes once. Starting from a user's full
+// viewing history for every tracked title scales poorly on a fresh restore.
+function watchedEpisodeCount(userId: string) {
+  return sql<number>`(
+    SELECT COUNT(*) FROM episodes e
+    WHERE e.title_id = ${titles.id}
+      AND EXISTS (
+        SELECT 1 FROM watched_episodes we
+        WHERE we.episode_id = e.id AND we.user_id = ${userId}
+      )
+  )`;
+}
 
 const log = logger.child({ module: "tracked-repo" });
 
@@ -106,7 +120,10 @@ export async function getTrackedStatusForIds(
       .select({ titleId: tracked.titleId })
       .from(tracked)
       .where(
-        and(eq(tracked.userId, userId), inArray(tracked.titleId, titleIds)),
+        and(
+          eq(tracked.userId, userId),
+          inArray(tracked.titleId, sqliteIds(titleIds)),
+        ),
       )
       .all();
     return new Set(rows.map((r) => r.titleId));
@@ -150,7 +167,7 @@ export async function getTrackedTitles(
         is_tracked: sql<number>`1`,
         is_watched: sql<number>`EXISTS(SELECT 1 FROM watched_titles wt WHERE wt.title_id = ${titles.id} AND wt.user_id = ${userId})`,
         total_episodes: sql<number>`(SELECT COUNT(*) FROM episodes e WHERE e.title_id = ${titles.id})`,
-        watched_episodes_count: sql<number>`(SELECT COUNT(*) FROM watched_episodes we INNER JOIN episodes e ON e.id = we.episode_id WHERE e.title_id = ${titles.id} AND we.user_id = ${userId})`,
+        watched_episodes_count: watchedEpisodeCount(userId),
         released_episodes_count: sql<number>`(SELECT COUNT(*) FROM episodes e WHERE e.title_id = ${titles.id} AND e.air_date <= date('now'))`,
         latest_released_air_date: sql<
           string | null
@@ -266,7 +283,7 @@ export async function getPublicTrackedTitles(
         is_tracked: sql<number>`1`,
         is_watched: sql<number>`EXISTS(SELECT 1 FROM watched_titles wt WHERE wt.title_id = ${titles.id} AND wt.user_id = ${userId})`,
         total_episodes: sql<number>`(SELECT COUNT(*) FROM episodes e WHERE e.title_id = ${titles.id})`,
-        watched_episodes_count: sql<number>`(SELECT COUNT(*) FROM watched_episodes we INNER JOIN episodes e ON e.id = we.episode_id WHERE e.title_id = ${titles.id} AND we.user_id = ${userId})`,
+        watched_episodes_count: watchedEpisodeCount(userId),
         released_episodes_count: sql<number>`(SELECT COUNT(*) FROM episodes e WHERE e.title_id = ${titles.id} AND e.air_date <= date('now'))`,
         latest_released_air_date: sql<
           string | null
@@ -515,36 +532,41 @@ export async function updateTrackedStatus(
   userId: string,
   status: UserStatus | null,
 ) {
-  return traceDbQuery("updateTrackedStatus", async () => {
-    const db = getDb();
-    await db
-      .update(tracked)
+  return traceDbQuery("updateTrackedStatus", () =>
+    writeTrackedStatus(userId, [titleId], status),
+  );
+}
+
+// A movie's status and watched flag describe the same user action.
+function writeTrackedStatus(
+  userId: string,
+  titleIds: string[],
+  status: UserStatus | null,
+) {
+  if (titleIds.length === 0) return;
+  const ids = sqliteIds(titleIds);
+  getDb().transaction((tx) => {
+    tx.update(tracked)
       .set({ userStatus: status })
-      .where(and(eq(tracked.titleId, titleId), eq(tracked.userId, userId)))
+      .where(and(eq(tracked.userId, userId), inArray(tracked.titleId, ids)))
       .run();
-    const titleRow = await db
-      .select({ objectType: titles.objectType })
-      .from(titles)
-      .where(eq(titles.id, titleId))
-      .get();
-    if (titleRow?.objectType === "MOVIE") {
-      if (status === "completed") {
-        await db
-          .insert(watchedTitles)
-          .values({ titleId, userId })
-          .onConflictDoNothing()
-          .run();
-      } else {
-        await db
-          .delete(watchedTitles)
-          .where(
-            and(
-              eq(watchedTitles.titleId, titleId),
-              eq(watchedTitles.userId, userId),
-            ),
-          )
-          .run();
-      }
+
+    const movies = sql`FROM titles WHERE id IN ${ids} AND object_type = 'MOVIE'`;
+    if (status === "completed") {
+      tx.run(sql`
+        INSERT INTO watched_titles (title_id, user_id)
+        SELECT id, ${userId} ${movies}
+        ON CONFLICT DO NOTHING
+      `);
+    } else {
+      tx.delete(watchedTitles)
+        .where(
+          and(
+            eq(watchedTitles.userId, userId),
+            inArray(watchedTitles.titleId, sql`(SELECT id ${movies})`),
+          ),
+        )
+        .run();
     }
   });
 }
@@ -566,15 +588,6 @@ export async function updateNotificationMode(
   });
 }
 
-// Cloudflare D1 caps bound parameters per statement at 100. These writes bind
-// the user id plus one placeholder per title id.
-const BULK_TRACKED_CHUNK_SIZE = 90;
-// watched_titles inserts bind title_id and user_id per row (90 params).
-const BULK_WATCHED_TITLE_CHUNK_SIZE = 45;
-
-// title_id, user_id, and notes — 3 bound params per row.
-const BULK_TRACK_INSERT_CHUNK = 30;
-
 export async function trackTitlesBulk(
   userId: string,
   rows: Array<{ titleId: string; notes?: string | null }>,
@@ -587,21 +600,21 @@ export async function trackTitlesBulk(
     for (const row of rows) byId.set(row.titleId, row.notes || null);
     const entries = [...byId.entries()];
     const db = getDb();
-    for (let i = 0; i < entries.length; i += BULK_TRACK_INSERT_CHUNK) {
-      const chunk = entries.slice(i, i + BULK_TRACK_INSERT_CHUNK);
-      await db
-        .insert(tracked)
-        .values(chunk.map(([titleId, notes]) => ({ titleId, userId, notes })))
-        .onConflictDoUpdate({
-          target: [tracked.titleId, tracked.userId],
-          set: {
-            notes: keepExistingNotes
-              ? sql`${tracked.notes}`
-              : sql`excluded.notes`,
-          },
-        })
-        .run();
-    }
+    db.transaction((tx) => {
+      for (const chunk of sqliteBatches(entries)) {
+        tx.insert(tracked)
+          .values(chunk.map(([titleId, notes]) => ({ titleId, userId, notes })))
+          .onConflictDoUpdate({
+            target: [tracked.titleId, tracked.userId],
+            set: {
+              notes: keepExistingNotes
+                ? sql`${tracked.notes}`
+                : sql`excluded.notes`,
+            },
+          })
+          .run();
+      }
+    });
   });
 }
 
@@ -609,13 +622,15 @@ export async function untrackTitlesBulk(userId: string, titleIds: string[]) {
   return traceDbQuery("untrackTitlesBulk", async () => {
     if (titleIds.length === 0) return;
     const db = getDb();
-    for (let i = 0; i < titleIds.length; i += BULK_TRACKED_CHUNK_SIZE) {
-      const chunk = titleIds.slice(i, i + BULK_TRACKED_CHUNK_SIZE);
-      await db
-        .delete(tracked)
-        .where(and(eq(tracked.userId, userId), inArray(tracked.titleId, chunk)))
-        .run();
-    }
+    await db
+      .delete(tracked)
+      .where(
+        and(
+          eq(tracked.userId, userId),
+          inArray(tracked.titleId, sqliteIds(titleIds)),
+        ),
+      )
+      .run();
   });
 }
 
@@ -624,56 +639,9 @@ export async function updateTrackedStatusBulk(
   titleIds: string[],
   status: UserStatus | null,
 ) {
-  return traceDbQuery("updateTrackedStatusBulk", async () => {
-    if (titleIds.length === 0) return;
-    const db = getDb();
-    for (let i = 0; i < titleIds.length; i += BULK_TRACKED_CHUNK_SIZE) {
-      const chunk = titleIds.slice(i, i + BULK_TRACKED_CHUNK_SIZE);
-      await db
-        .update(tracked)
-        .set({ userStatus: status })
-        .where(and(eq(tracked.userId, userId), inArray(tracked.titleId, chunk)))
-        .run();
-    }
-
-    // Same movie-only watched_titles side effect as updateTrackedStatus.
-    const movieIds: string[] = [];
-    for (let i = 0; i < titleIds.length; i += BULK_TRACKED_CHUNK_SIZE) {
-      const chunk = titleIds.slice(i, i + BULK_TRACKED_CHUNK_SIZE);
-      const rows = await db
-        .select({ id: titles.id })
-        .from(titles)
-        .where(and(inArray(titles.id, chunk), eq(titles.objectType, "MOVIE")))
-        .all();
-      for (const row of rows) movieIds.push(row.id);
-    }
-    if (movieIds.length === 0) return;
-
-    if (status === "completed") {
-      for (let i = 0; i < movieIds.length; i += BULK_WATCHED_TITLE_CHUNK_SIZE) {
-        const chunk = movieIds.slice(i, i + BULK_WATCHED_TITLE_CHUNK_SIZE);
-        await db
-          .insert(watchedTitles)
-          .values(chunk.map((titleId) => ({ titleId, userId })))
-          .onConflictDoNothing()
-          .run();
-      }
-      return;
-    }
-
-    for (let i = 0; i < movieIds.length; i += BULK_TRACKED_CHUNK_SIZE) {
-      const chunk = movieIds.slice(i, i + BULK_TRACKED_CHUNK_SIZE);
-      await db
-        .delete(watchedTitles)
-        .where(
-          and(
-            eq(watchedTitles.userId, userId),
-            inArray(watchedTitles.titleId, chunk),
-          ),
-        )
-        .run();
-    }
-  });
+  return traceDbQuery("updateTrackedStatusBulk", () =>
+    writeTrackedStatus(userId, titleIds, status),
+  );
 }
 
 export async function updateNotificationModeBulk(
@@ -684,14 +652,16 @@ export async function updateNotificationModeBulk(
   return traceDbQuery("updateNotificationModeBulk", async () => {
     if (titleIds.length === 0) return;
     const db = getDb();
-    for (let i = 0; i < titleIds.length; i += BULK_TRACKED_CHUNK_SIZE) {
-      const chunk = titleIds.slice(i, i + BULK_TRACKED_CHUNK_SIZE);
-      await db
-        .update(tracked)
-        .set({ notificationMode: mode })
-        .where(and(eq(tracked.userId, userId), inArray(tracked.titleId, chunk)))
-        .run();
-    }
+    await db
+      .update(tracked)
+      .set({ notificationMode: mode })
+      .where(
+        and(
+          eq(tracked.userId, userId),
+          inArray(tracked.titleId, sqliteIds(titleIds)),
+        ),
+      )
+      .run();
   });
 }
 
@@ -769,9 +739,6 @@ export async function getTrackedMoviesByReleaseDateRange(
   });
 }
 
-// D1 caps bound parameters at 100 per statement; this query binds only title ids.
-const TRACKED_TITLEIDS_CHUNK_SIZE = 100;
-
 /**
  * Returns a map of titleId -> userIds for all users tracking any of the given titleIds.
  * Used during sync to find who should receive streaming availability alerts.
@@ -783,18 +750,15 @@ export async function getUsersTrackingTitles(
     if (titleIds.length === 0) return new Map();
     const db = getDb();
     const map = new Map<string, string[]>();
-    for (let i = 0; i < titleIds.length; i += TRACKED_TITLEIDS_CHUNK_SIZE) {
-      const chunk = titleIds.slice(i, i + TRACKED_TITLEIDS_CHUNK_SIZE);
-      const rows = await db
-        .select({ titleId: tracked.titleId, userId: tracked.userId })
-        .from(tracked)
-        .where(inArray(tracked.titleId, chunk))
-        .all();
-      for (const row of rows) {
-        const list = map.get(row.titleId) ?? [];
-        list.push(row.userId);
-        map.set(row.titleId, list);
-      }
+    const rows = await db
+      .select({ titleId: tracked.titleId, userId: tracked.userId })
+      .from(tracked)
+      .where(inArray(tracked.titleId, sqliteIds(titleIds)))
+      .all();
+    for (const row of rows) {
+      const list = map.get(row.titleId) ?? [];
+      list.push(row.userId);
+      map.set(row.titleId, list);
     }
     return map;
   });

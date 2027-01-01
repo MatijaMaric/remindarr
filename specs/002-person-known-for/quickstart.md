@@ -1,5 +1,7 @@
 # Quickstart: Known For on Person Detail Page
 
+> **Historical record.** This document describes the original release. See the [current runtime decision](../../docs/adr/0001-local-runtime.md) for deployment and verification.
+
 A validation/run guide proving the feature works end-to-end. For the data shape
 see [data-model.md](./data-model.md); for the UI contract see
 [contracts/known-for-ui.md](./contracts/known-for-ui.md).

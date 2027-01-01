@@ -385,11 +385,7 @@ describe("POST /watched/bulk", () => {
     expect(body.error).toContain("unreleased");
   });
 
-  it("handles bulk insert larger than D1's 100-param limit (38 episodes × 3 cols = 114 binds)", async () => {
-    // Regression: pre-fix this triggered "Failed query" on D1 because the
-    // single INSERT exceeded SQLITE_LIMIT_VARIABLE_NUMBER. The repo function
-    // now chunks the insert; this test seeds a season with 38 aired episodes
-    // and asserts every row is written.
+  it("marks every episode watched in a 38-episode season", async () => {
     const yesterday = new Date();
     yesterday.setDate(yesterday.getDate() - 1);
     const yesterdayStr = yesterday.toISOString().slice(0, 10);

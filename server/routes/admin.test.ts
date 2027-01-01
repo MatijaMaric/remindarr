@@ -1,5 +1,7 @@
 import { describe, it, expect, beforeEach, afterAll } from "bun:test";
 import { Hono } from "hono";
+import { CONFIG } from "../config";
+import { withConfigGuard } from "../test-utils/config";
 import { setupTestDb, teardownTestDb } from "../test-utils/setup";
 import {
   createUser,
@@ -573,6 +575,10 @@ describe("GET /admin/config", () => {
     );
     expect(logLevel).toBeDefined();
     expect(logLevel.value).toBe("info");
+    const jobs = body.safe.find(
+      (entry: { key: string }) => entry.key === "ENABLE_BACKGROUND_JOBS",
+    );
+    expect(typeof jobs.value).toBe("boolean");
   });
 
   it("returns 401 without auth", async () => {
@@ -677,6 +683,7 @@ describe("PUT /admin/settings — OIDC reload callback error handling", () => {
 });
 
 describe("PUT /admin/users/:id/password", () => {
+  withConfigGuard();
   const platform = {
     hashPassword: async (p: string) => `hashed:${p}`,
     verifyPassword: async (p: string, h: string) => h === `hashed:${p}`,
@@ -708,6 +715,16 @@ describe("PUT /admin/users/:id/password", () => {
     const res = await reset(id, { password: "short" });
     expect(res.status).toBe(400);
     expect((await res.json()).issues).toBeInstanceOf(Array);
+  });
+
+  it("rejects administrator-assisted local password resets in Pocket ID-only mode", async () => {
+    CONFIG.OIDC_ONLY = true;
+    const id = await createUser("locked", "old-hash");
+    const res = await reset(id, { password: "new-password-1" });
+    expect(res.status).toBe(403);
+    const { getCredentialPasswordHash } =
+      await import("../db/repository/account-data");
+    expect(await getCredentialPasswordHash(id)).toBe("old-hash");
   });
 
   it("sets a new password and signs the user out everywhere", async () => {
