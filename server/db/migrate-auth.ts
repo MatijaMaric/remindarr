@@ -6,10 +6,7 @@ import { logger } from "../logger";
 const log = logger.child({ module: "auth-migration" });
 const MIGRATION_FLAG = "better_auth_migrated";
 
-/**
- * Whether the migration check has already been performed in this isolate.
- * Avoids a D1 round-trip on every request after the first.
- */
+/** Skip repeated checks in the same process. */
 let migrationChecked = false;
 
 /** Reset migration state (for tests). */
@@ -21,8 +18,7 @@ export function resetMigrationState(): void {
  * One-time migration from custom auth to better-auth.
  * Idempotent — safe to run on every startup.
  *
- * Schema changes are handled by Drizzle migrations (applied via
- * `wrangler d1 migrations apply` for D1, or `drizzle-orm/migrator` for Bun).
+ * Drizzle applies the schema migrations during database initialization.
  * This function only migrates *data*:
  *
  * 1. Creates `account` rows for existing local users (providerId: "credential")
@@ -51,6 +47,7 @@ export async function migrateAuthData(): Promise<void> {
       username: users.username,
       passwordHash: users.passwordHash,
       isAdmin: users.isAdmin,
+      role: users.role,
       name: users.name,
       authProvider: users.authProvider,
       providerSubject: users.providerSubject,
@@ -77,7 +74,7 @@ export async function migrateAuthData(): Promise<void> {
           .values({
             id: crypto.randomUUID(),
             userId: user.id,
-            accountId: user.username,
+            accountId: user.id,
             providerId: "credential",
             password: user.passwordHash,
           })
@@ -99,7 +96,7 @@ export async function migrateAuthData(): Promise<void> {
     }
 
     // Set role from is_admin; populate name from username if missing
-    const role = user.isAdmin ? "admin" : "user";
+    const role = user.role ?? (user.isAdmin ? "admin" : "user");
     const set =
       !user.name && user.username ? { role, name: user.username } : { role };
     await db.update(users).set(set).where(eq(users.id, user.id)).run();

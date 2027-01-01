@@ -39,7 +39,7 @@ export async function checkStreamingDepartures(
 
   const today = new Date().toISOString().slice(0, 10);
 
-  // 2. Arrival history for every title in one query (chunked for D1).
+  // 2. Fetch arrival history for all affected titles together.
   const arrivalAlertsByTitle =
     await getArrivalAlertedProvidersForTitles(titleIds);
 

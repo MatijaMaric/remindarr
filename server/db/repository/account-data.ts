@@ -2,6 +2,7 @@ import { eq, inArray, isNotNull, lte, and, getTableName } from "drizzle-orm";
 import type { SQLiteColumn, SQLiteTable } from "drizzle-orm/sqlite-core";
 import * as s from "../schema";
 import { getDb } from "../schema";
+import { sqliteIds } from "./sqlite";
 import { traceDbQuery } from "../../tracing";
 
 /** Days between a deletion request and the permanent purge. */
@@ -90,12 +91,11 @@ export async function getAccountExport(
       ),
     ];
     const names = new Map<string, string>();
-    // ponytail: chunked to stay under SQLite's bound-parameter limit.
-    for (let i = 0; i < titleIds.length; i += 90) {
+    if (titleIds.length > 0) {
       const rows = await db
         .select({ id: s.titles.id, title: s.titles.title })
         .from(s.titles)
-        .where(inArray(s.titles.id, titleIds.slice(i, i + 90)))
+        .where(inArray(s.titles.id, sqliteIds(titleIds)))
         .all();
       for (const r of rows) names.set(r.id, r.title);
     }
@@ -148,6 +148,7 @@ export async function getCredentialPasswordHash(
         and(
           eq(s.account.userId, userId),
           eq(s.account.providerId, "credential"),
+          eq(s.account.accountId, userId),
         ),
       )
       .get();
@@ -166,14 +167,15 @@ export async function requestAccountDeletion(
   userId: string,
   now = new Date(),
 ): Promise<void> {
-  await traceDbQuery("requestAccountDeletion", async () => {
-    await getDb()
-      .update(s.users)
-      .set({ deletionRequestedAt: now.toISOString() })
-      .where(eq(s.users.id, userId))
-      .run();
+  return traceDbQuery("requestAccountDeletion", () => {
+    getDb().transaction((tx) => {
+      tx.update(s.users)
+        .set({ deletionRequestedAt: now.toISOString() })
+        .where(eq(s.users.id, userId))
+        .run();
+      tx.delete(s.sessions).where(eq(s.sessions.userId, userId)).run();
+    });
   });
-  await revokeUserSessions(userId);
 }
 
 /** Signing in during the grace period keeps the account. */

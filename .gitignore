@@ -9,9 +9,21 @@ frontend/dist/
 *.db
 *.db-shm
 *.db-wal
+*.db-journal
+*.sqlite
+*.sqlite-*
+/remindarr-*.sql
+/remindarr-*.sql.gz
+/data/
+/backups/
+/native/target/
+/.factory/
+/remindarr-local*.tar
 
 # Initial admin bootstrap password (written once on first launch)
 admin-password.txt
+auth-secret
+auth-secret.*
 
 # Environment
 .env
@@ -47,9 +59,6 @@ skills-lock.json
 
 # TypeScript incremental build info
 .tsbuildinfo
-
-# Cloudflare
-.wrangler/
 
 # Playwright
 playwright-report/

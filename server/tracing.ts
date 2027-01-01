@@ -7,7 +7,7 @@ import {
 
 /**
  * Wraps a DB operation in a Sentry span and records query duration metrics.
- * Supports both sync (bun:sqlite) and async (D1) return types.
+ * Supports direct SQLite results and asynchronous repository functions.
  */
 export function traceDbQuery<T>(operation: string, fn: () => T): T {
   const start = performance.now();

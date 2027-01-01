@@ -16,9 +16,6 @@ import { recomputeStreakFromHistory } from "../db/repository/streaks";
 
 const log = logger.child({ module: "evaluate-achievements" });
 
-/**
- * Core handler logic — shared between Bun (registerHandler) and CF Workers (processor.ts).
- */
 export async function runEvaluateAchievements(
   data: string | null,
 ): Promise<void> {

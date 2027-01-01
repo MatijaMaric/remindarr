@@ -1,6 +1,7 @@
 import { eq, and, sql, inArray, count, asc } from "drizzle-orm";
 import { getDb } from "../schema";
 import { ratings, episodeRatings, follows, users, episodes } from "../schema";
+import { sqliteIds } from "./sqlite";
 import { traceDbQuery } from "../../tracing";
 
 export interface FriendsLovedTitle {
@@ -57,9 +58,6 @@ export async function getUserRating(
   });
 }
 
-// D1 allows at most 100 bound parameters per query; userId takes one.
-export const USER_RATINGS_TITLEIDS_CHUNK_SIZE = 99;
-
 export async function getUserRatingsForTitles(
   userId: string,
   titleIds: string[],
@@ -68,19 +66,17 @@ export async function getUserRatingsForTitles(
     const result = new Map<string, RatingValue>();
     if (titleIds.length === 0) return result;
     const db = getDb();
-    for (
-      let i = 0;
-      i < titleIds.length;
-      i += USER_RATINGS_TITLEIDS_CHUNK_SIZE
-    ) {
-      const chunk = titleIds.slice(i, i + USER_RATINGS_TITLEIDS_CHUNK_SIZE);
-      const rows = await db
-        .select({ titleId: ratings.titleId, rating: ratings.rating })
-        .from(ratings)
-        .where(and(eq(ratings.userId, userId), inArray(ratings.titleId, chunk)))
-        .all();
-      for (const r of rows) result.set(r.titleId, r.rating as RatingValue);
-    }
+    const rows = await db
+      .select({ titleId: ratings.titleId, rating: ratings.rating })
+      .from(ratings)
+      .where(
+        and(
+          eq(ratings.userId, userId),
+          inArray(ratings.titleId, sqliteIds(titleIds)),
+        ),
+      )
+      .all();
+    for (const r of rows) result.set(r.titleId, r.rating as RatingValue);
     return result;
   });
 }

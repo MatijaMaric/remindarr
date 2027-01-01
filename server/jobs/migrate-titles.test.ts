@@ -1,12 +1,4 @@
-import {
-  describe,
-  it,
-  expect,
-  beforeEach,
-  afterAll,
-  mock,
-  spyOn,
-} from "bun:test";
+import { describe, it, expect, beforeEach, afterAll, spyOn } from "bun:test";
 import { setupTestDb, teardownTestDb } from "../test-utils/setup";
 import { getRawDb } from "../db/bun-db";
 import { CONFIG } from "../config";
@@ -14,6 +6,9 @@ import { CONFIG } from "../config";
 // ─── Mocks ───────────────────────────────────────────────────────────────────
 
 import * as tmdbClient from "../tmdb/client";
+import * as http from "../lib/http";
+
+const delay = spyOn(http, "sleep").mockResolvedValue(undefined);
 
 const mockFetchMovieDetails = spyOn(
   tmdbClient,
@@ -62,6 +57,7 @@ beforeEach(() => {
 });
 
 afterAll(() => {
+  delay.mockRestore();
   CONFIG.TMDB_API_KEY = originalApiKey;
   mockFetchMovieDetails.mockRestore();
   mockFetchTvDetails.mockRestore();
@@ -71,6 +67,28 @@ afterAll(() => {
 // ─── Tests ───────────────────────────────────────────────────────────────────
 
 describe("migrateTitles", () => {
+  it("resumes a large migration past a failed title without repeating the failed lookup", async () => {
+    for (const id of ["1", "2"]) {
+      insertTitle({
+        id: `movie-${id}`,
+        objectType: "MOVIE",
+        tmdbId: id,
+        title: "To migrate",
+        originalTitle: null,
+      });
+    }
+    mockFetchMovieDetails.mockRejectedValueOnce(new Error("not found"));
+    const page = await migrateTitles("", 1);
+    expect(page).toEqual({ updated: 0, failed: 1, nextCursor: "movie-1" });
+    expect(await migrateTitles(page.nextCursor, 1)).toEqual({
+      updated: 1,
+      failed: 0,
+    });
+    expect(mockFetchMovieDetails.mock.calls.map((args) => args[0])).toEqual([
+      1, 2,
+    ]);
+  });
+
   it("returns early with zeros when TMDB_API_KEY is not configured", async () => {
     CONFIG.TMDB_API_KEY = "";
 

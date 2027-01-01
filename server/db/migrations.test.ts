@@ -1,14 +1,14 @@
 import { describe, it, expect } from "bun:test";
 import { Database } from "bun:sqlite";
+import { readMigrationFiles } from "drizzle-orm/migrator";
 import path from "node:path";
 import fs from "node:fs";
 
 const MIGRATIONS_DIR = path.resolve(import.meta.dir, "../../drizzle");
 
 /**
- * Regression guard: run every migration with PRAGMA foreign_keys=ON enforced
- * throughout (simulating Cloudflare D1 where PRAGMA foreign_keys=OFF has no
- * effect across statement-breakpoint boundaries).
+ * Run all migrations with PRAGMA foreign_keys=ON. Drizzle applies the SQL
+ * inside a transaction, where toggling foreign_keys has no effect.
  *
  * If any migration recreates a FK-parent table (users, titles, etc.) via
  * DROP TABLE instead of ALTER TABLE ADD COLUMN, the cascade will delete the
@@ -16,7 +16,7 @@ const MIGRATIONS_DIR = path.resolve(import.meta.dir, "../../drizzle");
  *
  * Background: drizzle/0037 caused a production data-loss incident (2026-04-29)
  * by recreating the users table with DROP TABLE, triggering ON DELETE CASCADE
- * on account, passkey, and sessions on D1. This test would have caught it.
+ * on account, passkey and sessions.
  */
 describe("migrations FK-cascade regression", () => {
   it("account/session/passkey rows survive all migrations with foreign_keys=ON", () => {
@@ -37,8 +37,7 @@ describe("migrations FK-cascade regression", () => {
         .split("--> statement-breakpoint")
         .map((s) => s.trim())
         .filter(Boolean)
-        // Simulate D1: PRAGMA foreign_keys=(ON|OFF) is a no-op across statement
-        // boundaries — statements run in separate connection contexts on D1.
+        // Keep enforcement on across every statement, just like startup.
         .filter((s) => !/^PRAGMA\s+foreign_keys\s*=/i.test(s));
 
       for (const stmt of statements) {
@@ -74,18 +73,19 @@ describe("migrations FK-cascade regression", () => {
     }
 
     const user = db.prepare("SELECT id FROM users WHERE id = 'u-1'").get();
-    expect(user).toBeDefined();
+    expect(user).toEqual({ id: "u-1" });
 
     const acct = db.prepare("SELECT id FROM account WHERE id = 'acct-1'").get();
-    expect(acct).toBeDefined();
+    expect(acct).toEqual({ id: "acct-1" });
 
     const sess = db
       .prepare("SELECT id FROM sessions WHERE id = 'sess-1'")
       .get();
-    expect(sess).toBeDefined();
+    expect(sess).toEqual({ id: "sess-1" });
 
     const pk = db.prepare("SELECT id FROM passkey WHERE id = 'pk-1'").get();
-    expect(pk).toBeDefined();
+    expect(pk).toEqual({ id: "pk-1" });
+    expect(db.query("PRAGMA foreign_key_check").all()).toEqual([]);
 
     db.close();
   });
@@ -97,10 +97,8 @@ describe("migrations FK-cascade regression", () => {
  * in the CREATE TABLE in drizzle/0000, so any DB built from the migrations must
  * have it.
  *
- * Production failed because prod D1 was created from an OLDER 0000 that predated
- * the column; since 0000 is already marked applied, `db:migrate:cf` won't re-add
- * it (the prod fix is a one-time manual ALTER). This test guards the code path:
- * a fresh DB built from all `drizzle/` migrations must expose `impersonated_by`.
+ * A production database created from a previous version of 0000 lacked
+ * this column. The migration journal prevents replaying the edited file.
  */
 describe("sessions.impersonated_by column (issue #1025)", () => {
   it("exists on the sessions table after applying all migrations", () => {
@@ -133,15 +131,21 @@ describe("sessions.impersonated_by column (issue #1025)", () => {
 });
 
 /**
- * Drizzle's SQLite migrator only applies journal entries whose `when` is
- * greater than `MAX(created_at)` in `__drizzle_migrations`. A new entry with a
- * `when` below an already-applied one is silently skipped forever on the
- * Bun/Docker deploy path, leaving schema.ts and the DB out of sync.
- *
- * History already contains non-monotonic entries (see `fixSkippedMigrations`
- * in bun-db.ts), so this only guards the newest entry — the one a PR adds.
+ * The startup migrator tracks individual entries to accommodate historical
+ * dates out of order. Keep new timestamps ordered for version detection and
+ * compatibility with other Drizzle tools.
  */
 describe("journal ordering", () => {
+  it("uses unambiguous migration IDs and file hashes", () => {
+    const migrations = readMigrationFiles({ migrationsFolder: MIGRATIONS_DIR });
+    expect(new Set(migrations.map((entry) => entry.folderMillis)).size).toBe(
+      migrations.length,
+    );
+    expect(new Set(migrations.map((entry) => entry.hash)).size).toBe(
+      migrations.length,
+    );
+  });
+
   it("the newest entry's `when` exceeds every earlier entry's", () => {
     const journal = JSON.parse(
       fs.readFileSync(path.join(MIGRATIONS_DIR, "meta/_journal.json"), "utf-8"),

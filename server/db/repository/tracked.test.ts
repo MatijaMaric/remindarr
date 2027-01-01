@@ -1,3 +1,4 @@
+import { SQLITE_BATCH_ROWS } from "./sqlite";
 import { describe, it, expect, beforeEach, afterAll } from "bun:test";
 import { setupTestDb, teardownTestDb } from "../../test-utils/setup";
 import { makeParsedTitle } from "../../test-utils/fixtures";
@@ -620,8 +621,7 @@ describe("getTrackedStatusForIds", () => {
 });
 
 describe("bulk tracked writes", () => {
-  // One past BULK_TRACKED_CHUNK_SIZE (90) so a single-chunk write would drop a row.
-  const CHUNK_PLUS_ONE = 91;
+  const LARGE_REQUEST = SQLITE_BATCH_ROWS + 1;
 
   async function seedTracked(
     prefix: string,
@@ -638,22 +638,39 @@ describe("bulk tracked writes", () => {
     return ids;
   }
 
-  it("untrackTitlesBulk deletes every id past one chunk and keeps other users", async () => {
-    const ids = await seedTracked("untrack", CHUNK_PLUS_ONE);
+  it("untrackTitlesBulk deletes every id in a large request and keeps other users", async () => {
+    const ids = await seedTracked("untrack", LARGE_REQUEST);
     const otherId = await createUser("untrack-other", "hash");
     await trackTitle(ids[0], otherId);
-    await trackTitle(ids[90], otherId);
+    await trackTitle(ids[LARGE_REQUEST - 1], otherId);
 
     await untrackTitlesBulk(userId, ids);
 
     expect((await getTrackedTitleIds(userId)).size).toBe(0);
     const other = await getTrackedTitleIds(otherId);
     expect(other.has(ids[0])).toBe(true);
-    expect(other.has(ids[90])).toBe(true);
+    expect(other.has(ids[LARGE_REQUEST - 1])).toBe(true);
+  });
+
+  it("keeps the movie status and watched flag atomic on write failure", async () => {
+    const ids = await seedTracked("atomic", 2);
+    getRawDb().exec(`
+      CREATE TEMP TRIGGER reject_watch BEFORE INSERT ON watched_titles
+      BEGIN SELECT RAISE(ABORT, 'watch write failed'); END;
+    `);
+    await expect(
+      updateTrackedStatusBulk(userId, ids, "completed"),
+    ).rejects.toThrow();
+    const statuses = getDb()
+      .select({ status: tracked.userStatus })
+      .from(tracked)
+      .all();
+    expect(statuses).toEqual([{ status: null }, { status: null }]);
+    expect((await getWatchedTitleIds(userId)).size).toBe(0);
   });
 
   it("updateTrackedStatusBulk sets every row, syncs movies, and skips other users", async () => {
-    const movies = await seedTracked("status-m", CHUNK_PLUS_ONE);
+    const movies = await seedTracked("status-m", LARGE_REQUEST);
     await upsertTitles([
       makeParsedTitle({
         id: "status-show",
@@ -678,13 +695,13 @@ describe("bulk tracked writes", () => {
       .from(tracked)
       .where(eq(tracked.userId, userId))
       .all();
-    expect(mine).toHaveLength(CHUNK_PLUS_ONE + 1);
+    expect(mine).toHaveLength(LARGE_REQUEST + 1);
     expect(mine.every((row) => row.userStatus === "completed")).toBe(true);
 
     const watched = await getWatchedTitleIds(userId);
-    expect(watched.size).toBe(CHUNK_PLUS_ONE);
+    expect(watched.size).toBe(LARGE_REQUEST);
     expect(watched.has("status-show")).toBe(false);
-    expect(watched.has(movies[90])).toBe(true);
+    expect(watched.has(movies[LARGE_REQUEST - 1])).toBe(true);
 
     const otherRows = await getDb()
       .select({ titleId: tracked.titleId, userStatus: tracked.userStatus })
@@ -719,13 +736,17 @@ describe("bulk tracked writes", () => {
     expect(row.find((r) => r.userId === otherId)?.userStatus).toBe("completed");
   });
 
-  it("updateNotificationModeBulk updates every id past one chunk and keeps other users", async () => {
-    const ids = await seedTracked("mode", CHUNK_PLUS_ONE);
+  it("updateNotificationModeBulk updates every id in a large request and keeps other users", async () => {
+    const ids = await seedTracked("mode", LARGE_REQUEST);
     const otherId = await createUser("mode-other", "hash");
     await trackTitle(ids[0], otherId);
-    await trackTitle(ids[90], otherId);
+    await trackTitle(ids[LARGE_REQUEST - 1], otherId);
     await updateNotificationMode(ids[0], otherId, "all");
-    await updateNotificationMode(ids[90], otherId, "premieres_only");
+    await updateNotificationMode(
+      ids[LARGE_REQUEST - 1],
+      otherId,
+      "premieres_only",
+    );
 
     await updateNotificationModeBulk(userId, ids, "none");
 
@@ -734,7 +755,7 @@ describe("bulk tracked writes", () => {
       .from(tracked)
       .where(eq(tracked.userId, userId))
       .all();
-    expect(mine).toHaveLength(CHUNK_PLUS_ONE);
+    expect(mine).toHaveLength(LARGE_REQUEST);
     expect(mine.every((row) => row.notificationMode === "none")).toBe(true);
 
     const other = await getDb()
@@ -748,27 +769,31 @@ describe("bulk tracked writes", () => {
     expect(other.find((row) => row.titleId === ids[0])?.notificationMode).toBe(
       "all",
     );
-    expect(other.find((row) => row.titleId === ids[90])?.notificationMode).toBe(
-      "premieres_only",
-    );
+    expect(
+      other.find((row) => row.titleId === ids[LARGE_REQUEST - 1])
+        ?.notificationMode,
+    ).toBe("premieres_only");
   });
 
-  it("trackTitlesBulk writes every id past one chunk and keeps notes", async () => {
-    const count = 31;
+  it("trackTitlesBulk writes every id in a large request and keeps notes", async () => {
+    const count = LARGE_REQUEST;
     const ids = Array.from({ length: count }, (_, i) => `bulk-track-${i}`);
     await upsertTitles(
       ids.map((id) => makeParsedTitle({ id, title: id, tmdbId: id })),
     );
     await trackTitlesBulk(
       userId,
-      ids.map((id, i) => ({ titleId: id, notes: i === 30 ? "last" : null })),
+      ids.map((id, i) => ({
+        titleId: id,
+        notes: i === count - 1 ? "last" : null,
+      })),
     );
 
     expect((await getTrackedTitleIds(userId)).size).toBe(count);
     const row = await getDb()
       .select({ notes: tracked.notes })
       .from(tracked)
-      .where(eq(tracked.titleId, ids[30]))
+      .where(eq(tracked.titleId, ids[count - 1]))
       .get();
     expect(row?.notes).toBe("last");
   });
@@ -794,8 +819,8 @@ describe("bulk tracked writes", () => {
     expect(await readNote()).toBeNull();
   });
 
-  it("watchTitlesBulk marks every movie past one chunk as watched", async () => {
-    const count = 46;
+  it("watchTitlesBulk marks every movie in a large request as watched", async () => {
+    const count = LARGE_REQUEST;
     const ids = Array.from({ length: count }, (_, i) => `bulk-watch-${i}`);
     await upsertTitles(
       ids.map((id) => makeParsedTitle({ id, title: id, tmdbId: id })),
@@ -808,11 +833,13 @@ describe("bulk tracked writes", () => {
 
     const watched = await getWatchedTitleIds(userId);
     expect(watched.size).toBe(count);
-    expect(watched.has(ids[45])).toBe(true);
+    expect(watched.has(ids[count - 1])).toBe(true);
     const row = await getDb()
       .select({ userStatus: tracked.userStatus })
       .from(tracked)
-      .where(and(eq(tracked.userId, userId), eq(tracked.titleId, ids[45])))
+      .where(
+        and(eq(tracked.userId, userId), eq(tracked.titleId, ids[count - 1])),
+      )
       .get();
     expect(row?.userStatus).toBe("completed");
   });
@@ -839,7 +866,7 @@ describe("getUsersTrackingTitles", () => {
     expect(map.has("movie-missing")).toBe(false);
   });
 
-  it("returns trackers for every title past the D1 parameter cap", async () => {
+  it("returns trackers for every title in a large library", async () => {
     const ids = Array.from({ length: 101 }, (_, i) => `track-chunk-${i}`);
     await upsertTitles(
       ids.map((id, i) =>

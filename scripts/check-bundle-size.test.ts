@@ -36,7 +36,6 @@ describe("formatBytes", () => {
 const budgets: Budgets = {
   frontend_entry_gzip: 30000,
   frontend_css_gzip: 30000,
-  worker_gzip: 1600000,
 };
 
 describe("evaluateChecks — all within budget", () => {
@@ -54,17 +53,11 @@ describe("evaluateChecks — all within budget", () => {
         actual: 22851,
         budget: budgets.frontend_css_gzip,
       },
-      {
-        label: "worker_gzip",
-        filePath: "/fake/worker.js",
-        actual: 1421178,
-        budget: budgets.worker_gzip,
-      },
     ];
 
     const results = evaluateChecks(input);
 
-    expect(results).toHaveLength(3);
+    expect(results).toHaveLength(2);
     for (const r of results) {
       expect(r.over).toBe(false);
     }
@@ -112,12 +105,6 @@ describe("evaluateChecks — over budget", () => {
         actual: 10000,
         budget: 30000,
       },
-      {
-        label: "worker_gzip",
-        filePath: "/fake/worker.js",
-        actual: 1000000,
-        budget: 1600000,
-      },
     ];
 
     const results = evaluateChecks(input);
@@ -141,18 +128,12 @@ describe("evaluateChecks — over budget", () => {
         actual: 35000,
         budget: 30000,
       },
-      {
-        label: "worker_gzip",
-        filePath: "/fake/worker.js",
-        actual: 2000000,
-        budget: 1600000,
-      },
     ];
 
     const results = evaluateChecks(input);
     const failures = results.filter((r) => r.over);
 
-    expect(failures).toHaveLength(3);
+    expect(failures).toHaveLength(2);
   });
 });
 
@@ -160,16 +141,16 @@ describe("evaluateChecks — output shape", () => {
   test("preserves label, filePath, actual and budget in each result", () => {
     const input = [
       {
-        label: "worker_gzip",
-        filePath: "/fake/worker.js",
+        label: "frontend_entry_gzip",
+        filePath: "/fake/index.js",
         actual: 1421178,
         budget: 1600000,
       },
     ];
     const results: CheckResult[] = evaluateChecks(input);
 
-    expect(results[0].label).toBe("worker_gzip");
-    expect(results[0].filePath).toBe("/fake/worker.js");
+    expect(results[0].label).toBe("frontend_entry_gzip");
+    expect(results[0].filePath).toBe("/fake/index.js");
     expect(results[0].actual).toBe(1421178);
     expect(results[0].budget).toBe(1600000);
     expect(results[0].over).toBe(false);

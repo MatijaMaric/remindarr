@@ -1,5 +1,7 @@
 # Quickstart & Validation: Trending on Home
 
+> **Historical record.** This document describes the original release. See the [current runtime decision](../../docs/adr/0001-local-runtime.md) for deployment and verification.
+
 Runnable validation for the Trending on Home feature. See
 [contracts/trending-api.md](./contracts/trending-api.md) and
 [data-model.md](./data-model.md) for shapes; this guide proves the feature works

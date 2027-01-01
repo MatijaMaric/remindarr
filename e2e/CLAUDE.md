@@ -4,7 +4,7 @@
 
 Playwright config: `playwright.config.ts` (root). Three browser projects: chromium, firefox, webkit. CI currently runs chromium-only.
 
-**Global setup** (`e2e/fixtures/global-setup.ts`): wipes the E2E database, starts a mock OIDC server (`mock-oidc.ts`), starts a mock webhook server (`mock-webhook.ts`), and spins up the Bun server on a dedicated port. Global teardown (`global-teardown.ts`) shuts everything down.
+Playwright resets `.e2e/default` and starts the mock OIDC issuer before the Bun server so discovery is available at startup. The Vite server proxies browser requests to Bun. Global setup starts the mock webhook receiver and records its address. Global teardown closes the receiver.
 
 **Base URL**: `localhost:5173` (Vite dev server proxies `/api` to `:3000`).
 
@@ -14,14 +14,14 @@ Playwright config: `playwright.config.ts` (root). Three browser projects: chromi
 
 ## Fixtures (`e2e/fixtures/`)
 
-| File                 | Purpose                                                                                                        |
-| -------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `auth.ts`            | Playwright fixtures for logged-in user sessions                                                                |
-| `constants.ts`       | Shared constants (URLs, credentials, timeouts)                                                                 |
-| `global-setup.ts`    | DB wipe, mock servers, app start                                                                               |
-| `global-teardown.ts` | Clean shutdown                                                                                                 |
-| `mock-oidc.ts`       | OIDC provider mock (avoids real IdP); `POST /__test/deny-next` makes the next authorize return `access_denied` |
-| `mock-webhook.ts`    | In-process webhook receiver for notification testing                                                           |
+| File                 | Purpose                                                                                                         |
+| -------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `auth.ts`            | Playwright fixtures for logged-in user sessions                                                                 |
+| `constants.ts`       | Shared constants (URLs, credentials, timeouts)                                                                  |
+| `global-setup.ts`    | Start the mock webhook receiver and share its address with workers                                              |
+| `global-teardown.ts` | Close the mock webhook receiver                                                                                 |
+| `mock-oidc.ts`       | `POST /__test/deny-next` cancels one authorization. `POST /__test/profile` switches synthetic users and groups. |
+| `mock-webhook.ts`    | In-process webhook receiver for notification testing                                                            |
 
 Helpers shared across specs: `e2e/helpers.ts`.
 

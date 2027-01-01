@@ -12,7 +12,13 @@ import {
 import { syncFailureTotal } from "../metrics";
 
 const log = logger.child({ module: "sync" });
-import { registerCron, enqueueJob, hasActiveJob } from "./queue";
+import {
+  registerCron,
+  unregisterCron,
+  enqueueJob,
+  hasActiveJob,
+  type JobHandler,
+} from "./queue";
 import { CONFIG } from "../config";
 import { fetchNewReleases } from "../tmdb/sync-titles";
 import {
@@ -39,6 +45,12 @@ import { handleReleaseReminder } from "./release-reminders";
 import { getCache } from "../cache";
 import { buildTrendingSnapshot, trendingCacheKey } from "../routes/trending";
 
+const DEEP_LINK_BATCH_SIZE = 20;
+
+function registerTmdbHandler(name: string, handler: JobHandler) {
+  registerHandler(name, handler, () => Boolean(CONFIG.TMDB_API_KEY));
+}
+
 export function registerSyncJobs() {
   // ─── Handlers ───────────────────────────────────────────────────────────
 
@@ -49,13 +61,7 @@ export function registerSyncJobs() {
     await handleReleaseReminder(payload);
   });
 
-  registerHandler("sync-titles", async () => {
-    if (!CONFIG.TMDB_API_KEY) {
-      log.info("Skipping title sync", {
-        reason: "TMDB_API_KEY not configured",
-      });
-      return;
-    }
+  registerTmdbHandler("sync-titles", async () => {
     const titles = await fetchNewReleases({
       daysBack: CONFIG.DEFAULT_DAYS_BACK,
       continueOnError: true,
@@ -79,32 +85,17 @@ export function registerSyncJobs() {
     }
   });
 
-  registerHandler("sync-episodes", async () => {
-    if (!CONFIG.TMDB_API_KEY) {
-      log.info("Skipping episode sync", {
-        reason: "TMDB_API_KEY not configured",
-      });
-      return;
-    }
-    // ponytail: fan out one sync-show-episodes job per tracked show instead of
-    // syncing all shows inline. The old inline path took ~79s, which blew the 30s
-    // CF Durable Object alarm/CPU budget and crash-looped the JobQueueDO (#1020).
-    // Per-show is the established safe unit (see track.ts) and the partitioned DOs
-    // drain via the */5 watchdog; this replaces the sequential EPISODE_SYNC_DELAY_MS
-    // pacing. Revisit if TMDB starts rate-limiting the fan-out.
+  registerTmdbHandler("sync-episodes", async () => {
+    // Queue shows separately so a failure retries only the affected show.
     const shows = await listTrackedShowsForEpisodeSync();
     let dispatched = 0;
     for (const show of shows) {
       try {
-        await enqueueAdhoc(
-          "sync-show-episodes",
-          {
-            titleId: show.id,
-            tmdbId: show.tmdb_id,
-            title: show.title,
-          },
-          { detachTick: true },
-        );
+        await enqueueAdhoc("sync-show-episodes", {
+          titleId: show.id,
+          tmdbId: show.tmdb_id,
+          title: show.title,
+        });
         dispatched++;
       } catch (err) {
         log.warn("Failed to enqueue show episode sync", {
@@ -120,7 +111,7 @@ export function registerSyncJobs() {
       shows: shows.length,
       dispatched,
     });
-    // ponytail: rides the daily episode-sync cron instead of its own cron entry.
+    // Reuse the daily episode schedule for followed people.
     try {
       await dispatchPersonCreditChecks();
     } catch (err) {
@@ -128,17 +119,11 @@ export function registerSyncJobs() {
     }
   });
 
-  registerHandler("check-person-credits", (job) =>
+  registerTmdbHandler("check-person-credits", (job) =>
     handleCheckPersonCredits(job.data ?? null),
   );
 
-  registerHandler("sync-trending", async () => {
-    if (!CONFIG.TMDB_API_KEY) {
-      log.info("Skipping trending sync", {
-        reason: "TMDB_API_KEY not configured",
-      });
-      return;
-    }
+  registerTmdbHandler("sync-trending", async () => {
     const timeWindow = CONFIG.TRENDING_TIME_WINDOW;
     // buildTrendingSnapshot throws on upstream failure, so the cache write below
     // is skipped — the previously cached (stale) snapshot survives the outage.
@@ -155,13 +140,7 @@ export function registerSyncJobs() {
     });
   });
 
-  registerHandler("sync-show-episodes", async (job) => {
-    if (!CONFIG.TMDB_API_KEY) {
-      log.info("Skipping show episode sync", {
-        reason: "TMDB_API_KEY not configured",
-      });
-      return;
-    }
+  registerTmdbHandler("sync-show-episodes", async (job) => {
     const data = job.data ? JSON.parse(job.data) : null;
     if (!data?.titleId || !data?.tmdbId || !data?.title) {
       throw new Error("sync-show-episodes job missing required data fields");
@@ -197,13 +176,7 @@ export function registerSyncJobs() {
     }
   });
 
-  registerHandler("backfill-title-offers", async (job) => {
-    if (!CONFIG.TMDB_API_KEY) {
-      log.info("Skipping offers backfill", {
-        reason: "TMDB_API_KEY not configured",
-      });
-      return;
-    }
+  registerTmdbHandler("backfill-title-offers", async (job) => {
     const data = job.data ? JSON.parse(job.data) : null;
     if (!data?.tmdbId || !data?.objectType) {
       throw new Error("backfill-title-offers job missing required data fields");
@@ -224,68 +197,82 @@ export function registerSyncJobs() {
     }
   });
 
-  registerHandler("migrate-titles", async () => {
-    await migrateTitles();
-  });
-
-  registerHandler("migrate-backdrops", async () => {
-    // Bun has no per-invocation wall-clock cap, so drain every batch here.
-    // CF re-enqueues each batch from processor.ts / JobQueueDO.
-    let hasMore = true;
-    while (hasMore) {
-      hasMore = (await migrateBackdrops()).hasMore;
+  // Persist the next page before completing this job. A large restored
+  // catalogue must not hold up reminders for the duration of a full backfill.
+  registerTmdbHandler("migrate-titles", async (job) => {
+    const cursor = job.data ? JSON.parse(job.data)?.cursor : undefined;
+    const { nextCursor } = await migrateTitles(cursor);
+    if (nextCursor) {
+      enqueueJob(job.name, { cursor: nextCursor }, { maxAttempts: 1 });
     }
   });
 
-  registerHandler("migrate-offers", async () => {
-    await migrateOffers();
-  });
-
-  registerHandler("sync-deep-links", async () => {
-    if (!CONFIG.STREAMING_AVAILABILITY_API_KEY) {
-      log.info("Skipping deep link sync", {
-        reason: "STREAMING_AVAILABILITY_API_KEY not configured",
-      });
-      return;
-    }
-    const titleRows = await getTitlesNeedingSaEnrichment();
-    if (titleRows.length === 0) {
-      log.info("No titles need deep link enrichment");
-      return;
-    }
-    log.info("Starting deep link sync", { count: titleRows.length });
-    let enriched = 0;
-    let processed = 0;
-    await syncEachWithDelay(titleRows, {
-      delayMs: 500,
-      label: "sync-deep-links",
-      log,
-      onItem: async (t) => {
-        const count = await enrichTitleDeepLinks(
-          t.id,
-          Number(t.tmdbId),
-          t.objectType as "MOVIE" | "SHOW",
-        );
-        enriched += count;
-        processed++;
-      },
-      onError: (err, t) => {
-        if (err instanceof RateLimitError) {
-          log.warn("SA rate limit hit, stopping early", {
-            processed,
-            enriched,
-          });
-          return "stop";
-        }
-        if (err instanceof BreakerOpenError) {
-          log.warn("SA breaker open, stopping early", { processed, enriched });
-          return "stop";
-        }
-        log.error("SA enrichment failed", { titleId: t.id, err });
-      },
+  for (const [name, migrate] of [
+    ["migrate-backdrops", migrateBackdrops],
+    ["migrate-offers", migrateOffers],
+  ] as const) {
+    registerTmdbHandler(name, async () => {
+      if ((await migrate()).hasMore) {
+        enqueueJob(name, undefined, { maxAttempts: 1 });
+      }
     });
-    log.info("Deep link sync complete", { processed, enriched });
-  });
+  }
+
+  registerHandler(
+    "sync-deep-links",
+    async () => {
+      const titleRows =
+        await getTitlesNeedingSaEnrichment(DEEP_LINK_BATCH_SIZE);
+      if (titleRows.length === 0) {
+        log.info("No titles need deep link enrichment");
+        return;
+      }
+      log.info("Starting deep link sync", { count: titleRows.length });
+      let enriched = 0;
+      let processed = 0;
+      const { failures } = await syncEachWithDelay(titleRows, {
+        delayMs: 500,
+        label: "sync-deep-links",
+        log,
+        onItem: async (t) => {
+          const count = await enrichTitleDeepLinks(
+            t.id,
+            Number(t.tmdbId),
+            t.objectType as "MOVIE" | "SHOW",
+          );
+          enriched += count;
+          processed++;
+        },
+        onError: (err, t) => {
+          if (err instanceof RateLimitError) {
+            log.warn("SA rate limit hit, stopping early", {
+              processed,
+              enriched,
+            });
+            return "stop";
+          }
+          if (err instanceof BreakerOpenError) {
+            log.warn("SA breaker open, stopping early", {
+              processed,
+              enriched,
+            });
+            return "stop";
+          }
+          log.error("SA enrichment failed", { titleId: t.id, err });
+        },
+      });
+      // A rate limit or open circuit stops before the batch is exhausted.
+      // Avoid re-queuing the same page forever when every lookup failed.
+      if (
+        processed > 0 &&
+        processed + failures.length === DEEP_LINK_BATCH_SIZE
+      ) {
+        enqueueJob("sync-deep-links", undefined, { maxAttempts: 1 });
+      }
+      log.info("Deep link sync complete", { processed, enriched });
+    },
+    () => Boolean(CONFIG.STREAMING_AVAILABILITY_API_KEY),
+  );
 
   registerHandler("sync-plex-watched", async () => {
     const integrations = await getEnabledIntegrationsByProvider("plex");
@@ -346,34 +333,34 @@ export function registerSyncJobs() {
 
   // ─── Cron Schedules ────────────────────────────────────────────────────
 
-  registerCron("sync-titles", CONFIG.SYNC_TITLES_CRON);
-  registerCron("sync-episodes", CONFIG.SYNC_EPISODES_CRON);
-  registerCron("sync-trending", CONFIG.SYNC_TRENDING_CRON);
+  if (CONFIG.TMDB_API_KEY) {
+    registerCron("sync-titles", CONFIG.SYNC_TITLES_CRON);
+    registerCron("sync-episodes", CONFIG.SYNC_EPISODES_CRON);
+    registerCron("sync-trending", CONFIG.SYNC_TRENDING_CRON);
+
+    // Don't complete a one-time migration with no data source configured.
+    for (const name of [
+      "migrate-titles",
+      "migrate-backdrops",
+      "migrate-offers",
+    ]) {
+      if (!hasActiveJob(name)) enqueueJob(name, undefined, { maxAttempts: 1 });
+    }
+  } else {
+    for (const name of ["sync-titles", "sync-episodes", "sync-trending"]) {
+      unregisterCron(name);
+    }
+  }
+
   registerCron("sync-plex-watched", CONFIG.SYNC_PLEX_CRON);
   registerCron("sync-plex-library", CONFIG.SYNC_PLEX_LIBRARY_CRON);
 
   if (CONFIG.STREAMING_AVAILABILITY_API_KEY) {
     registerCron("sync-deep-links", CONFIG.SYNC_DEEP_LINKS_CRON);
-  }
-
-  // Enqueue one-time migration jobs only if not already pending/running/completed
-  if (!hasActiveJob("migrate-titles")) {
-    enqueueJob("migrate-titles", undefined, { maxAttempts: 1 });
-  }
-
-  if (!hasActiveJob("migrate-backdrops")) {
-    enqueueJob("migrate-backdrops", undefined, { maxAttempts: 1 });
-  }
-
-  if (!hasActiveJob("migrate-offers")) {
-    enqueueJob("migrate-offers", undefined, { maxAttempts: 1 });
-  }
-
-  // Enqueue one-time deep link backfill for existing titles
-  if (
-    CONFIG.STREAMING_AVAILABILITY_API_KEY &&
-    !hasActiveJob("sync-deep-links")
-  ) {
-    enqueueJob("sync-deep-links", undefined, { maxAttempts: 1 });
+    if (!hasActiveJob("sync-deep-links")) {
+      enqueueJob("sync-deep-links", undefined, { maxAttempts: 1 });
+    }
+  } else {
+    unregisterCron("sync-deep-links");
   }
 }

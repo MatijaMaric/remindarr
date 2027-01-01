@@ -108,7 +108,7 @@ app.post("/bulk", zValidator("json", bulkWatchedSchema), async (c) => {
     }
     await watchEpisodesBulk(releasedIds, user.id, watchedAtByEpisodeId);
 
-    // One INSERT (chunked under D1's bind limit) instead of one per episode.
+    // Write the whole season in a batch.
     const titleIdMap = await getEpisodeTitleIds(releasedIds);
     const historyRows: LogWatchRow[] = [];
     for (const episodeId of releasedIds) {

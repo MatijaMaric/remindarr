@@ -13,12 +13,8 @@ afterAll(() => {
   teardownTestDb();
 });
 
-// Regression for #1009: D1 caps bound parameters at 100 per statement. Both
-// getOffersForTitles and getGenresForTitles passed every title ID into a single
-// `IN (...)` clause, which threw on D1 (→ HTTP 500 on GET /api/movies/tracking)
-// for users tracking >100 titles. The chunked versions must accept arbitrarily
-// large ID lists and still return one entry per title.
-describe("IN-clause chunking for >100 titles", () => {
+// Regression for #1009. Tracking must load every title from a large library.
+describe("offer and genre lookups for large libraries", () => {
   const COUNT = 150;
   const ids = Array.from({ length: COUNT }, (_, i) => `chunk-${i}`);
 
@@ -35,15 +31,15 @@ describe("IN-clause chunking for >100 titles", () => {
     );
   });
 
-  it("getOffersForTitles returns offers for every title past the 100-param limit", async () => {
-    const map = await getOffersForTitles(ids);
+  it("getOffersForTitles returns offers for every title", async () => {
+    const map = await getOffersForTitles([...ids, ...ids]);
     expect(map.size).toBe(COUNT);
     for (const id of ids) {
       expect(map.get(id)?.length).toBe(1);
     }
   });
 
-  it("getGenresForTitles returns genres for every title past the 100-param limit", async () => {
+  it("getGenresForTitles returns genres for every title", async () => {
     const map = await getGenresForTitles(ids);
     expect(map.size).toBe(COUNT);
     for (const id of ids) {

@@ -1,10 +1,10 @@
-import type {} from "../../server/worker";
 import fs from "node:fs";
 import path from "node:path";
 
 fs.mkdirSync(".e2e", { recursive: true });
 const directory = fs.mkdtempSync(path.resolve(".e2e/identity-"));
 Object.assign(process.env, {
+  ENABLE_BACKGROUND_JOBS: "false",
   DB_PATH: path.join(directory, "synthetic.db"),
   PORT: "4327",
   BASE_URL: "http://localhost:4327",
@@ -13,6 +13,7 @@ Object.assign(process.env, {
   LOG_LEVEL: "error",
   AUTH_RATE_LIMIT_PER_MINUTE: "1000",
   GLOBAL_RATE_LIMIT_PER_MINUTE: "10000",
+  OIDC_ONLY: "false",
   OIDC_ISSUER_URL: "",
   SENTRY_DSN: "",
   BACKUP_DIR: "",
@@ -24,8 +25,6 @@ globalThis.fetch = (async () =>
     headers: { "Content-Type": "application/json" },
   })) as unknown as typeof fetch;
 await import("../../server/index");
-const { stopWorker } = await import("../../server/jobs/worker");
-stopWorker();
 const { getRawDb } = await import("../../server/db/bun-db");
 for (const [id, title] of [
   ["movie-901", "Alice isolated title"],

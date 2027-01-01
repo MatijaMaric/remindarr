@@ -1,3 +1,4 @@
+import { SQLITE_BATCH_ROWS } from "./sqlite";
 import {
   describe,
   it,
@@ -172,10 +173,8 @@ describe("upsertUserAchievements", () => {
           earnedAt: i === 0 ? "2024-01-01T00:00:00.000Z" : null,
         })),
       );
-      // 17 rows, 7 bound params. D1 caps a statement at 100, so this is two
-      // writes — never one INSERT per achievement.
-      expect(counter.count()).toBe(2);
-      expect(counter.maxParams()).toBeLessThanOrEqual(100);
+      expect(counter.count()).toBe(1);
+      expect(counter.maxParams()).toBeLessThanOrEqual(7 * SQLITE_BATCH_ROWS);
       expect(first.get(keys[0])?.newlyEarned).toBe(true);
       expect(first.get(keys[1])?.newlyEarned).toBe(false);
 
@@ -378,7 +377,7 @@ describe("sumXpForUser", () => {
   });
 });
 
-describe("sumXpBatch with >50 users (chunking)", () => {
+describe("sumXpBatch across many users", () => {
   it("returns correct XP for all users when userIds exceed 50", async () => {
     // Seed an achievement definition
     await upsertAchievementDef(makeAchievementDef("batch_key", 5));
@@ -457,20 +456,20 @@ describe("appendUserAchievementEarns", () => {
     await upsertAchievementDef(makeAchievementDef("repeatable_key_chunk"));
     await upsertUserAchievement(userId, "repeatable_key_chunk", 0, null);
 
-    // 45 earns spans 3 chunks of 20 (20 + 20 + 5)
-    const earns = Array.from({ length: 45 }, (_, i) => ({
-      earnedAt: `2024-01-01T00:00:${String(i).padStart(2, "0")}.000Z`,
+    const count = SQLITE_BATCH_ROWS * 2 + 5;
+    const earns = Array.from({ length: count }, (_, i) => ({
+      earnedAt: new Date(Date.UTC(2024, 0, 1, 0, 0, i)).toISOString(),
       context: { index: i },
     }));
     await appendUserAchievementEarns(userId, "repeatable_key_chunk", earns);
 
-    const history = await getEarnHistory(userId, "repeatable_key_chunk", 100);
-    expect(history).toHaveLength(45);
+    const history = await getEarnHistory(userId, "repeatable_key_chunk", count);
+    expect(history).toHaveLength(count);
 
     const rows = await getUserAchievements(userId);
     const row = rows.find((r) => r.achievementKey === "repeatable_key_chunk");
-    expect(row?.earnedCount).toBe(45);
-    expect(row?.lastEarnedAt).toBe("2024-01-01T00:00:44.000Z");
+    expect(row?.earnedCount).toBe(count);
+    expect(row?.lastEarnedAt).toBe(earns[count - 1].earnedAt);
   });
 
   it("is a no-op when earns array is empty", async () => {

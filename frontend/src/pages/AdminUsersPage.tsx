@@ -57,7 +57,8 @@ function BannedBadge() {
 }
 
 export default function AdminUsersPage() {
-  const { user: me } = useAuth();
+  const { user: me, providers } = useAuth();
+  const local = providers?.local === true;
   const { t } = useTranslation();
   const qc = useQueryClient();
 
@@ -257,7 +258,7 @@ export default function AdminUsersPage() {
 
       {/* Reset password modal */}
       <AlertDialog
-        open={resetTarget !== null}
+        open={local && resetTarget !== null}
         onOpenChange={(open) => {
           if (!open) {
             setResetTarget(null);
@@ -278,7 +279,7 @@ export default function AdminUsersPage() {
             className="space-y-4"
             onSubmit={(e) => {
               e.preventDefault();
-              if (resetTarget)
+              if (local && resetTarget)
                 resetPasswordMutation.mutate({
                   userId: resetTarget.id,
                   password: newPassword,
@@ -520,7 +521,7 @@ export default function AdminUsersPage() {
                             </button>
                           )}
                           {/* Reset password (local accounts only) */}
-                          {user.auth_provider === "local" && (
+                          {local && user.auth_provider === "local" && (
                             <button
                               onClick={() => {
                                 setResetTarget(user);

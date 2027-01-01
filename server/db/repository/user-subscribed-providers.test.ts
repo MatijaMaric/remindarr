@@ -80,6 +80,12 @@ describe("getSubscribedProviderIds / setSubscribedProviderIds", () => {
     expect(ids).toEqual([337]);
   });
 
+  it("preserves the previous subscriptions when a replacement is invalid", async () => {
+    await setSubscribedProviderIds(userId, [8]);
+    await expect(setSubscribedProviderIds(userId, [337, -1])).rejects.toThrow();
+    expect(await getSubscribedProviderIds(userId)).toEqual([8]);
+  });
+
   it("clearing to empty array removes all subscriptions", async () => {
     await setSubscribedProviderIds(userId, [8, 337]);
     await setSubscribedProviderIds(userId, []);

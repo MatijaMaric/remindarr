@@ -209,9 +209,12 @@ for (const serviceWorkers of ["block", "allow"] as const) {
             }
           }),
         ).toBe("unavailable");
-        await expect(
-          page.getByText(/changes are not saved offline/),
-        ).toBeVisible();
+        // Signed-out requests cannot create account-scoped watchlist intents.
+        const offline = page
+          .getByRole("status")
+          .filter({ hasText: "Reconnect to verify your account." });
+        await expect(offline).toBeVisible();
+        await expect(offline).not.toContainText("waiting to sync");
         // Chromium reports both the page and worker's failed network attempt.
         expectedWrites = writes.length;
         await context.setOffline(false);

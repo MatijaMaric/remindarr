@@ -2,6 +2,7 @@ import { eq, and, sql, count, desc, inArray } from "drizzle-orm";
 import { getDb } from "../schema";
 import { users, sessions, account } from "../schema";
 import { logger } from "../../logger";
+import { sqliteChanges, sqliteIds } from "./sqlite";
 import { traceDbQuery } from "../../tracing";
 
 export async function createUser(
@@ -15,47 +16,46 @@ export async function createUser(
   return traceDbQuery("createUser", async () => {
     const db = getDb();
     const id = crypto.randomUUID();
-    await db
-      .insert(users)
-      .values({
-        id,
-        username,
-        name: displayName || null,
-        email: null,
-        emailVerified: false,
-        role: isAdmin ? "admin" : "user",
-        // Legacy columns (for backward compat during migration)
-        passwordHash,
-        authProvider,
-        providerSubject: providerSubject || null,
-        isAdmin: isAdmin ? 1 : 0,
-      })
-      .run();
-
-    // Create corresponding account record for better-auth
-    if (authProvider === "local" && passwordHash) {
-      await db
-        .insert(account)
+    db.transaction((tx) => {
+      tx.insert(users)
         .values({
-          id: crypto.randomUUID(),
-          userId: id,
-          accountId: username,
-          providerId: "credential",
-          password: passwordHash,
+          id,
+          username,
+          name: displayName || null,
+          email: null,
+          emailVerified: false,
+          role: isAdmin ? "admin" : "user",
+          // Legacy columns (for backward compat during migration)
+          passwordHash,
+          authProvider,
+          providerSubject: providerSubject || null,
+          isAdmin: isAdmin ? 1 : 0,
         })
         .run();
-    } else if (authProvider === "oidc" && providerSubject) {
-      await db
-        .insert(account)
-        .values({
-          id: crypto.randomUUID(),
-          userId: id,
-          accountId: providerSubject,
-          providerId: "pocketid",
-        })
-        .run();
-    }
 
+      // Create corresponding account record for better-auth
+      if (authProvider === "local" && passwordHash) {
+        tx.insert(account)
+          .values({
+            id: crypto.randomUUID(),
+            userId: id,
+            // Better Auth identifies a local credential by the stable user ID.
+            accountId: id,
+            providerId: "credential",
+            password: passwordHash,
+          })
+          .run();
+      } else if (authProvider === "oidc" && providerSubject) {
+        tx.insert(account)
+          .values({
+            id: crypto.randomUUID(),
+            userId: id,
+            accountId: providerSubject,
+            providerId: "pocketid",
+          })
+          .run();
+      }
+    });
     return id;
   });
 }
@@ -118,9 +118,6 @@ export async function getUserDepartureSettings(userId: string): Promise<{
   });
 }
 
-// D1 caps bound parameters at 100 per statement; this query binds only user ids.
-const DEPARTURE_SETTINGS_USERIDS_CHUNK_SIZE = 100;
-
 /** Missing users are omitted, matching a null result from getUserDepartureSettings. */
 export async function getDepartureSettingsForUsers(
   userIds: string[],
@@ -137,27 +134,20 @@ export async function getDepartureSettingsForUsers(
     >();
     if (userIds.length === 0) return map;
     const db = getDb();
-    for (
-      let i = 0;
-      i < userIds.length;
-      i += DEPARTURE_SETTINGS_USERIDS_CHUNK_SIZE
-    ) {
-      const chunk = userIds.slice(i, i + DEPARTURE_SETTINGS_USERIDS_CHUNK_SIZE);
-      const rows = await db
-        .select({
-          id: users.id,
-          streamingDeparturesEnabled: users.streamingDeparturesEnabled,
-          departureAlertLeadDays: users.departureAlertLeadDays,
-        })
-        .from(users)
-        .where(inArray(users.id, chunk))
-        .all();
-      for (const row of rows) {
-        map.set(row.id, {
-          streamingDeparturesEnabled: row.streamingDeparturesEnabled,
-          departureAlertLeadDays: row.departureAlertLeadDays,
-        });
-      }
+    const rows = await db
+      .select({
+        id: users.id,
+        streamingDeparturesEnabled: users.streamingDeparturesEnabled,
+        departureAlertLeadDays: users.departureAlertLeadDays,
+      })
+      .from(users)
+      .where(inArray(users.id, sqliteIds(userIds)))
+      .all();
+    for (const row of rows) {
+      map.set(row.id, {
+        streamingDeparturesEnabled: row.streamingDeparturesEnabled,
+        departureAlertLeadDays: row.departureAlertLeadDays,
+      });
     }
     return map;
   });
@@ -392,20 +382,21 @@ export async function getUserCount(): Promise<number> {
 export async function updateUserPassword(userId: string, passwordHash: string) {
   return traceDbQuery("updateUserPassword", async () => {
     const db = getDb();
-    // Update legacy column
-    await db
-      .update(users)
-      .set({ passwordHash })
-      .where(eq(users.id, userId))
-      .run();
-    // Update better-auth account
-    await db
-      .update(account)
-      .set({ password: passwordHash })
-      .where(
-        and(eq(account.userId, userId), eq(account.providerId, "credential")),
-      )
-      .run();
+    db.transaction((tx) => {
+      // Update legacy column
+      tx.update(users).set({ passwordHash }).where(eq(users.id, userId)).run();
+      // Update better-auth account
+      tx.update(account)
+        .set({ password: passwordHash })
+        .where(
+          and(
+            eq(account.userId, userId),
+            eq(account.providerId, "credential"),
+            eq(account.accountId, userId),
+          ),
+        )
+        .run();
+    });
   });
 }
 
@@ -476,7 +467,7 @@ export async function getSessionWithUser(token: string) {
       .where(
         and(
           eq(sessions.token, token),
-          sql`${sessions.expiresAt} > datetime('now')`,
+          sql`julianday(${sessions.expiresAt}) > julianday('now')`,
         ),
       )
       .get();
@@ -503,14 +494,11 @@ export async function deleteSession(token: string) {
 export async function deleteExpiredSessions() {
   return traceDbQuery("deleteExpiredSessions", async () => {
     const db = getDb();
-    const result = await db
-      .delete(sessions)
-      .where(sql`${sessions.expiresAt} <= datetime('now')`)
+    // Both ISO and SQLite datetime strings occur in existing databases.
+    db.delete(sessions)
+      .where(sql`julianday(${sessions.expiresAt}) <= julianday('now')`)
       .run();
-    const changes =
-      typeof result === "object" && result !== null && "changes" in result
-        ? (result as any).changes
-        : 0;
+    const changes = sqliteChanges(db);
     if (changes > 0) {
       logger
         .child({ module: "db" })
@@ -643,22 +631,13 @@ export async function banUser(
     const db = getDb();
     // Revoke sessions in the same transaction as the ban flag. better-auth
     // only refuses new sessions for a banned user.
-    // bun:sqlite commits when the callback returns a promise, so that path
-    // stays synchronous. D1 awaits a returned promise before commit.
-    const result = db.transaction((tx) => {
-      const updated = tx
-        .update(users)
+    db.transaction((tx) => {
+      tx.update(users)
         .set({ banned: true, banReason: reason, banExpires: expiresAt })
         .where(eq(users.id, userId))
         .run();
-      if (updated instanceof Promise) {
-        return updated.then(() =>
-          tx.delete(sessions).where(eq(sessions.userId, userId)).run(),
-        );
-      }
       tx.delete(sessions).where(eq(sessions.userId, userId)).run();
     });
-    await result;
   });
 }
 

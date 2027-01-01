@@ -27,7 +27,7 @@ import {
 } from "../db/repository/achievements";
 import { ACHIEVEMENTS } from "../achievements/definitions";
 
-// Re-export portable scheduling functions for backward compatibility (tests import from here)
+// Re-export scheduling functions for callers that manage notification jobs.
 export {
   convertToLocalTime,
   computeNotificationCron,

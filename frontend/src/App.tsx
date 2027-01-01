@@ -20,7 +20,6 @@ import ScrollToTop from "./components/ScrollToTop";
 import OfflineIndicator from "./components/OfflineIndicator";
 import InstallPrompt from "./components/InstallPrompt";
 import NotificationPrompt from "./components/NotificationPrompt";
-import KeyboardShortcutsModal from "./components/KeyboardShortcutsModal";
 import AchievementToast from "./components/profile/AchievementToast";
 import { ExternalLink, Search, Settings } from "lucide-react";
 import { navLinkClass } from "./nav-utils";
@@ -30,6 +29,9 @@ import { useTheme } from "./hooks/useTheme";
 import { useAppearance } from "./hooks/useAppearance";
 import { lazyWithRetry } from "./lib/lazyWithRetry";
 
+const KeyboardShortcutsModal = lazyWithRetry(
+  () => import("./components/KeyboardShortcutsModal"),
+);
 const HomeRoute = lazyWithRetry(() => import("./routes/HomeRoute"));
 const BrowsePage = lazyWithRetry(() => import("./pages/BrowsePage"));
 const TrackedPage = lazyWithRetry(() => import("./pages/TrackedPage"));
@@ -611,10 +613,14 @@ export default function App() {
         mobileOffset={{ bottom: "var(--bottom-nav-clearance)" }}
         richColors
       />
-      <KeyboardShortcutsModal
-        open={shortcutsOpen}
-        onClose={() => setShortcutsOpen(false)}
-      />
+      {shortcutsOpen && (
+        <Suspense fallback={null}>
+          <KeyboardShortcutsModal
+            open
+            onClose={() => setShortcutsOpen(false)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

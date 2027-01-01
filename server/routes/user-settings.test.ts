@@ -8,6 +8,7 @@ import {
   spyOn,
 } from "bun:test";
 import { Hono } from "hono";
+import { CONFIG } from "../config";
 import { setupTestDb, teardownTestDb } from "../test-utils/setup";
 import { createUser, upsertTitles, setHomepageLayout } from "../db/repository";
 import * as repository from "../db/repository";
@@ -55,7 +56,7 @@ describe("GET /user/settings/homepage-layout", () => {
   it("returns 500 with a structured error and captures via Sentry when DB query throws", async () => {
     const app = makeAuthedApp();
     const dbSpy = spyOn(repository, "getHomepageLayout").mockRejectedValueOnce(
-      new Error("D1 connection lost"),
+      new Error("SQLite connection lost"),
     );
     const captureSpy = spyOn(Sentry, "captureException");
 
@@ -452,13 +453,17 @@ describe("GET /user/settings/subscriptions", () => {
 
 describe("PUT /user/settings/subscriptions", () => {
   let tmdbSpies: ReturnType<typeof spyOn>[] = [];
+  let originalKey: string;
 
   afterEach(() => {
+    CONFIG.TMDB_API_KEY = originalKey;
     for (const spy of tmdbSpies) spy.mockRestore();
     tmdbSpies = [];
   });
 
   beforeEach(async () => {
+    originalKey = CONFIG.TMDB_API_KEY;
+    CONFIG.TMDB_API_KEY = "test-key";
     tmdbSpies = [
       spyOn(tmdbClient, "getMovieWatchProviders").mockResolvedValue([
         { id: 8, name: "Netflix (TMDB)", iconUrl: "nf.jpg" },
@@ -482,7 +487,8 @@ describe("PUT /user/settings/subscriptions", () => {
     ]);
   });
 
-  it("saves and returns subscribed provider IDs", async () => {
+  it("subscribes to a local provider without a key or network request", async () => {
+    CONFIG.TMDB_API_KEY = "";
     const app = makeAuthedApp();
     const res = await app.request("/user/settings/subscriptions", {
       method: "PUT",
@@ -492,6 +498,7 @@ describe("PUT /user/settings/subscriptions", () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.providerIds).toEqual([8]);
+    for (const spy of tmdbSpies) expect(spy).not.toHaveBeenCalled();
   });
 
   it("subscribes to a region provider not yet in the providers table", async () => {

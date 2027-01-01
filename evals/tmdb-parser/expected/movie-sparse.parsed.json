@@ -1,0 +1,25 @@
+{
+  "id": "movie-99999",
+  "objectType": "MOVIE",
+  "title": "Sparse Movie",
+  "originalTitle": "Sparse Movie",
+  "releaseYear": null,
+  "releaseDate": null,
+  "runtimeMinutes": null,
+  "shortDescription": null,
+  "genres": [],
+  "originalLanguage": "fr",
+  "imdbId": null,
+  "tmdbId": "99999",
+  "posterUrl": null,
+  "backdropUrl": null,
+  "ageCertification": null,
+  "tmdbUrl": "https://www.themoviedb.org/movie/99999",
+  "offers": [],
+  "offersFetched": false,
+  "scores": {
+    "imdbScore": null,
+    "imdbVotes": null,
+    "tmdbScore": null
+  }
+}

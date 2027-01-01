@@ -87,6 +87,12 @@ function dedupeById<T extends { id: string | number }>(items: T[]): T[] {
 export async function buildTrendingSnapshot(
   timeWindow: TrendingTimeWindow,
 ): Promise<TrendingSnapshot> {
+  if (!CONFIG.TMDB_API_KEY?.trim()) {
+    const cached = await getCache().get<TrendingSnapshot>(
+      trendingCacheKey(timeWindow),
+    );
+    return cached ?? emptySnapshot();
+  }
   const [movieRes, tvRes, peopleRes] = await Promise.all([
     fetchTrendingMovies(timeWindow),
     fetchTrendingTv(timeWindow),
@@ -111,6 +117,15 @@ export async function buildTrendingSnapshot(
   };
 }
 
+function emptySnapshot() {
+  return {
+    movies: [],
+    shows: [],
+    people: [],
+    refreshedAt: new Date().toISOString(),
+  };
+}
+
 const app = new Hono<AppEnv>();
 
 app.get("/", zValidator("query", trendingQuerySchema), async (c) => {
@@ -127,6 +142,10 @@ app.get("/", zValidator("query", trendingQuerySchema), async (c) => {
     trendingCacheTotal.inc({ result: "hit" });
   } else {
     trendingCacheTotal.inc({ result: "miss" });
+    if (!CONFIG.TMDB_API_KEY?.trim()) {
+      c.header("Cache-Control", "no-store");
+      return ok(c, emptySnapshot());
+    }
     try {
       snapshot = await buildTrendingSnapshot(timeWindow);
       await getCache().set(cacheKey, snapshot, CONFIG.CACHE_TTL_TRENDING);
@@ -138,12 +157,7 @@ app.get("/", zValidator("query", trendingQuerySchema), async (c) => {
         timeWindow,
       });
       syncFailureTotal.inc({ source: "tmdb" });
-      snapshot = {
-        movies: [],
-        shows: [],
-        people: [],
-        refreshedAt: new Date().toISOString(),
-      };
+      snapshot = emptySnapshot();
       failedSoft = true;
     }
   }

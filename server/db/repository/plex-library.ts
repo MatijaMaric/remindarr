@@ -1,15 +1,13 @@
-import { eq, and, inArray, sql } from "drizzle-orm";
+import { eq, and, inArray, notInArray, sql } from "drizzle-orm";
 import { getDb } from "../schema";
 import { plexLibraryItems, integrations } from "../schema";
+import { sqliteChanges, sqliteIds, sqliteBatches } from "./sqlite";
 import { traceDbQuery } from "../../tracing";
 import { buildPlexDeepLink } from "../../plex/deep-link";
 import type { PlexConfig } from "./integrations";
 
 // Reserved provider ID for Plex (out-of-range for TMDB provider IDs)
 export const PLEX_PROVIDER_ID = 9999;
-
-// D1 caps bound parameters at 100 per statement; userId takes 1 slot.
-const PLEX_TITLEIDS_CHUNK_SIZE = 99;
 
 export type PlexLibraryItem = {
   integrationId: string;
@@ -24,31 +22,30 @@ export async function upsertPlexLibraryItems(items: PlexLibraryItem[]) {
   return traceDbQuery("upsertPlexLibraryItems", async () => {
     if (items.length === 0) return;
     const db = getDb();
-    for (const item of items) {
-      await db
-        .insert(plexLibraryItems)
-        .values({
-          integrationId: item.integrationId,
-          userId: item.userId,
-          titleId: item.titleId,
-          ratingKey: item.ratingKey,
-          mediaType: item.mediaType,
-          plexSlug: item.plexSlug ?? null,
-          syncedAt: sql`datetime('now')`,
-        })
-        .onConflictDoUpdate({
-          target: [plexLibraryItems.userId, plexLibraryItems.titleId],
-          set: {
-            integrationId: sql`excluded.integration_id`,
-            ratingKey: sql`excluded.rating_key`,
-            mediaType: sql`excluded.media_type`,
-            // Preserve existing slug if the new value is null (lookup may have failed)
-            plexSlug: sql`COALESCE(excluded.plex_slug, plex_library_items.plex_slug)`,
-            syncedAt: sql`datetime('now')`,
-          },
-        })
-        .run();
-    }
+    db.transaction((tx) => {
+      for (const chunk of sqliteBatches(items)) {
+        tx.insert(plexLibraryItems)
+          .values(
+            chunk.map((item) => ({
+              ...item,
+              plexSlug: item.plexSlug ?? null,
+              syncedAt: sql`datetime('now')`,
+            })),
+          )
+          .onConflictDoUpdate({
+            target: [plexLibraryItems.userId, plexLibraryItems.titleId],
+            set: {
+              integrationId: sql`excluded.integration_id`,
+              ratingKey: sql`excluded.rating_key`,
+              mediaType: sql`excluded.media_type`,
+              // Preserve existing slug if the new value is null (lookup may have failed)
+              plexSlug: sql`COALESCE(excluded.plex_slug, plex_library_items.plex_slug)`,
+              syncedAt: sql`datetime('now')`,
+            },
+          })
+          .run();
+      }
+    });
   });
 }
 
@@ -59,33 +56,15 @@ export async function deleteStaleLibraryItems(
   return traceDbQuery("deleteStaleLibraryItems", async () => {
     const db = getDb();
 
-    // Fetch all rows for this integration (single param — D1-safe)
-    const existing = await db
-      .select({ id: plexLibraryItems.id, titleId: plexLibraryItems.titleId })
-      .from(plexLibraryItems)
-      .where(eq(plexLibraryItems.integrationId, integrationId))
-      .all();
-
-    if (existing.length === 0) return 0;
-
-    // Compute stale set in app code (handles empty currentTitleIds naturally)
-    const currentSet = new Set(currentTitleIds);
-    const staleIds = existing
-      .filter((r) => !currentSet.has(r.titleId))
-      .map((r) => r.id);
-
-    if (staleIds.length === 0) return 0;
-
-    // Delete by PK in chunks to stay under D1's 100-param limit
-    for (let i = 0; i < staleIds.length; i += PLEX_TITLEIDS_CHUNK_SIZE) {
-      const chunk = staleIds.slice(i, i + PLEX_TITLEIDS_CHUNK_SIZE);
-      await db
-        .delete(plexLibraryItems)
-        .where(inArray(plexLibraryItems.id, chunk))
-        .run();
-    }
-
-    return staleIds.length;
+    db.delete(plexLibraryItems)
+      .where(
+        and(
+          eq(plexLibraryItems.integrationId, integrationId),
+          notInArray(plexLibraryItems.titleId, sqliteIds(currentTitleIds)),
+        ),
+      )
+      .run();
+    return sqliteChanges(db);
   });
 }
 
@@ -122,39 +101,26 @@ export async function getPlexOffersForUser(
     if (titleIds.length === 0) return new Map();
 
     const db = getDb();
-    const allRows: Array<{
-      titleId: string;
-      ratingKey: string;
-      mediaType: string;
-      plexSlug: string | null;
-      config: string;
-    }> = [];
-    for (let i = 0; i < titleIds.length; i += PLEX_TITLEIDS_CHUNK_SIZE) {
-      const chunk = titleIds.slice(i, i + PLEX_TITLEIDS_CHUNK_SIZE);
-      const rows = await db
-        .select({
-          titleId: plexLibraryItems.titleId,
-          ratingKey: plexLibraryItems.ratingKey,
-          mediaType: plexLibraryItems.mediaType,
-          plexSlug: plexLibraryItems.plexSlug,
-          config: integrations.config,
-        })
-        .from(plexLibraryItems)
-        .innerJoin(
-          integrations,
-          eq(plexLibraryItems.integrationId, integrations.id),
-        )
-        .where(
-          and(
-            eq(plexLibraryItems.userId, userId),
-            inArray(plexLibraryItems.titleId, chunk),
-          ),
-        )
-        .all();
-      allRows.push(...rows);
-    }
-    const rows = allRows;
-
+    const rows = await db
+      .select({
+        titleId: plexLibraryItems.titleId,
+        ratingKey: plexLibraryItems.ratingKey,
+        mediaType: plexLibraryItems.mediaType,
+        plexSlug: plexLibraryItems.plexSlug,
+        config: integrations.config,
+      })
+      .from(plexLibraryItems)
+      .innerJoin(
+        integrations,
+        eq(plexLibraryItems.integrationId, integrations.id),
+      )
+      .where(
+        and(
+          eq(plexLibraryItems.userId, userId),
+          inArray(plexLibraryItems.titleId, sqliteIds(titleIds)),
+        ),
+      )
+      .all();
     const result = new Map<string, SyntheticOffer[]>();
     for (const row of rows) {
       let serverId: string;

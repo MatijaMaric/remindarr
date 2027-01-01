@@ -1,3 +1,6 @@
+import { CONFIG } from "../config";
+import { withConfigGuard } from "../test-utils/config";
+import { SQLITE_BATCH_ROWS } from "../db/repository/sqlite";
 import { describe, it, expect, beforeEach, afterEach, spyOn } from "bun:test";
 import { eq } from "drizzle-orm";
 import { setupTestDb, teardownTestDb } from "../test-utils/setup";
@@ -31,7 +34,11 @@ function countAchievementInserts(): {
   };
 }
 
-beforeEach(() => setupTestDb());
+withConfigGuard();
+beforeEach(() => {
+  CONFIG.ENABLE_BACKGROUND_JOBS = true;
+  setupTestDb();
+});
 afterEach(() => teardownTestDb());
 
 describe("syncAchievementRegistry", () => {
@@ -106,6 +113,18 @@ describe("syncAchievementRegistry", () => {
     expect(all.length).toBe(ACHIEVEMENTS.length + 1);
   });
 
+  it("syncs definitions without queuing a backfill when jobs are disabled", async () => {
+    CONFIG.ENABLE_BACKGROUND_JOBS = false;
+    const spy = spyOn(backend, "enqueueOnce").mockResolvedValue(undefined);
+    try {
+      await syncAchievementRegistry();
+      expect(await listAchievementDefs()).toHaveLength(ACHIEVEMENTS.length);
+      expect(spy).not.toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("enqueues backfill-achievements job when not yet done", async () => {
     const spy = spyOn(backend, "enqueueOnce").mockResolvedValue(undefined);
     await syncAchievementRegistry();
@@ -127,11 +146,8 @@ describe("syncAchievementRegistry", () => {
     try {
       await syncAchievementRegistry();
       const first = counter.count();
-      // One multi-row write (chunked only to stay under D1's 100-param cap),
-      // never one INSERT per definition.
-      expect(first).toBeGreaterThan(0);
-      expect(first).toBeLessThan(ACHIEVEMENTS.length);
-      expect(counter.maxParams()).toBeLessThanOrEqual(100);
+      expect(first).toBe(Math.ceil(ACHIEVEMENTS.length / SQLITE_BATCH_ROWS));
+      expect(counter.maxParams()).toBeLessThanOrEqual(13 * SQLITE_BATCH_ROWS);
 
       await syncAchievementRegistry();
       expect(counter.count()).toBe(first);

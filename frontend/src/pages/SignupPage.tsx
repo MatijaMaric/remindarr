@@ -1,13 +1,12 @@
-import { useState, useEffect } from "react";
-import { useNavigate, useLocation, Link } from "react-router";
+import { useState } from "react";
+import { Navigate, useLocation, Link } from "react-router";
 import { useTranslation } from "react-i18next";
 import { Eye, EyeOff } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
 import { returnTo } from "../lib/returnTo";
 
 export default function SignupPage() {
-  const { user, signup } = useAuth();
-  const navigate = useNavigate();
+  const { user, signup, providers } = useAuth();
   const location = useLocation();
   const destination = returnTo(location.state);
   const { t } = useTranslation();
@@ -20,12 +19,10 @@ export default function SignupPage() {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
 
-  // The only redirect after sign-in: login/signup/refresh set `user`, and this
-  // effect sends the user on. A second navigate would re-run the destination's
-  // effects (e.g. redeem an invite code twice).
-  useEffect(() => {
-    if (user) navigate(destination, { replace: true });
-  }, [user, navigate, destination]);
+  if (user) return <Navigate to={destination} replace />;
+  if (!providers) return <p role="status">{t("common.loading")}</p>;
+  if (!providers.local)
+    return <Navigate to="/login" state={location.state} replace />;
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();

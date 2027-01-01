@@ -1,5 +1,13 @@
-import { describe, it, expect, beforeEach, afterAll } from "bun:test";
+import {
+  describe,
+  it,
+  expect,
+  beforeEach,
+  afterEach,
+  afterAll,
+} from "bun:test";
 import { Hono } from "hono";
+import { CONFIG } from "../config";
 import { setupTestDb, teardownTestDb } from "../test-utils/setup";
 import {
   createUser,
@@ -7,12 +15,7 @@ import {
   getSessionWithUser,
 } from "../db/repository";
 import { requireAuth, requireAdmin } from "../middleware/auth";
-import {
-  registerCron,
-  enqueueJob,
-  claimNextJob,
-  completeJob,
-} from "../jobs/queue";
+import { registerCron, enqueueJob, getRecentJobs } from "../jobs/queue";
 import jobsApp from "./jobs";
 import type { AppEnv } from "../types";
 
@@ -42,9 +45,11 @@ function createMockAuth() {
 
 let app: Hono<AppEnv>;
 let adminCookie: string;
+const originalEnabled = CONFIG.ENABLE_BACKGROUND_JOBS;
 
 beforeEach(async () => {
   setupTestDb();
+  CONFIG.ENABLE_BACKGROUND_JOBS = true;
   app = new Hono<AppEnv>();
   app.use("*", async (c, next) => {
     c.set("auth", createMockAuth() as any);
@@ -67,6 +72,10 @@ beforeEach(async () => {
   adminCookie = `better-auth.session_token=${token}`;
 });
 
+afterEach(() => {
+  CONFIG.ENABLE_BACKGROUND_JOBS = originalEnabled;
+});
+
 afterAll(() => {
   teardownTestDb();
 });
@@ -82,6 +91,7 @@ describe("GET /jobs", () => {
     expect(res.status).toBe(200);
 
     const body = await res.json();
+    expect(body.backgroundJobsEnabled).toBe(true);
     expect(body.stats).toBeDefined();
     expect(body.crons).toBeArray();
     expect(body.crons).toHaveLength(1);
@@ -111,6 +121,7 @@ describe("GET /jobs", () => {
 
 describe("POST /jobs/:name", () => {
   it("manually triggers a job", async () => {
+    registerCron("sync-titles", "0 3 * * *");
     const res = await app.request("/jobs/sync-titles", {
       method: "POST",
       headers: { Cookie: adminCookie },
@@ -119,6 +130,38 @@ describe("POST /jobs/:name", () => {
 
     const body = await res.json();
     expect(body.jobId).toBeGreaterThan(0);
+    expect(body.success).toBe(true);
+    const again = await app.request("/jobs/sync-titles", {
+      method: "POST",
+      headers: { Cookie: adminCookie },
+    });
+    expect((await again.json()).jobId).toBe(body.jobId);
+    expect(getRecentJobs()).toHaveLength(1);
+  });
+
+  it("rejects unregistered jobs without storing unprocessable work", async () => {
+    const res = await app.request("/jobs/unknown", {
+      method: "POST",
+      headers: { Cookie: adminCookie },
+    });
+    expect(res.status).toBe(400);
+    expect(getRecentJobs()).toHaveLength(0);
+  });
+
+  it("reports disabled scheduling and rejects manual triggers when jobs are paused", async () => {
+    CONFIG.ENABLE_BACKGROUND_JOBS = false;
+    registerCron("sync-titles", "0 3 * * *");
+    const headers = { Cookie: adminCookie };
+    const res = await app.request("/jobs", { headers });
+    expect(await res.json()).toMatchObject({
+      backgroundJobsEnabled: false,
+      backupEnabled: false,
+    });
+    expect(
+      (await app.request("/jobs/sync-titles", { method: "POST", headers }))
+        .status,
+    ).toBe(503);
+    expect(getRecentJobs()).toHaveLength(0);
   });
 
   it("returns 401 without auth", async () => {

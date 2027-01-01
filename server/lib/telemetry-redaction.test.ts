@@ -1,9 +1,9 @@
 import { expect, spyOn, test } from "bun:test";
-import { drizzle } from "drizzle-orm/d1";
-import { DrizzleQueryError } from "drizzle-orm";
+import { Database } from "bun:sqlite";
+import { drizzle } from "drizzle-orm/bun-sqlite";
+import { DrizzleQueryError, eq } from "drizzle-orm";
 import { redactTelemetry } from "./telemetry-redaction";
-import * as schema from "../db/schema";
-import { getUserByWatchlistShareToken } from "../db/repository/users";
+import { users } from "../db/schema";
 import { Logger } from "../logger";
 
 test("redacts Sentry request URLs, transaction/span URLs, headers and breadcrumb URLs", () => {
@@ -53,28 +53,26 @@ test("redacts the Apprise configuration key from outbound span URLs", () => {
   });
 });
 
-test("real Drizzle failures cannot export a bound share token through logs or Sentry", async () => {
+test("Drizzle failures cannot export a bound share token through logs or Sentry", () => {
   const token = "ab0123456789cd0123456789ef01234567";
-  const db = drizzle(
-    {
-      prepare: () => ({
-        bind: () => ({
-          raw: async () => {
-            throw new Error("synthetic D1 unavailable");
-          },
-        }),
-      }),
-    } as unknown as D1Database,
-    { schema },
-  );
-  let failure: unknown;
+  const sqlite = new Database(":memory:");
+  const query = drizzle(sqlite)
+    .select({ id: users.id })
+    .from(users)
+    .where(eq(users.watchlistShareToken, token));
+  const { sql, params } = query.toSQL();
+  // SQLite emits a driver error for the intentionally missing table. Include
+  // Drizzle's parameter-rich wrapper to cover both layers of the exception.
+  let cause: unknown;
   try {
-    await schema.runWithDb(db, () => getUserByWatchlistShareToken(token));
+    query.get();
   } catch (error) {
-    failure = error;
+    cause = error;
+  } finally {
+    sqlite.close();
   }
-  expect(failure).toBeInstanceOf(DrizzleQueryError);
-  const error = failure as DrizzleQueryError;
+  expect(cause).toBeInstanceOf(Error);
+  const error = new DrizzleQueryError(sql, params, cause as Error);
   expect(error.message).toContain(token);
   const stderr = spyOn(console, "error").mockImplementation(() => {});
   try {
@@ -104,7 +102,7 @@ test("real Drizzle failures cannot export a bound share token through logs or Se
       extra: { stack: error.stack, params: error.params },
     });
     expect(JSON.stringify(event)).not.toContain(token);
-    expect(event.exception.values[1].value).toBe("synthetic D1 unavailable");
+    expect(event.exception.values[1].value).toContain("no such table");
     expect(event.extra.stack).toContain("at ");
     expect(event.exception.values[0].value).toContain("watchlist_share_token");
   } finally {

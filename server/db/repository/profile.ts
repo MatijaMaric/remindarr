@@ -1,4 +1,4 @@
-import { eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { getDb } from "../schema";
 import {
   users,
@@ -24,16 +24,36 @@ import {
   type MutualFollower,
 } from "./follows";
 import { getFollowedPeople } from "./person-follows";
-import {
-  getStatsOverview,
-  getUserGenreBreakdown,
-  getMonthlyActivity,
-  type GenreCount,
-  type MonthlyActivity,
-  type StatsOverview,
-} from "./stats";
+import { getProfileStats } from "./stats";
+import { sqliteIds } from "./sqlite";
 
 export type ProfileVisibility = "public" | "friends_only" | "private";
+
+// Hidden profiles still expose the two watch counts. Query only those fields.
+function privateProfileStats(userId: string) {
+  const [counts] = getDb().all<{
+    watched_movies: number;
+    watched_episodes: number;
+  }>(sql`
+    SELECT
+      (SELECT count(*) FROM ${watchedTitles} WHERE ${watchedTitles.userId} = ${userId}) AS watched_movies,
+      (SELECT count(*) FROM ${watchedEpisodes} WHERE ${watchedEpisodes.userId} = ${userId}) AS watched_episodes
+  `);
+  return {
+    overview: {
+      watched_movies: counts?.watched_movies ?? 0,
+      watched_episodes: counts?.watched_episodes ?? 0,
+      tracked_movies: 0,
+      tracked_shows: 0,
+      watch_time_minutes: 0,
+      watch_time_minutes_movies: 0,
+      watch_time_minutes_shows: 0,
+      watch_time_unknown_episodes: 0,
+    },
+    genres: [],
+    monthly: [],
+  };
+}
 
 export async function getUserPublicProfile(
   username: string,
@@ -78,29 +98,15 @@ export async function getUserPublicProfile(
 
     const [
       trackedCount,
-      watchedMoviesRow,
-      watchedEpisodesRow,
       allTitles,
       backdrops,
       followerCount,
       followingCount,
       viewerIsFollowing,
-      statsOverview,
-      genres,
-      monthly,
+      { overview: statsOverview, genres, monthly },
       friends,
     ] = await Promise.all([
       showWatchlist ? getPublicTrackedCount(user.id) : Promise.resolve(0),
-      db
-        .select({ count: sql<number>`COUNT(*)` })
-        .from(watchedTitles)
-        .where(eq(watchedTitles.userId, user.id))
-        .get(),
-      db
-        .select({ count: sql<number>`COUNT(*)` })
-        .from(watchedEpisodes)
-        .where(eq(watchedEpisodes.userId, user.id))
-        .get(),
       isOwnProfile
         ? getTrackedTitles(user.id).then((t) =>
             t.map((r) => ({ ...r, is_public: r.public })),
@@ -118,24 +124,7 @@ export async function getUserPublicProfile(
       viewerId && !isOwnProfile
         ? isFollowing(viewerId, user.id)
         : Promise.resolve(false),
-      showWatchlist
-        ? getStatsOverview(user.id)
-        : Promise.resolve<StatsOverview>({
-            tracked_movies: 0,
-            tracked_shows: 0,
-            watched_movies: 0,
-            watched_episodes: 0,
-            watch_time_minutes: 0,
-            watch_time_minutes_movies: 0,
-            watch_time_minutes_shows: 0,
-            watch_time_unknown_episodes: 0,
-          }),
-      showWatchlist
-        ? getUserGenreBreakdown(user.id, 6)
-        : Promise.resolve([] as GenreCount[]),
-      showWatchlist
-        ? getMonthlyActivity(user.id, 12)
-        : Promise.resolve([] as MonthlyActivity[]),
+      showWatchlist ? getProfileStats(user.id) : privateProfileStats(user.id),
       showWatchlist
         ? getMutualFollowers(user.id, 4)
         : Promise.resolve([] as MutualFollower[]),
@@ -150,7 +139,7 @@ export async function getUserPublicProfile(
 
     // Compute show progress metrics
     let showsCompleted = 0;
-    let showsTotal = shows.length;
+    const showsTotal = shows.length;
     let totalWatchedEpisodes = 0;
     let totalReleasedEpisodes = 0;
     for (const show of shows) {
@@ -176,10 +165,10 @@ export async function getUserPublicProfile(
         })
         .from(watchedTitles)
         .where(
-          sql`${watchedTitles.titleId} IN (${sql.join(
-            movieIds.map((id) => sql`${id}`),
-            sql`, `,
-          )}) AND ${watchedTitles.userId} = ${user.id}`,
+          and(
+            eq(watchedTitles.userId, user.id),
+            inArray(watchedTitles.titleId, sqliteIds(movieIds)),
+          ),
         )
         .limit(movieIds.length)
         .all();
@@ -210,8 +199,8 @@ export async function getUserPublicProfile(
         tracked_count: trackedCount,
         tracked_movies: statsOverview.tracked_movies,
         tracked_shows: statsOverview.tracked_shows,
-        watched_movies: watchedMoviesRow?.count ?? 0,
-        watched_episodes: watchedEpisodesRow?.count ?? 0,
+        watched_movies: statsOverview.watched_movies,
+        watched_episodes: statsOverview.watched_episodes,
         watch_time_minutes: statsOverview.watch_time_minutes,
         watch_time_minutes_movies: statsOverview.watch_time_minutes_movies,
         watch_time_minutes_shows: statsOverview.watch_time_minutes_shows,
@@ -293,39 +282,30 @@ export async function setActivitySettings(
   data: { enabled?: boolean; kindVisibility?: ActivityKindVisibilityMap },
 ): Promise<void> {
   return traceDbQuery("setActivitySettings", async () => {
-    const db = getDb();
-    const ops: Promise<unknown>[] = [];
-
-    if (data.enabled !== undefined) {
-      ops.push(
-        db
-          .update(users)
+    getDb().transaction((tx) => {
+      if (data.enabled !== undefined) {
+        tx.update(users)
           .set({ activityStreamEnabled: data.enabled ? 1 : 0 })
           .where(eq(users.id, userId))
-          .run(),
-      );
-    }
-
-    if (data.kindVisibility) {
-      for (const [kind, visibility] of Object.entries(data.kindVisibility)) {
-        if (visibility === undefined) continue;
-        ops.push(
-          db
-            .insert(activityKindVisibility)
-            .values({ userId, kind, visibility })
-            .onConflictDoUpdate({
-              target: [
-                activityKindVisibility.userId,
-                activityKindVisibility.kind,
-              ],
-              set: { visibility },
-            })
-            .run(),
-        );
+          .run();
       }
-    }
 
-    await Promise.all(ops);
+      for (const [kind, visibility] of Object.entries(
+        data.kindVisibility ?? {},
+      )) {
+        if (visibility === undefined) continue;
+        tx.insert(activityKindVisibility)
+          .values({ userId, kind, visibility })
+          .onConflictDoUpdate({
+            target: [
+              activityKindVisibility.userId,
+              activityKindVisibility.kind,
+            ],
+            set: { visibility },
+          })
+          .run();
+      }
+    });
   });
 }
 

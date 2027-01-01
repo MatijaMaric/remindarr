@@ -1,5 +1,7 @@
 # Review #1218 implementation and evidence
 
+> **Historical record.** This document describes the original release. See the [current runtime decision](../docs/adr/0001-local-runtime.md) for deployment and verification.
+
 Review date: 2026-10-03. Initial baseline: `089e845`; integrated master `6ce29d3`.
 Tests use isolated synthetic accounts,
 databases, an RSA-signing test IdP and loopback HTTP receivers. No production

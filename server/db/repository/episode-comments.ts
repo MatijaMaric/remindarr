@@ -295,8 +295,9 @@ export async function deleteOwnEpisodeComment(
           eq(episodeComments.userId, viewerId),
         ),
       )
-      .run();
-    return Number((result as { changes?: number }).changes ?? 0) > 0;
+      .returning({ id: episodeComments.id })
+      .get();
+    return result !== undefined;
   });
 }
 

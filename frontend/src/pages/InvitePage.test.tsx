@@ -1,4 +1,4 @@
-import { describe, it, expect, afterEach, beforeEach } from "bun:test";
+import { describe, it, expect, afterEach, beforeEach, mock } from "bun:test";
 import {
   render,
   screen,
@@ -13,6 +13,13 @@ import { apiMock, resetApiMock } from "../test-utils/apiMock";
 
 // Initialize i18n before anything else
 import "../i18n";
+
+let local = true;
+mock.module("../context/AuthContext", () => ({
+  useAuth: () => ({
+    providers: { local, oidc: { name: "Pocket ID", providerId: "pocketid" } },
+  }),
+}));
 
 const { default: InvitePage } = await import("./InvitePage");
 
@@ -74,11 +81,26 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  local = true;
   cleanup();
   resetApiMock();
 });
 
 describe("InvitePage", () => {
+  it("explains the Pocket ID requirement while preserving invitation redemption", async () => {
+    local = false;
+    render(<InvitePage />, { wrapper: WrapperWithCode });
+    expect(
+      screen.getByText(
+        "Friends need access to Pocket ID to accept an invitation.",
+      ),
+    ).toBeDefined();
+    await screen.findByText(/You and @Alice are now following each other!/);
+    expect(apiMock.redeemInvitation).toHaveBeenCalledWith("TESTCODE");
+    expect(apiMock.redeemInvitation).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('a[href="/signup"]')).toBeNull();
+  });
+
   it("renders invitation list", async () => {
     const invitations = [
       makeInvitation({ id: "inv-1", code: "CODE1" }),
@@ -261,6 +283,7 @@ describe("InvitePage", () => {
         screen.getByText(/You and @Alice are now following each other!/),
       ).toBeDefined();
     });
+    expect(apiMock.redeemInvitation).toHaveBeenCalledTimes(1);
   });
 
   it("shows empty state when no invitations", async () => {
@@ -293,5 +316,6 @@ describe("InvitePage", () => {
     await waitFor(() => {
       expect(screen.getByText("Invitation expired")).toBeDefined();
     });
+    expect(apiMock.redeemInvitation).toHaveBeenCalledTimes(1);
   });
 });

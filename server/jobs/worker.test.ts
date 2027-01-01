@@ -1,12 +1,4 @@
-import {
-  describe,
-  it,
-  expect,
-  beforeEach,
-  afterAll,
-  mock,
-  spyOn,
-} from "bun:test";
+import { describe, it, expect, beforeEach, afterAll, spyOn } from "bun:test";
 import Sentry from "../sentry";
 import { CONFIG } from "../config";
 import { setupTestDb, teardownTestDb } from "../test-utils/setup";
@@ -36,8 +28,10 @@ beforeEach(() => {
   captureExceptionSpy.mockClear();
 });
 
-afterAll(() => {
-  stopWorker();
+afterAll(async () => {
+  await stopWorker();
+  withMonitorSpy.mockRestore();
+  captureExceptionSpy.mockRestore();
   teardownTestDb();
 });
 
@@ -105,8 +99,9 @@ describe("worker handler timeout", () => {
   it("fails a job whose handler never resolves within JOB_HANDLER_TIMEOUT_MS", async () => {
     const original = CONFIG.JOB_HANDLER_TIMEOUT_MS;
     CONFIG.JOB_HANDLER_TIMEOUT_MS = 50;
+    const gate = Promise.withResolvers<void>();
     try {
-      registerHandler("hung-job", () => new Promise(() => {})); // never resolves
+      registerHandler("hung-job", () => gate.promise);
       enqueueJob("hung-job", undefined, { maxAttempts: 1 });
       await processJobs();
 
@@ -116,7 +111,17 @@ describe("worker handler timeout", () => {
 
       const stats = getJobStats();
       expect(stats["hung-job"].failed).toBe(1);
+      let drained = false;
+      const stopping = stopWorker().then(() => {
+        drained = true;
+      });
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(drained).toBe(false);
+      gate.resolve();
+      await stopping;
+      expect(drained).toBe(true);
     } finally {
+      gate.resolve();
       CONFIG.JOB_HANDLER_TIMEOUT_MS = original;
     }
   });
@@ -295,7 +300,7 @@ describe("worker drain and in-flight guards (#1442)", () => {
     expect(getJobStats()["sync-throw-job"].failed).toBe(2);
   });
 
-  it("stops claiming after stopWorker() during an active drain", async () => {
+  it("stops claiming immediately and waits for the current job to commit before shutdown", async () => {
     const gate = deferred();
     const started = deferred();
     let calls = 0;
@@ -309,65 +314,16 @@ describe("worker drain and in-flight guards (#1442)", () => {
 
     const tick = processJobs();
     await started.promise;
-    stopWorker();
-    gate.resolve();
-    await tick;
-
-    expect(calls).toBe(1);
-    expect(getJobStats()["stop-drain-job"].pending).toBe(1);
-  });
-
-  it("does not count a handler's synchronous start against the timeout window", async () => {
-    // The timeout is armed after the handler is invoked, as before #1442.
-    const original = CONFIG.JOB_HANDLER_TIMEOUT_MS;
-    CONFIG.JOB_HANDLER_TIMEOUT_MS = 25;
-    try {
-      registerHandler("sync-start-job", () => {
-        const until = Date.now() + 60;
-        while (Date.now() < until); // synchronous work longer than the timeout
-        return new Promise((r) => setTimeout(r, 5));
-      });
-      enqueueJob("sync-start-job", undefined, { maxAttempts: 1 });
-
-      await processJobs();
-
-      expect(getJobStats()["sync-start-job"].completed).toBe(1);
-    } finally {
-      CONFIG.JOB_HANDLER_TIMEOUT_MS = original;
-    }
-  });
-
-  it("releases the name when a handler throws synchronously", async () => {
-    let calls = 0;
-    registerHandler("sync-throw-job", () => {
-      calls++;
-      throw new Error("boom");
+    let drained = false;
+    const stopping = stopWorker().then(() => {
+      drained = true;
     });
-    enqueueJob("sync-throw-job", undefined, { maxAttempts: 1 });
-    enqueueJob("sync-throw-job", undefined, { maxAttempts: 1 });
-
-    await processJobs();
-
-    expect(calls).toBe(2);
-    expect(getJobStats()["sync-throw-job"].failed).toBe(2);
-  });
-
-  it("stops claiming after stopWorker() during an active drain", async () => {
-    const gate = deferred();
-    const started = deferred();
-    let calls = 0;
-    registerHandler("stop-drain-job", async () => {
-      calls++;
-      started.resolve();
-      await gate.promise;
-    });
-    enqueueJob("stop-drain-job");
-    enqueueJob("stop-drain-job");
-
-    const tick = processJobs();
-    await started.promise;
-    stopWorker();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(drained).toBe(false);
     gate.resolve();
+    await stopping;
+    expect(drained).toBe(true);
+    expect(getJobStats()["stop-drain-job"].completed).toBe(1);
     await tick;
 
     expect(calls).toBe(1);

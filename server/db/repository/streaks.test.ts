@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterAll } from "bun:test";
 import { setupTestDb, teardownTestDb } from "../../test-utils/setup";
 import { createUser } from "../repository";
 import { logWatch } from "./watch-history";
+import { getRawDb } from "../bun-db";
 import { getStreak, bumpStreak, recomputeStreakFromHistory } from "./streaks";
 
 let userId: string;
@@ -114,6 +115,30 @@ describe("bumpStreak — first watch", () => {
 // ─── recomputeStreakFromHistory ───────────────────────────────────────────────
 
 describe("recomputeStreakFromHistory", () => {
+  it("persists the active run, merging duplicate UTC days and ignoring other viewers", async () => {
+    const other = await createUser("other-streak", "hash");
+    const db = getRawDb();
+    db.run(
+      "INSERT INTO titles (id, object_type, title) VALUES ('movie', 'MOVIE', 'Film')",
+    );
+    const now = new Date();
+    const day = (offset: number) =>
+      new Date(now.getTime() - offset * 86400000).toISOString().slice(0, 10);
+    for (const n of [8, 7, 6, 1, 0, 0]) {
+      await logWatch(userId, "movie", undefined, `${day(n)}T08:00:00Z`);
+    }
+    await logWatch(other, "movie", undefined, `${day(2)}T08:00:00Z`);
+    const result = await recomputeStreakFromHistory(userId);
+    expect(result).toMatchObject({
+      currentStreak: 2,
+      longestStreak: 3,
+      lastWatchDate: day(0),
+    });
+    expect(await getStreak(userId)).toEqual(result);
+    expect(await bumpStreak(userId, now.toISOString())).toEqual(result);
+    expect(await getStreak(other)).toBeNull();
+  });
+
   it("returns 0 streak when no watch history exists", async () => {
     const result = await recomputeStreakFromHistory(userId);
     expect(result.currentStreak).toBe(0);

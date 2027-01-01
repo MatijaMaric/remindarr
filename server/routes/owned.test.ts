@@ -5,7 +5,10 @@ import { makeParsedTitle } from "../test-utils/fixtures";
 import {
   createUser,
   getOwnedFormats,
+  getTrackedTitleIds,
   getTitleById,
+  setOwnedFormats,
+  trackTitle,
   upsertTitles,
 } from "../db/repository";
 import ownedApp from "./owned";
@@ -50,6 +53,21 @@ describe("PUT /owned/:titleId", () => {
     expect(res.status).toBe(200);
     expect((await res.json()).formats).toEqual(["bluray", "dvd"]);
     expect(await getOwnedFormats(userId, "movie-1")).toEqual(["bluray", "dvd"]);
+  });
+
+  it("keeps a single DVD after repeated saves without changing another owner or either watchlist", async () => {
+    const other = await createUser("other", "hash");
+    await trackTitle("movie-1", other);
+    await setOwnedFormats(other, "movie-1", ["bluray"]);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const res = await put("movie-1", { formats: ["dvd"] });
+      expect(res.status).toBe(200);
+      expect((await res.json()).formats).toEqual(["dvd"]);
+      expect(await getOwnedFormats(userId, "movie-1")).toEqual(["dvd"]);
+      expect(await getOwnedFormats(other, "movie-1")).toEqual(["bluray"]);
+      expect(await getTrackedTitleIds(userId)).toEqual(new Set());
+      expect(await getTrackedTitleIds(other)).toEqual(new Set(["movie-1"]));
+    }
   });
 
   it("replaces existing formats and [] removes them all", async () => {

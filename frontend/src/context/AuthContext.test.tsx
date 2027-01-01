@@ -217,6 +217,11 @@ describe("AuthContext", () => {
   });
 });
 
+function ProviderState() {
+  const { providers } = useProductionAuth();
+  return <span data-testid="providers">{JSON.stringify(providers)}</span>;
+}
+
 function SubscriptionState() {
   const { subscriptions, subscriptionsStatus, refreshSubscriptions } =
     useProductionAuth();
@@ -261,6 +266,79 @@ describe("AuthContext production requests", () => {
     fetchSpy.mockRestore();
     clearPrivateDataSpy.mockRestore();
     resetApiMock();
+  });
+
+  it("publishes only the configured provider on a Pocket ID-only instance", async () => {
+    const oidc = { name: "Pocket ID", providerId: "pocketid" };
+    fetchSpy.mockResolvedValueOnce(
+      Response.json({ local: false, passkey: false, oidc }),
+    );
+    render(
+      <ProductionAuthProvider>
+        <ProviderState />
+      </ProductionAuthProvider>,
+    );
+    await waitFor(() =>
+      expect(JSON.parse(screen.getByTestId("providers").textContent!)).toEqual({
+        local: false,
+        passkey: false,
+        oidc,
+      }),
+    );
+    expect(fetchSpy.mock.calls[0][1]?.cache).toBe("no-store");
+  });
+
+  it.each(["offline", "error", "malformed"])(
+    "never enables local sign-in when provider discovery is %s",
+    async (failure) => {
+      if (failure === "offline")
+        fetchSpy.mockRejectedValueOnce(new Error("network"));
+      if (failure === "error")
+        fetchSpy.mockResolvedValueOnce(
+          Response.json({ local: true }, { status: 503 }),
+        );
+      if (failure === "malformed")
+        fetchSpy.mockResolvedValueOnce(
+          Response.json({ local: "false", passkey: true, oidc: {} }),
+        );
+      render(
+        <ProductionAuthProvider>
+          <ProviderState />
+        </ProductionAuthProvider>,
+      );
+      await waitFor(() =>
+        expect(
+          JSON.parse(screen.getByTestId("providers").textContent!),
+        ).toEqual({ local: false, passkey: false, oidc: null }),
+      );
+    },
+  );
+
+  it("only keeps the presence of a sign-in email in the offline session", async () => {
+    sessionSpy.mockResolvedValue({
+      verdict: "authenticated",
+      data: {
+        user: {
+          id: "test-user",
+          username: "test-user",
+          email: "local@example.com",
+        },
+      },
+    });
+    const remember = spyOn(offline, "rememberSession").mockResolvedValue();
+    try {
+      render(
+        <ProductionAuthProvider>
+          <SubscriptionState />
+        </ProductionAuthProvider>,
+      );
+      await waitFor(() => expect(remember).toHaveBeenCalled());
+      const saved = remember.mock.calls[0][0];
+      expect(saved).toMatchObject({ has_email: true });
+      expect(saved).not.toHaveProperty("email");
+    } finally {
+      remember.mockRestore();
+    }
   });
 
   it("shows a themed startup screen until the session is ready", async () => {

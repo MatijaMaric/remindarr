@@ -1,5 +1,7 @@
 # Contract: `GET /api/trending`
 
+> **Historical record.** This document describes the original release. See the [current runtime decision](../../../docs/adr/0001-local-runtime.md) for deployment and verification.
+
 Public, optional-auth endpoint that returns the current trending snapshot
 (movies, TV shows, people) for the home screen.
 

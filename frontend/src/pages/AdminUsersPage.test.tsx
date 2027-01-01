@@ -391,6 +391,24 @@ describe("AdminUsersPage — #1414 cleanup", () => {
 });
 
 describe("AdminUsersPage — reset password (#461)", () => {
+  test("hides password reset for imported local users on a Pocket ID-only host", async () => {
+    useAuthSpy.mockReturnValue({
+      ...adminAuth,
+      subscriptionsStatus: "idle",
+      providers: {
+        local: false,
+        passkey: false,
+        oidc: { name: "Pocket ID", providerId: "pocketid" },
+      },
+    });
+    getAdminUsersSpy.mockResolvedValue(mockUsersResponse);
+    render(<AdminUsersPage />, { wrapper: Wrapper });
+    await screen.findByText("alice");
+    expect(screen.queryAllByTitle("Reset password")).toHaveLength(0);
+    expect(document.querySelector('input[type="password"]')).toBeNull();
+    expect(screen.getAllByTitle("Promote to admin").length).toBeGreaterThan(0);
+  });
+
   test("sets a new password for a local user", async () => {
     getAdminUsersSpy.mockResolvedValue(mockUsersResponse);
     const resetSpy = spyOn(api, "resetAdminUserPassword").mockResolvedValue({

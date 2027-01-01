@@ -1,3 +1,4 @@
+import { NativeError, nativeQuery } from "../native";
 import { Hono } from "hono";
 import { z } from "zod";
 import { resolveImdbUrl } from "../imdb/resolver";
@@ -59,80 +60,8 @@ export type TvTimeTitleQuery = {
  * Parse a CSV string into an array of objects keyed by header row.
  * Handles quoted fields (including fields containing commas and newlines).
  */
-export function parseCsv(text: string): Record<string, string>[] {
-  const lines = splitCsvLines(text);
-  if (lines.length < 2) return [];
-
-  const headers = parseCsvRow(lines[0]).map((h) => h.trim());
-  const rows: Record<string, string>[] = [];
-
-  for (let i = 1; i < lines.length; i++) {
-    const line = lines[i].trim();
-    if (!line) continue;
-    const values = parseCsvRow(line);
-    const row: Record<string, string> = {};
-    for (let j = 0; j < headers.length; j++) {
-      row[headers[j]] = values[j] ?? "";
-    }
-    rows.push(row);
-  }
-
-  return rows;
-}
-
-/** Split CSV text into logical lines, respecting quoted multi-line fields. */
-function splitCsvLines(text: string): string[] {
-  const lines: string[] = [];
-  let current = "";
-  let inQuote = false;
-
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if (ch === '"') {
-      // Handle escaped quotes ""
-      if (inQuote && text[i + 1] === '"') {
-        current += '"';
-        i++;
-      } else {
-        inQuote = !inQuote;
-        current += ch;
-      }
-    } else if ((ch === "\n" || ch === "\r") && !inQuote) {
-      if (ch === "\r" && text[i + 1] === "\n") i++;
-      if (current.trim()) lines.push(current);
-      current = "";
-    } else {
-      current += ch;
-    }
-  }
-  if (current.trim()) lines.push(current);
-  return lines;
-}
-
-/** Parse a single CSV row into fields, handling quoted fields. */
-function parseCsvRow(line: string): string[] {
-  const fields: string[] = [];
-  let field = "";
-  let inQuote = false;
-
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
-    if (ch === '"') {
-      if (inQuote && line[i + 1] === '"') {
-        field += '"';
-        i++;
-      } else {
-        inQuote = !inQuote;
-      }
-    } else if (ch === "," && !inQuote) {
-      fields.push(field);
-      field = "";
-    } else {
-      field += ch;
-    }
-  }
-  fields.push(field);
-  return fields;
+export function parseCsv(text: string) {
+  return nativeQuery<Record<string, string>[]>("csv.parse", { text });
 }
 
 /** Detect CSV format from header names. */
@@ -342,7 +271,18 @@ app.post("/csv", async (c) => {
     return err(c, "Failed to read uploaded file");
   }
 
-  const rows = parseCsv(csvText);
+  let rows: Record<string, string>[];
+  try {
+    rows = await parseCsv(csvText);
+  } catch (error) {
+    if (error instanceof NativeError && error.code === "QueryFailed") {
+      return err(
+        c,
+        "CSV contains too many columns or cells. Split it into smaller files.",
+      );
+    }
+    throw error;
+  }
   if (rows.length === 0) {
     return err(c, "CSV file is empty or has no data rows");
   }

@@ -1,0 +1,24 @@
+# Optional overlay for Traefik's Docker provider. See docs/homelab.md.
+services:
+  remindarr:
+    ports: !reset []
+    networks:
+      - proxy
+    environment:
+      BASE_URL: "https://${REMINDARR_HOST:?Set REMINDARR_HOST to the internal hostname}"
+      TRUSTED_PROXIES: "${TRUSTED_PROXIES:-}"
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: "${TRAEFIK_NETWORK:?Set TRAEFIK_NETWORK to the existing proxy network}"
+      traefik.http.routers.remindarr.rule: "Host(`${REMINDARR_HOST}`)"
+      traefik.http.routers.remindarr.entrypoints: "${TRAEFIK_ENTRYPOINT:-websecure}"
+      traefik.http.routers.remindarr.tls: "true"
+      traefik.http.routers.remindarr.middlewares: "remindarr-lan"
+      traefik.http.middlewares.remindarr-lan.ipallowlist.sourcerange: "${REMINDARR_LAN_CIDRS:?Set the allowed client networks}"
+      traefik.http.routers.remindarr.service: "remindarr"
+      traefik.http.services.remindarr.loadbalancer.server.port: "3000"
+
+networks:
+  proxy:
+    external: true
+    name: "${TRAEFIK_NETWORK}"

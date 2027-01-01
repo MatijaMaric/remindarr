@@ -1,6 +1,7 @@
 import type { APIRequestContext, Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
+import { E2E_DB_PATH } from "./constants";
 
 export interface RegisteredUser {
   username: string;
@@ -80,9 +81,10 @@ export async function loginApi(
  * Read the bootstrap admin password Remindarr writes on first boot.
  * Works with the DB_PATH convention used in e2e/globalSetup.
  */
-export function readBootstrapAdminCredentials(
-  dbPath = ".e2e/remindarr.sqlite",
-): { username: string; password: string } {
+export function readBootstrapAdminCredentials(dbPath = E2E_DB_PATH): {
+  username: string;
+  password: string;
+} {
   const abs = path.resolve(dbPath);
   const passwordFile = path.resolve(path.dirname(abs), "admin-password.txt");
   if (!fs.existsSync(passwordFile)) {
@@ -116,8 +118,13 @@ export async function loginAdminApi(
  * Drive the LoginPage UI to sign a user in. Waits for the redirect away from
  * /login before resolving.
  */
-export async function loginUi(page: Page, username: string, password: string) {
-  await page.goto("/login");
+export async function loginUi(
+  page: Page,
+  username: string,
+  password: string,
+  entryPath = "/login",
+) {
+  await page.goto(entryPath);
   await page.getByLabel("Username").fill(username);
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: /^sign in$/i }).click();

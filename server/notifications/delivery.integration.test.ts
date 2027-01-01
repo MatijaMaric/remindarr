@@ -21,13 +21,19 @@ import {
 import * as content from "./content";
 import * as time from "../jobs/time-utils";
 import { registerNotificationJobs } from "../jobs/notifications";
-import { getHandler } from "../jobs/worker";
-import { handlers } from "../jobs/processor";
+import { processJobs } from "../jobs/worker";
+import { enqueueJob } from "../jobs/queue";
+
 import {
   getLibrarySections,
   PlexAuthError,
   PlexApiError,
 } from "../plex/client";
+
+async function runNotifications() {
+  enqueueJob("send-notifications");
+  await processJobs();
+}
 
 const savedOrigins = CONFIG.OUTBOUND_PRIVATE_ORIGINS;
 const spies: { mockRestore(): void }[] = [];
@@ -68,135 +74,121 @@ afterEach(() => {
   teardownTestDb();
 });
 
-for (const runtime of ["Bun", "portable"] as const) {
-  for (const mode of ["daily", "weekly", "off"] as const) {
-    test(`${runtime} scheduled ${mode} delivery reaches an HTTP receiver and recovers from an outage`, async () => {
-      const now = { time: "09:00", date: "2026-10-03", dayOfWeek: 6 };
-      spies.push(spyOn(time, "getCurrentTimeInTimezone").mockReturnValue(now));
-      const payload = {
-        date: now.date,
-        episodes: [],
-        movies: [
-          {
-            title: "Synthetic release",
-            releaseYear: 2026,
-            posterUrl: null,
-            offers: [],
-          },
-        ],
-      };
-      spies.push(
-        spyOn(content, "buildNotificationContent").mockResolvedValue(payload),
-      );
-      spies.push(
-        spyOn(content, "buildWeeklyDigestContent").mockResolvedValue(payload),
-      );
-      const user = await createUser("delivery_test", "unused-test-hash");
-      const id = await createNotifier(
-        user,
-        "webhook",
-        "Controlled receiver",
-        { url: `${origin}/hook` },
-        "09:00",
-        "Pacific/Auckland",
-        mode,
-        6,
-      );
-      await registerNotificationJobs();
-      const run = () =>
-        runtime === "Bun"
-          ? getHandler("send-notifications")!({} as never)
-          : handlers["send-notifications"](null);
-      status = 503;
-      await run();
-      if (mode === "off") {
-        expect(received).toHaveLength(0);
-        return;
-      }
-      expect(received).toHaveLength(1);
-      expect((await getNotifierById(id, user))?.last_sent_date).toBeNull();
-      status = 204;
-      await run();
-      expect(received).toHaveLength(2);
-      expect(JSON.parse(received[1].body).movies[0].title).toBe(
-        "Synthetic release",
-      );
-      expect((await getNotifierById(id, user))?.last_sent_date).toBe(now.date);
-      await run();
-      expect(received).toHaveLength(2);
-    });
-  }
+for (const mode of ["daily", "weekly", "off"] as const) {
+  test(`scheduled ${mode} delivery reaches an HTTP receiver and recovers from an outage`, async () => {
+    const now = { time: "09:00", date: "2026-10-03", dayOfWeek: 6 };
+    spies.push(spyOn(time, "getCurrentTimeInTimezone").mockReturnValue(now));
+    const payload = {
+      date: now.date,
+      episodes: [],
+      movies: [
+        {
+          title: "Synthetic release",
+          releaseYear: 2026,
+          posterUrl: null,
+          offers: [],
+        },
+      ],
+    };
+    spies.push(
+      spyOn(content, "buildNotificationContent").mockResolvedValue(payload),
+    );
+    spies.push(
+      spyOn(content, "buildWeeklyDigestContent").mockResolvedValue(payload),
+    );
+    const user = await createUser("delivery_test", "unused-test-hash");
+    const id = await createNotifier(
+      user,
+      "webhook",
+      "Controlled receiver",
+      { url: `${origin}/hook` },
+      "09:00",
+      "Pacific/Auckland",
+      mode,
+      6,
+    );
+    await registerNotificationJobs();
+    status = 503;
+    await runNotifications();
+    if (mode === "off") {
+      expect(received).toHaveLength(0);
+      return;
+    }
+    expect(received).toHaveLength(1);
+    expect((await getNotifierById(id, user))?.last_sent_date).toBeNull();
+    status = 204;
+    await runNotifications();
+    expect(received).toHaveLength(2);
+    expect(JSON.parse(received[1].body).movies[0].title).toBe(
+      "Synthetic release",
+    );
+    expect((await getNotifierById(id, user))?.last_sent_date).toBe(now.date);
+    await runNotifications();
+    expect(received).toHaveLength(2);
+  });
 }
 
-for (const runtime of ["Bun", "portable"] as const) {
-  for (const mode of ["daily", "weekly"] as const) {
-    test(`${runtime} ${mode} delivery logs an Apprise 424, stays enabled and is not retried`, async () => {
-      const now = { time: "09:00", date: "2026-10-03", dayOfWeek: 6 };
-      const clock = spyOn(time, "getCurrentTimeInTimezone").mockReturnValue(
-        now,
-      );
-      spies.push(clock);
-      const payload = {
-        date: now.date,
-        episodes: [],
-        movies: [
-          { title: "Release", releaseYear: 2026, posterUrl: null, offers: [] },
-        ],
-      };
-      spies.push(
-        spyOn(content, "buildNotificationContent").mockResolvedValue(payload),
-        spyOn(content, "buildWeeklyDigestContent").mockResolvedValue(payload),
-      );
-      const user = await createUser("partial_test", "unused-test-hash");
-      const id = await createNotifier(
-        user,
-        "apprise",
-        "Apprise",
-        { url: origin, key: "remindarr" },
-        "09:00",
-        "Pacific/Auckland",
-        mode,
-        6,
-      );
-      await insertPersonCreditAlerts(
-        [id],
-        [
-          {
-            personId: 31,
-            creditKey: "movie:2",
-            personName: "Tom Hanks",
-            title: "Upcoming",
-            role: "Captain",
-            releaseDate: "2099-01-01",
-            posterPath: null,
-          },
-        ],
-      );
-      await registerNotificationJobs();
-      const run = () =>
-        runtime === "Bun"
-          ? getHandler("send-notifications")!({} as never)
-          : handlers["send-notifications"](null);
+for (const mode of ["daily", "weekly"] as const) {
+  test(`${mode} delivery logs an Apprise 424, stays enabled and is not retried`, async () => {
+    const now = { time: "09:00", date: "2026-10-03", dayOfWeek: 6 };
+    const clock = spyOn(time, "getCurrentTimeInTimezone").mockReturnValue(now);
+    spies.push(clock);
+    const payload = {
+      date: now.date,
+      episodes: [],
+      movies: [
+        { title: "Release", releaseYear: 2026, posterUrl: null, offers: [] },
+      ],
+    };
+    spies.push(
+      spyOn(content, "buildNotificationContent").mockResolvedValue(payload),
+      spyOn(content, "buildWeeklyDigestContent").mockResolvedValue(payload),
+    );
+    const user = await createUser("partial_test", "unused-test-hash");
+    const id = await createNotifier(
+      user,
+      "apprise",
+      "Apprise",
+      { url: origin, key: "remindarr" },
+      "09:00",
+      "Pacific/Auckland",
+      mode,
+      6,
+    );
+    await insertPersonCreditAlerts(
+      [id],
+      [
+        {
+          personId: 31,
+          creditKey: "movie:2",
+          personName: "Tom Hanks",
+          title: "Upcoming",
+          role: "Captain",
+          releaseDate: "2099-01-01",
+          posterPath: null,
+        },
+      ],
+    );
+    await registerNotificationJobs();
 
-      status = 424;
-      await run();
-      await run();
-      expect(received.map((r) => r.path)).toEqual(["/notify/remindarr"]);
-      const notifier = await getNotifierById(id, user);
-      expect(notifier?.enabled).toBe(true);
-      expect(notifier?.last_sent_date).toBe(now.date);
-      expect(await listPersonCreditAlerts(id)).toEqual([]);
-      const log = await getRecentForNotifier(id);
-      expect(log).toHaveLength(1);
-      expect(log[0].status).toBe("failure");
-      expect(log[0].errorMessage).toContain("424");
+    status = 424;
+    await runNotifications();
+    await runNotifications();
+    expect(received.map((r) => r.path)).toEqual(["/notify/remindarr"]);
+    const notifier = await getNotifierById(id, user);
+    expect(notifier?.enabled).toBe(true);
+    expect(notifier?.last_sent_date).toBe(now.date);
+    expect(await listPersonCreditAlerts(id)).toEqual([]);
+    const log = await getRecentForNotifier(id);
+    expect(log).toHaveLength(1);
+    expect(log[0].status).toBe("failure");
+    expect(log[0].errorMessage).toContain("424");
 
-      // The next digest goes out as usual.
-      clock.mockReturnValue({ ...now, date: "2026-10-10" });
-      await run();
-      expect(received).toHaveLength(2);
-    });
-  }
+    // The next digest goes out as usual.
+    clock.mockReturnValue({ ...now, date: "2026-10-10" });
+    await runNotifications();
+    expect(received).toHaveLength(2);
+  });
 }
 
 test("real clock: only the notifier whose local time has reached notify_time is delivered", async () => {
@@ -229,7 +221,7 @@ test("real clock: only the notifier whose local time has reached notify_time is 
     const nz = await make("/nz", "Pacific/Auckland", "09:00");
     const la = await make("/la", "America/Los_Angeles", "14:00");
     await registerNotificationJobs();
-    await getHandler("send-notifications")!({} as never);
+    await runNotifications();
 
     expect(received.map((r) => r.path)).toEqual(["/nz"]);
     expect((await getNotifierById(nz, user))?.last_sent_date).toBe(

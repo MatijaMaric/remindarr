@@ -4,7 +4,6 @@
  * Implementations:
  * - MemoryCache: in-memory with TTL (default, single-instance)
  * - RedisCache: Redis-backed (self-hosted distributed)
- * - CloudflareKvCache: CF Workers KV (Cloudflare deployment)
  */
 export interface Cache {
   /** Get a cached value by key. Returns null on miss or expired. */

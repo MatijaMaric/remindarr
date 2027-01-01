@@ -1,6 +1,7 @@
 import { eq, and, inArray } from "drizzle-orm";
 import { getDb } from "../schema";
 import { streamingAlerts, streamingAlertDeliveries } from "../schema";
+import { sqliteIds } from "./sqlite";
 import { traceDbQuery } from "../../tracing";
 
 export async function getDeliveredStreamingNotifiers(
@@ -57,7 +58,7 @@ export async function getUnalertedProviders(
           eq(streamingAlerts.titleId, titleId),
           eq(streamingAlerts.kind, kind),
           eq(streamingAlerts.deliveryCompleted, 1),
-          inArray(streamingAlerts.providerId, providerIds),
+          inArray(streamingAlerts.providerId, sqliteIds(providerIds)),
         ),
       )
       .all();
@@ -87,31 +88,24 @@ export async function getUnalertedProvidersBulk(
 
     if (userIds.length > 0 && providerIds.length > 0) {
       const db = getDb();
-      // D1 caps bound parameters at 100; titleId + kind + completion take 3
-      // slots and providerIds take providerIds.length, so chunk the userIds
-      // to stay under the cap.
-      const chunkSize = Math.max(1, 97 - providerIds.length);
-      for (let i = 0; i < userIds.length; i += chunkSize) {
-        const chunk = userIds.slice(i, i + chunkSize);
-        const alreadyAlerted = await db
-          .select({
-            userId: streamingAlerts.userId,
-            providerId: streamingAlerts.providerId,
-          })
-          .from(streamingAlerts)
-          .where(
-            and(
-              eq(streamingAlerts.titleId, titleId),
-              eq(streamingAlerts.kind, kind),
-              eq(streamingAlerts.deliveryCompleted, 1),
-              inArray(streamingAlerts.userId, chunk),
-              inArray(streamingAlerts.providerId, providerIds),
-            ),
-          )
-          .all();
-        for (const row of alreadyAlerted) {
-          pending.get(row.userId)?.delete(row.providerId);
-        }
+      const alreadyAlerted = await db
+        .select({
+          userId: streamingAlerts.userId,
+          providerId: streamingAlerts.providerId,
+        })
+        .from(streamingAlerts)
+        .where(
+          and(
+            eq(streamingAlerts.titleId, titleId),
+            eq(streamingAlerts.kind, kind),
+            eq(streamingAlerts.deliveryCompleted, 1),
+            inArray(streamingAlerts.userId, sqliteIds(userIds)),
+            inArray(streamingAlerts.providerId, sqliteIds(providerIds)),
+          ),
+        )
+        .all();
+      for (const row of alreadyAlerted) {
+        pending.get(row.userId)?.delete(row.providerId);
       }
     }
 
@@ -165,9 +159,6 @@ export async function markAlerted(
   });
 }
 
-// D1 caps bound parameters at 100; kind takes 1 slot.
-const ARRIVAL_ALERTS_TITLEIDS_CHUNK_SIZE = 99;
-
 /**
  * Bulk variant of getArrivalAlertedProviders. Missing titles are omitted.
  */
@@ -186,36 +177,29 @@ export async function getArrivalAlertedProvidersForTitles(
     >();
     if (titleIds.length === 0) return map;
     const db = getDb();
-    for (
-      let i = 0;
-      i < titleIds.length;
-      i += ARRIVAL_ALERTS_TITLEIDS_CHUNK_SIZE
-    ) {
-      const chunk = titleIds.slice(i, i + ARRIVAL_ALERTS_TITLEIDS_CHUNK_SIZE);
-      const rows = await db
-        .select({
-          titleId: streamingAlerts.titleId,
-          userId: streamingAlerts.userId,
-          providerId: streamingAlerts.providerId,
-          providerName: streamingAlerts.providerName,
-        })
-        .from(streamingAlerts)
-        .where(
-          and(
-            eq(streamingAlerts.kind, "arrival"),
-            inArray(streamingAlerts.titleId, chunk),
-          ),
-        )
-        .all();
-      for (const row of rows) {
-        const list = map.get(row.titleId) ?? [];
-        list.push({
-          userId: row.userId,
-          providerId: row.providerId,
-          providerName: row.providerName,
-        });
-        map.set(row.titleId, list);
-      }
+    const rows = await db
+      .select({
+        titleId: streamingAlerts.titleId,
+        userId: streamingAlerts.userId,
+        providerId: streamingAlerts.providerId,
+        providerName: streamingAlerts.providerName,
+      })
+      .from(streamingAlerts)
+      .where(
+        and(
+          eq(streamingAlerts.kind, "arrival"),
+          inArray(streamingAlerts.titleId, sqliteIds(titleIds)),
+        ),
+      )
+      .all();
+    for (const row of rows) {
+      const list = map.get(row.titleId) ?? [];
+      list.push({
+        userId: row.userId,
+        providerId: row.providerId,
+        providerName: row.providerName,
+      });
+      map.set(row.titleId, list);
     }
     return map;
   });

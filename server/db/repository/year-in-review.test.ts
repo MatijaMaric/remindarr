@@ -285,6 +285,40 @@ describe("getYearInReview", () => {
     });
   });
 
+  it("counts timestamp ties once per replay and breaks ties by title id", async () => {
+    for (const id of ["film-b", "film-a"]) {
+      await insertMovie(id, id);
+      await logWatch(userId, id, undefined, "2025-01-01 10:00:00");
+      await logWatch(userId, id, undefined, "2025-01-01 10:00:00");
+      await logWatch(userId, id, undefined, "2026-01-01 00:00:00");
+      await logWatch(otherUserId, id, undefined, "2024-12-01 00:00:00");
+    }
+    const review = await getYearInReview(userId, 2025);
+    expect(review.most_rewatched).toMatchObject({
+      title_id: "film-a",
+      rewatches: 1,
+    });
+    expect(review.years).toEqual([2026, 2025]);
+  });
+
+  it("uses UTC days across leap day and ranks equal-length binges by episode count", async () => {
+    for (const id of ["a", "b"]) {
+      await insertShow(id, id);
+      const first = await insertEpisode(id, 1, 1, "2024-01-01");
+      const second = await insertEpisode(id, 1, 2, "2024-01-02");
+      watchEp(first, "2024-02-28T23:30:00-03:00");
+      watchEp(second, "2024-03-01T02:00:00Z");
+    }
+    const third = await insertEpisode("b", 1, 3, "2024-01-03");
+    watchEp(third, "2024-03-01T20:00:00Z");
+    const review = await getYearInReview(userId, 2024);
+    expect(review.longest_binge).toMatchObject({
+      title_id: "b",
+      days: 2,
+      episodes: 3,
+    });
+  });
+
   it("returns first and last watch of the year", async () => {
     await insertMovie("first", "First Film", 90);
     await insertMovie("last", "Last Film", 90);

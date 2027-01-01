@@ -31,22 +31,20 @@ export async function setOwnedFormats(
       eq(ownedMedia.userId, userId),
       eq(ownedMedia.titleId, titleId),
     );
-    // Delete-then-insert without a transaction (D1); a failure in between
-    // only leaves formats missing that the next save re-adds.
-    await db
-      .delete(ownedMedia)
-      .where(
-        formats.length > 0
-          ? and(scope, notInArray(ownedMedia.format, formats))
-          : scope,
-      )
-      .run();
-    if (formats.length > 0) {
-      await db
-        .insert(ownedMedia)
-        .values(formats.map((format) => ({ userId, titleId, format })))
-        .onConflictDoNothing()
+    db.transaction((tx) => {
+      tx.delete(ownedMedia)
+        .where(
+          formats.length > 0
+            ? and(scope, notInArray(ownedMedia.format, formats))
+            : scope,
+        )
         .run();
-    }
+      if (formats.length > 0) {
+        tx.insert(ownedMedia)
+          .values(formats.map((format) => ({ userId, titleId, format })))
+          .onConflictDoNothing()
+          .run();
+      }
+    });
   });
 }

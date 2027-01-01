@@ -7,7 +7,6 @@ import {
   parseDiscoverTv,
   parseSearchResult,
   parseTrendingPerson,
-  extractProviders,
 } from "./parser";
 import {
   makeTmdbMovieDetails,
@@ -17,8 +16,6 @@ import {
   makeTmdbSearchMultiMovie,
   makeTmdbSearchMultiTv,
   makeTmdbTrendingPerson,
-  makeParsedTitle,
-  makeParsedOffer,
 } from "../test-utils/fixtures";
 
 describe("parseTrendingPerson", () => {
@@ -533,31 +530,5 @@ describe("parseWatchProviders fallback", () => {
 
     const result = parseMovieDetails(movie);
     expect(result.offers).toHaveLength(0);
-  });
-});
-
-describe("extractProviders", () => {
-  it("extracts unique providers from titles", () => {
-    const titles = [
-      makeParsedTitle({
-        offers: [
-          makeParsedOffer({ providerId: 8, providerName: "Netflix" }),
-          makeParsedOffer({ providerId: 337, providerName: "Disney Plus" }),
-        ],
-      }),
-      makeParsedTitle({
-        id: "movie-456",
-        offers: [makeParsedOffer({ providerId: 8, providerName: "Netflix" })],
-      }),
-    ];
-
-    const providers = extractProviders(titles);
-    expect(providers).toHaveLength(2);
-    expect(providers.map((p) => p.id).sort((a, b) => a - b)).toEqual([8, 337]);
-  });
-
-  it("returns empty array for titles with no offers", () => {
-    const providers = extractProviders([makeParsedTitle({ offers: [] })]);
-    expect(providers).toEqual([]);
   });
 });

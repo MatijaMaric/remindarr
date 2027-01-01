@@ -31,10 +31,12 @@ function newTestClient() {
 
 let mockUser: any = null;
 let mockAuthLoading = false;
+let mockLocalAuth = true;
 
 mock.module("../context/AuthContext", () => ({
   useAuth: () => ({
     user: mockUser,
+    providers: { local: mockLocalAuth, oidc: null },
     loading: mockAuthLoading,
     sessionStatus: "authenticated",
   }),
@@ -205,11 +207,21 @@ afterEach(() => {
   cleanup();
   mockUser = null;
   mockAuthLoading = false;
+  mockLocalAuth = true;
   mockIsMobile = false;
   resetApiMock();
 });
 
 describe("HomePage — unauthenticated landing", () => {
+  it("links only to login when local registration is disabled", () => {
+    mockLocalAuth = false;
+    render(<HomePage />, { wrapper: Wrapper });
+    expect(
+      screen.getByRole("link", { name: "Sign In" }).getAttribute("href"),
+    ).toBe("/login");
+    expect(screen.queryByRole("link", { name: "Sign Up" })).toBeNull();
+  });
+
   it("renders hero section with CTA buttons", async () => {
     render(<HomePage />, { wrapper: Wrapper });
 

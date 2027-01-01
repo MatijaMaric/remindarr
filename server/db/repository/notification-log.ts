@@ -98,8 +98,7 @@ export async function getSuccessRateForNotifier(
 /**
  * Prunes old rows, keeping at most 200 rows per notifier.
  * Runs as a maintenance job to bound table growth.
- * One statement regardless of notifier count, so it fits the D1
- * per-invocation query limit on the Workers daily tick (#1441).
+ * A single statement prunes every notifier (#1441).
  */
 export async function pruneOldRows(): Promise<void> {
   return traceDbQuery("pruneOldRows", async () => {

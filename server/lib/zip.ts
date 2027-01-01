@@ -2,21 +2,8 @@
 // without a dependency. ponytail: no ZIP64, so each file and the archive must
 // stay under 4 GB; switch to a streaming zip library if exports ever get there.
 
-const CRC_TABLE = (() => {
-  const table = new Uint32Array(256);
-  for (let n = 0; n < 256; n++) {
-    let c = n;
-    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-    table[n] = c >>> 0;
-  }
-  return table;
-})();
-
-export function crc32(data: Uint8Array): number {
-  let crc = 0xffffffff;
-  for (const byte of data) crc = CRC_TABLE[(crc ^ byte) & 0xff] ^ (crc >>> 8);
-  return (crc ^ 0xffffffff) >>> 0;
-}
+import { crc32 } from "node:zlib";
+export { crc32 };
 
 export function createZip(
   files: Array<{ name: string; content: string }>,
@@ -77,22 +64,4 @@ export function createZip(
     pos += part.length;
   }
   return out;
-}
-
-/** RFC 4180 CSV; the header is the union of the rows' keys. */
-export function toCsv(rows: Array<Record<string, unknown>>): string {
-  const keys = [...new Set(rows.flatMap((r) => Object.keys(r)))];
-  const cell = (v: unknown) => {
-    if (v === null || v === undefined) return "";
-    let s = typeof v === "object" ? JSON.stringify(v) : String(v);
-    // Spreadsheet formula injection: comments/notes are user-controlled.
-    if (typeof v === "string" && /^[=+\-@\t\r]/.test(s)) s = `'${s}`;
-    return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-  };
-  return [
-    keys.join(","),
-    ...rows.map((r) => keys.map((k) => cell(r[k])).join(",")),
-  ]
-    .join("\r\n")
-    .concat("\r\n");
 }

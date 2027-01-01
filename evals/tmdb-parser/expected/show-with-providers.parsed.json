@@ -1,0 +1,39 @@
+{
+  "id": "tv-1396",
+  "objectType": "SHOW",
+  "title": "Breaking Bad",
+  "originalTitle": "Breaking Bad",
+  "releaseYear": 2008,
+  "releaseDate": "2008-01-20",
+  "runtimeMinutes": 47,
+  "shortDescription": "When Walter White, a New Mexico chemistry teacher, is diagnosed with Stage III cancer, he begins selling methamphetamine.",
+  "genres": ["Drama", "Crime"],
+  "originalLanguage": "en",
+  "imdbId": "tt0903747",
+  "tmdbId": "1396",
+  "posterUrl": "https://image.tmdb.org/t/p/w342/ggFHVNu6YYI5L9pCfOacjizRGt.jpg",
+  "backdropUrl": "https://image.tmdb.org/t/p/w1280/tsRy63Mu5cu8etL1X7ZLyf7UP1M.jpg",
+  "ageCertification": null,
+  "tmdbUrl": "https://www.themoviedb.org/tv/1396",
+  "offers": [
+    {
+      "titleId": "tv-1396",
+      "providerId": 8,
+      "providerName": "Netflix",
+      "providerTechnicalName": "netflix",
+      "providerIconUrl": "https://image.tmdb.org/t/p/w92/pbpMk2JmcoNnQwx5JGpXngfoWtp.jpg",
+      "monetizationType": "FLATRATE",
+      "presentationType": "",
+      "priceValue": null,
+      "priceCurrency": null,
+      "url": "https://www.themoviedb.org/tv/1396/watch?locale=US",
+      "availableTo": null
+    }
+  ],
+  "offersFetched": true,
+  "scores": {
+    "imdbScore": null,
+    "imdbVotes": null,
+    "tmdbScore": 8.9
+  }
+}

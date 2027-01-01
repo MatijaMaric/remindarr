@@ -9,6 +9,7 @@ import {
   watchedEpisodes,
   episodes,
 } from "../schema";
+import { sqliteIds } from "./sqlite";
 import { traceDbQuery } from "../../tracing";
 import { getPlexOffersForUser } from "./plex-library";
 
@@ -39,25 +40,17 @@ export async function getOffersForTitle(titleId: string) {
   });
 }
 
-// D1 caps bound parameters at 100 per statement; this query binds only titleIds.
-const OFFERS_TITLEIDS_CHUNK_SIZE = 100;
-
 export async function getOffersForTitles(titleIds: string[]) {
   return traceDbQuery("getOffersForTitles", async () => {
     if (titleIds.length === 0)
       return new Map<string, Awaited<ReturnType<typeof getOffersForTitle>>>();
     const db = getDb();
-    const allOffers: Awaited<ReturnType<typeof getOffersForTitle>> = [];
-    for (let i = 0; i < titleIds.length; i += OFFERS_TITLEIDS_CHUNK_SIZE) {
-      const chunk = titleIds.slice(i, i + OFFERS_TITLEIDS_CHUNK_SIZE);
-      const rows = await db
-        .select(offerColumns)
-        .from(offers)
-        .innerJoin(providers, eq(offers.providerId, providers.id))
-        .where(inArray(offers.titleId, chunk))
-        .all();
-      allOffers.push(...rows);
-    }
+    const allOffers = db
+      .select(offerColumns)
+      .from(offers)
+      .innerJoin(providers, eq(offers.providerId, providers.id))
+      .where(inArray(offers.titleId, sqliteIds(titleIds)))
+      .all();
     return Map.groupBy(allOffers, (o) => o.title_id);
   });
 }
@@ -96,7 +89,6 @@ export async function getTitlesNeedingSaEnrichment(limit = 500) {
         objectType: titles.objectType,
       })
       .from(titles)
-      .leftJoin(tracked, eq(titles.id, tracked.titleId))
       .where(
         sql`${titles.tmdbId} IS NOT NULL AND (${titles.saFetchedAt} IS NULL OR ${titles.saFetchedAt} < '2026-03-31')`,
       )
@@ -108,7 +100,7 @@ export async function getTitlesNeedingSaEnrichment(limit = 500) {
             SELECT ${episodes.titleId} FROM ${episodes}
               INNER JOIN ${watchedEpisodes} ON ${watchedEpisodes.episodeId} = ${episodes.id}
           ) THEN 0
-          WHEN ${tracked.titleId} IS NOT NULL THEN 1
+          WHEN ${titles.id} IN (SELECT ${tracked.titleId} FROM ${tracked}) THEN 1
           ELSE 2
         END`,
         desc(titles.releaseDate),

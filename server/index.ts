@@ -1,19 +1,18 @@
-import { bunClientAddress } from "./middleware/client-address";
 import "./instrument";
+import { clientAddress } from "./middleware/client-address";
 import { routePath } from "hono/route";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
-import { serveStatic } from "hono/bun";
 import { CONFIG } from "./config";
+import { NativeError, nativeQuery, shutdownNative } from "./native";
 import { initBunDb, migrateTrackedData, getRawDb } from "./db/bun-db";
+import { getUserCount, createUser } from "./db/repository";
 import {
-  getUserCount,
-  createUser,
-  getUserByWatchlistShareToken,
-  getSharedWatchlistTitles,
-} from "./db/repository";
-import { buildOgTags, wrappedShareOgTags } from "./lib/og-tags";
+  renderSharePage,
+  watchlistShareOgTags,
+  wrappedShareOgTags,
+} from "./lib/og-tags";
 import { optionalAuth, requireAuth, requireAdmin } from "./middleware/auth";
 import {
   rateLimiter,
@@ -64,11 +63,12 @@ import type { AppEnv } from "./types";
 import Sentry from "./sentry";
 import { logger, requestLogger } from "./logger";
 import { classifyError } from "./lib/error-classifier";
-import { isFileLikePath } from "./lib/spa-fallback";
+import { registerSpaFallback } from "./lib/spa-fallback";
 import { errorsByCategory } from "./metrics";
 import { registerSyncJobs } from "./jobs/sync";
 import { registerNotificationJobs } from "./jobs/notifications";
 import { registerBackupJob } from "./jobs/backup";
+import { registerCleanupJob } from "./jobs/cleanup";
 import { registerPruneNotificationLogJob } from "./jobs/prune-notification-log";
 import "./jobs/evaluate-achievements";
 import "./jobs/backfill-achievements";
@@ -77,27 +77,24 @@ import { createShutdownHandler } from "./graceful-shutdown";
 import { registerCron } from "./jobs/queue";
 import { setScheduleCallback } from "./jobs/schedule";
 import { BunPlatform } from "./platform/bun";
-import {
-  createAuthWithOidc,
-  type BetterAuthInstance,
-} from "./auth/better-auth";
+import { createAuthWithOidc } from "./auth/better-auth";
 import { migrateAuthData } from "./db/migrate-auth";
-import { validateStartup } from "./startup-validation";
+import { applyAuthMode } from "./db/auth-mode";
+import { validateStartup, writeAdminPassword } from "./startup-validation";
 import { createCache, initCache } from "./cache";
 import { syncAchievementRegistry } from "./achievements";
-import fs from "node:fs";
-import path from "node:path";
 
 // Validate required configuration before anything else
 validateStartup();
 
 // Initialize DB on startup
-initBunDb();
+const db = initBunDb();
+await nativeQuery("health", {});
 
 // Sync achievement registry to DB (idempotent — safe on every startup)
 await syncAchievementRegistry();
 
-// Initialize distributed cache
+// Initialize the instance cache
 const cache = await createCache();
 initCache(cache);
 
@@ -108,11 +105,17 @@ const platform = new BunPlatform();
 
 // Run auth migration
 await migrateAuthData();
+if (applyAuthMode(getRawDb(), CONFIG.OIDC_ONLY)) {
+  logger.info(
+    "Login mode changed. Expired prior sessions and pending sign-ins.",
+  );
+}
 
-// Create admin account on first launch
-if ((await getUserCount()) === 0) {
-  const password = crypto.randomUUID().slice(0, 16);
+// A Pocket ID deployment grants roles through the issuer or retains restored roles.
+if (!CONFIG.OIDC_ONLY && (await getUserCount()) === 0) {
+  const password = crypto.randomUUID();
   const hash = await platform.hashPassword(password);
+  const passwordFile = writeAdminPassword(CONFIG.DB_PATH, password);
   const adminId = await createUser(
     "admin",
     hash,
@@ -123,73 +126,23 @@ if ((await getUserCount()) === 0) {
   );
   migrateTrackedData(adminId);
 
-  // Write the password to a file next to the DB rather than stdout so that
-  // log aggregators don't permanently archive the initial secret. Chmod 600
-  // on POSIX; on Windows we fall back to the default ACL.
-  const passwordFile = path.resolve(
-    path.dirname(
-      CONFIG.DB_PATH === ":memory:" ? "./remindarr.db" : CONFIG.DB_PATH,
-    ),
-    "admin-password.txt",
-  );
-  try {
-    fs.writeFileSync(
-      passwordFile,
-      `Default admin password: ${password}\nChange it after first login, then delete this file.\n`,
-      { mode: 0o600 },
-    );
-    logger.warn("Admin account created — default password written to file", {
-      username: "admin",
-      passwordFile,
-    });
-  } catch (err) {
-    // If we can't write the file (read-only FS, permissions), fall back to
-    // the structured log so the operator can still recover the password.
-    logger.warn(
-      "Admin account created — could not write password file, logging instead",
-      {
-        username: "admin",
-        password,
-        error: err instanceof Error ? err.message : String(err),
-      },
-    );
-  }
+  logger.warn("Admin account created — default password written to file", {
+    username: "admin",
+    passwordFile,
+  });
 }
 
-// Create auth instance (singleton for Bun)
-let auth: BetterAuthInstance;
-async function getAuth() {
-  if (!auth) {
-    const { getDb } = await import("./db/schema");
-    auth = await createAuthWithOidc(getDb(), platform);
-  }
-  return auth;
-}
-
-// Eagerly initialize auth
-auth = await getAuth();
-
-// Register callback so admin routes can recreate auth on OIDC settings change
+// Share one auth instance until the administrator changes OIDC settings.
+let auth = await createAuthWithOidc(db, platform);
 setOnOidcSettingsChanged(async () => {
-  const { getDb } = await import("./db/schema");
-  auth = await createAuthWithOidc(getDb(), platform);
+  auth = await createAuthWithOidc(db, platform);
 });
 
 const app = new Hono<AppEnv>();
-app.use("*", async (c, next) => {
-  c.set(
-    "clientIp",
-    bunClientAddress(
-      c.env?.peerAddress,
-      c.req.header("x-forwarded-for"),
-      CONFIG.TRUSTED_PROXIES,
-    ),
-  );
-  await next();
-});
+app.use("/api/*", clientAddress(CONFIG.TRUSTED_PROXIES));
 
 // Inject platform and auth into context for route handlers
-app.use("*", async (c, next) => {
+app.use("/api/*", async (c, next) => {
   c.set("platform", platform);
   c.set("auth", auth);
   await next();
@@ -198,6 +151,9 @@ app.use("*", async (c, next) => {
 const log = logger.child({ module: "index" });
 
 app.onError((err, c) => {
+  if (err instanceof NativeError && err.code === "EngineBusy") {
+    return c.json({ error: "Database busy" }, 503, { "Retry-After": "1" });
+  }
   if (err instanceof HTTPException) {
     return err.getResponse();
   }
@@ -206,12 +162,7 @@ app.onError((err, c) => {
 
   const requestId = c.req.header("x-request-id") ?? crypto.randomUUID();
 
-  (
-    Sentry.addBreadcrumb as (opts: {
-      message: string;
-      data: Record<string, string>;
-    }) => void
-  )?.({
+  Sentry.addBreadcrumb({
     message: "Unhandled error",
     data: {
       category,
@@ -270,7 +221,7 @@ app.use(
   }),
 );
 
-// Health check (public — used by Sentry uptime monitoring)
+// Health check for the container and uptime monitoring
 app.route("/api/health", healthRoutes);
 
 // Prometheus metrics (disabled unless METRICS_TOKEN is configured)
@@ -298,9 +249,10 @@ app.on(["POST", "GET"], "/api/auth/*", async (c) => {
   return auth.handler(c.req.raw);
 });
 
+// Hono matches /name/* on the collection itself as well as child routes.
+// A second /name mount would charge two tokens and resolve the session twice.
 // Public API routes (optionalAuth for is_tracked)
 app.use("/api/titles/*", optionalAuth);
-app.use("/api/titles", optionalAuth);
 app.route("/api/titles", titlesRoutes);
 
 // Rate limit search: 30 requests per minute
@@ -311,7 +263,6 @@ const searchRateLimiter = rateLimiter({
   windowMs: 60_000,
 });
 app.use("/api/search/*", searchRateLimiter, optionalAuth);
-app.use("/api/search", searchRateLimiter, optionalAuth);
 app.route("/api/search", searchRoutes);
 
 const browseRateLimiter = rateLimiter({
@@ -321,29 +272,22 @@ const browseRateLimiter = rateLimiter({
   windowMs: 60_000,
 });
 app.use("/api/browse/*", browseRateLimiter, optionalAuth);
-app.use("/api/browse", browseRateLimiter, optionalAuth);
 app.route("/api/browse", browseRoutes);
 
 // Trending (home screen) — optionalAuth for per-user isTracked overlay
 app.use("/api/trending/*", optionalAuth);
-app.use("/api/trending", optionalAuth);
 app.route("/api/trending", trendingRoutes);
 
 app.use("/api/calendar/*", optionalAuth);
-app.use("/api/calendar", optionalAuth);
 app.route("/api/calendar", calendarRoutes);
 
 app.use("/api/user/*", optionalAuth);
-app.use("/api/user", optionalAuth);
 app.route("/api/user", profileRoutes);
 
 // Social routes — follow/unfollow (auth), follower/following lists (public), friends-loved (auth)
 app.use("/api/social/follow/*", requireAuth);
-app.use("/api/social/follow", requireAuth);
 app.use("/api/social/followers/*", optionalAuth);
-app.use("/api/social/followers", optionalAuth);
 app.use("/api/social/following/*", optionalAuth);
-app.use("/api/social/following", optionalAuth);
 app.use("/api/social/friends-loved", requireAuth);
 app.route("/api/social", socialRoutes);
 
@@ -368,7 +312,6 @@ const ratingsRateLimiter = rateLimiter({
   windowMs: 60_000,
 });
 app.use("/api/ratings/*", ratingsRateLimiter, optionalAuth);
-app.use("/api/ratings", ratingsRateLimiter, optionalAuth);
 app.route("/api/ratings", ratingsRoutes);
 
 // Episode discussion threads — watched gate, auth required.
@@ -380,7 +323,6 @@ const episodeCommentsRateLimiter = rateLimiter({
   windowMs: 60_000,
 });
 app.use("/api/episode-comments/*", episodeCommentsRateLimiter, requireAuth);
-app.use("/api/episode-comments", episodeCommentsRateLimiter, requireAuth);
 app.route("/api/episode-comments", episodeCommentsRoutes);
 
 // Owned copies (physical/digital media) — auth required.
@@ -389,7 +331,6 @@ app.route("/api/owned", ownedRoutes);
 
 // Recommendations routes (social broadcast)
 app.use("/api/recommendations/*", requireAuth);
-app.use("/api/recommendations", requireAuth);
 app.route("/api/recommendations", recommendationsRoutes);
 
 // Suggestions routes (TMDB-based, auth required for aggregate)
@@ -414,7 +355,6 @@ app.route("/api/suggestions", suggestionsRoutes);
 
 // Invitations routes
 app.use("/api/invitations/*", requireAuth);
-app.use("/api/invitations", requireAuth);
 app.route("/api/invitations", invitationsRoutes);
 
 // Protected routes
@@ -422,23 +362,18 @@ app.use("/api/movies/*", requireAuth);
 app.route("/api/movies", moviesRoutes);
 
 app.use("/api/track/*", writeRateLimiter, requireAuth);
-app.use("/api/track", writeRateLimiter, requireAuth);
 app.route("/api/track", trackRoutes);
 
 app.use("/api/watched/*", writeRateLimiter, requireAuth);
-app.use("/api/watched", writeRateLimiter, requireAuth);
 app.route("/api/watched", watchedRoutes);
 
 app.use("/api/imdb/*", writeRateLimiter, requireAuth);
-app.use("/api/imdb", writeRateLimiter, requireAuth);
 app.route("/api/imdb", imdbRoutes);
 
 app.use("/api/notifiers/*", writeRateLimiter, requireAuth);
-app.use("/api/notifiers", writeRateLimiter, requireAuth);
 app.route("/api/notifiers", notifierRoutes);
 
 app.use("/api/integrations/*", writeRateLimiter, requireAuth);
-app.use("/api/integrations", writeRateLimiter, requireAuth);
 app.route("/api/integrations", integrationRoutes);
 
 // Import is more expensive per request — tighter cap.
@@ -449,7 +384,6 @@ const importRateLimiter = rateLimiter({
   windowMs: 60_000,
 });
 app.use("/api/import/*", importRateLimiter, requireAuth);
-app.use("/api/import", importRateLimiter, requireAuth);
 app.route("/api/import", importRoutes);
 
 // Account export is heavy; one per user per hour (keyed after requireAuth).
@@ -465,31 +399,25 @@ app.use("/api/account/export", accountExportRateLimiter);
 app.route("/api/account", accountRoutes);
 
 app.use("/api/stats/*", requireAuth);
-app.use("/api/stats", requireAuth);
 app.route("/api/stats", statsRoutes);
 
 // Overlap / "what to watch together" (requires auth)
 app.use("/api/overlap/*", requireAuth);
-app.use("/api/overlap", requireAuth);
 app.route("/api/overlap", overlapRoutes);
 
 // Achievements — GET /api/achievements is public; /me, /u/:username require auth (applied per-route)
 app.use("/api/achievements/*", optionalAuth);
-app.use("/api/achievements", optionalAuth);
 app.route("/api/achievements", achievementsRoutes);
 
 // Leaderboard — requireAuth applied per-route
 app.use("/api/leaderboard/*", optionalAuth);
-app.use("/api/leaderboard", optionalAuth);
 app.route("/api/leaderboard", leaderboardApp);
 
 // Streak — requireAuth applied per-route
 app.use("/api/streak/*", optionalAuth);
-app.use("/api/streak", optionalAuth);
 app.route("/api/streak", streakApp);
 
 app.use("/api/user/settings/*", requireAuth);
-app.use("/api/user/settings", requireAuth);
 app.route("/api/user/settings", userSettingsRoutes);
 
 // Calendar feed — /calendar.ics is public (token-authenticated); /token endpoints require session
@@ -506,12 +434,10 @@ app.route("/api/share", shareRoutes);
 
 // Admin routes (auth + admin guard applied globally for /api/admin/*)
 app.use("/api/admin/*", requireAuth, requireAdmin);
-app.use("/api/admin", requireAuth, requireAdmin);
 app.route("/api/admin", adminRoutes);
 app.route("/api/admin/maintenance", adminMaintenanceRoutes);
 
 app.use("/api/jobs/*", requireAuth, requireAdmin);
-app.use("/api/jobs", requireAuth, requireAdmin);
 app.route("/api/jobs", jobsRoutes);
 
 // Detail pages (optionalAuth for is_tracked)
@@ -522,7 +448,6 @@ const detailsRateLimiter = rateLimiter({
   windowMs: 60_000,
 });
 app.use("/api/details/*", detailsRateLimiter, optionalAuth);
-app.use("/api/details", detailsRateLimiter, optionalAuth);
 app.route("/api/details", detailsRoutes);
 
 // Sync (admin only — rate limited + require admin)
@@ -533,106 +458,61 @@ const syncRateLimiter = rateLimiter({
   windowMs: 60_000,
 });
 app.use("/api/sync/*", syncRateLimiter);
-app.use("/api/sync", syncRateLimiter);
 app.use("/api/sync/*", requireAuth, requireAdmin);
-app.use("/api/sync", requireAuth, requireAdmin);
 app.route("/api/sync", syncRoutes);
 
 // Episodes (optionalAuth for upcoming/status; POST /sync is admin + sync rate limit)
 app.use("/api/episodes/sync", syncRateLimiter);
 app.use("/api/episodes/*", optionalAuth);
-app.use("/api/episodes", optionalAuth);
 app.route("/api/episodes", episodesRoutes);
 
-// OG meta tags for shared watchlist page — must be before the SPA static fallback
-app.get("/share/watchlist/:token", async (c) => {
-  const token = c.req.param("token");
-  const user = await getUserByWatchlistShareToken(token);
-  let ogTags = "";
-  if (user) {
-    const titles = await getSharedWatchlistTitles(user.id);
-    const count = titles.length;
-    const username = user.displayUsername ?? user.username;
-    const firstPoster = titles[0]?.poster_url
-      ? `https://image.tmdb.org/t/p/w342${titles[0].poster_url}`
-      : null;
-    const description = `${count} title${count !== 1 ? "s" : ""} tracked by @${username}`;
-    ogTags = buildOgTags({
-      title: `${username}'s Watchlist — Remindarr`,
-      description,
-      image: firstPoster,
-    });
-  }
-  try {
-    const indexHtml = await Bun.file("./frontend/dist/index.html").text();
-    const injected = ogTags
-      ? indexHtml.replace("</head>", `${ogTags}\n  </head>`)
-      : indexHtml;
-    return new Response(injected, {
-      status: 200,
-      headers: { "Content-Type": "text/html; charset=utf-8" },
-    });
-  } catch {
-    // Fall through to static serving if dist/index.html doesn't exist (dev mode)
-  }
-  return c.html(
-    "<!DOCTYPE html><html><head><title>Remindarr</title></head><body></body></html>",
-  );
-});
+// Share previews must precede the general frontend fallback.
+app.get("/share/watchlist/:token", async (c) =>
+  renderSharePage(await watchlistShareOgTags(c.req.param("token"))),
+);
+app.get("/share/wrapped/:token/:year", async (c) =>
+  renderSharePage(
+    await wrappedShareOgTags(c.req.param("token"), Number(c.req.param("year"))),
+  ),
+);
+registerSpaFallback(app);
 
-// OG meta tags for shared Year in Review — must be before the SPA static fallback
-app.get("/share/wrapped/:token/:year", async (c) => {
-  const ogTags = await wrappedShareOgTags(
-    c.req.param("token"),
-    Number(c.req.param("year")),
+// During a restore rehearsal the operator can keep pending jobs dormant.
+if (CONFIG.ENABLE_BACKGROUND_JOBS) {
+  setScheduleCallback(registerCron);
+  registerSyncJobs();
+  await registerNotificationJobs();
+  registerBackupJob();
+  registerCleanupJob();
+  registerPruneNotificationLogJob();
+  startWorker();
+} else {
+  logger.warn(
+    "Background jobs are disabled. Scheduled sync, backups and notifications are paused.",
   );
-  try {
-    const indexHtml = await Bun.file("./frontend/dist/index.html").text();
-    const injected = ogTags
-      ? indexHtml.replace("</head>", `${ogTags}\n  </head>`)
-      : indexHtml;
-    return new Response(injected, {
-      status: 200,
-      headers: { "Content-Type": "text/html; charset=utf-8" },
-    });
-  } catch {
-    // Fall through to static serving if dist/index.html doesn't exist (dev mode)
-  }
-  return c.html(
-    "<!DOCTYPE html><html><head><title>Remindarr</title></head><body></body></html>",
-  );
-});
-
-// Serve frontend static files in production
-app.use("/*", serveStatic({ root: "./frontend/dist" }));
-// After the real-file serveStatic above, a file-like path (scanner probe) can
-// only be a 404 — fail fast instead of falling through to index.html below.
-app.use("/*", async (c, next) => {
-  if (isFileLikePath(c.req.path)) return c.text("Not Found", 404);
-  await next();
-});
-app.use("/*", serveStatic({ root: "./frontend/dist", path: "/index.html" }));
-
-// Start background job queue
-setScheduleCallback(registerCron);
-registerSyncJobs();
-await registerNotificationJobs();
-registerBackupJob();
-registerPruneNotificationLogJob();
-startWorker();
+}
 
 const server = Bun.serve({
+  hostname: CONFIG.BIND_ADDRESS,
   port: CONFIG.PORT,
   fetch: (request, server) =>
     app.fetch(request, { peerAddress: server.requestIP(request)?.address }),
 });
 
-logger.info("Server started", { port: CONFIG.PORT });
+logger.info("Server started", {
+  hostname: CONFIG.BIND_ADDRESS,
+  port: CONFIG.PORT,
+});
 
 const shutdown = createShutdownHandler({
   server,
   stopWorker,
-  closeDb: () => getRawDb().close(),
+  closeDb: async () => {
+    await shutdownNative();
+    // Finalize prepared statements now so SQLite can checkpoint and release
+    // its WAL before a stopped instance is backed up or restored.
+    getRawDb().close(true);
+  },
   closeCache: () => cache.close?.() ?? Promise.resolve(),
 });
 

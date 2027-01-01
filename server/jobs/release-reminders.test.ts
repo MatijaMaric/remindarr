@@ -5,7 +5,6 @@ import {
   beforeEach,
   afterEach,
   afterAll,
-  mock,
   spyOn,
 } from "bun:test";
 import { setupTestDb, teardownTestDb } from "../test-utils/setup";
@@ -90,9 +89,12 @@ describe("handleReleaseReminder", () => {
     sendSpy.mockRejectedValue(new Error("webhook down"));
     resetMetrics();
 
-    await expect(
-      handleReleaseReminder({ userId, titleId: "movie-fail" }),
-    ).rejects.toThrow("All release reminder sends failed");
+    // Let the catalogue process deliver its reply before matching the error.
+    const failure = await handleReleaseReminder({
+      userId,
+      titleId: "movie-fail",
+    }).catch((error: unknown) => error);
+    expect(failure).toEqual(new Error("All release reminder sends failed"));
 
     const tracked = await getTrackedTitles(userId);
     expect(tracked[0].remind_on_release).toBe(1);

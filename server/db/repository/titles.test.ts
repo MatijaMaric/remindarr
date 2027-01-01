@@ -23,23 +23,30 @@ import {
   parseDiscoverTv,
   parseSearchResult,
 } from "../../tmdb/parser";
-import type { ParsedTitle } from "../../tmdb/parser";
+import type { ParsedTitle, ParsedOffer } from "../../tmdb/parser";
 import {
   upsertTitles,
   insertTitlesIfAbsent,
-  upsertProviderRows,
-  upsertTitleRows,
-  upsertTitleGenres,
-  mergeOffers,
-  upsertScores,
+  insertProvidersIfAbsent,
+  getGenresForTitles,
   getGenres,
+  getLanguages,
+  getTitleById,
+  getTitlesByTmdbIds,
   getTitleLabels,
   invalidateFilterCaches,
 } from "./titles";
-import { getDb } from "../schema";
-import { titles, providers, offers, scores, titleGenres } from "../schema";
+import {
+  getDb,
+  titles,
+  providers,
+  offers,
+  scores,
+  titleGenres,
+} from "../schema";
 import { eq } from "drizzle-orm";
 import * as tracing from "../../tracing";
+import * as native from "../../native";
 import { getRawDb } from "../bun-db";
 
 beforeEach(() => {
@@ -88,44 +95,6 @@ describe("upsertTitles", () => {
     expect(genres.map((g) => g.genre)).toEqual(["Comedy"]);
   });
 
-  it("preserves existing genres when upsert fails mid-batch (transaction isolation)", async () => {
-    // Insert a title with genres successfully first
-    const originalTitle = makeParsedTitle({
-      id: "movie-3",
-      genres: ["Action"],
-    });
-    await upsertTitles([originalTitle]);
-
-    // Verify genres were inserted
-    const db = getDb();
-    const beforeGenres = await db
-      .select({ genre: titleGenres.genre })
-      .from(titleGenres)
-      .where(eq(titleGenres.titleId, "movie-3"))
-      .all();
-    expect(beforeGenres).toHaveLength(1);
-    expect(beforeGenres[0].genre).toBe("Action");
-
-    // Simulate a failure by spying on the transaction to throw after delete
-    // We do this by observing that after a complete successful upsert, genres
-    // are consistent — not partially updated. The transaction wrapping means
-    // either all changes for a title commit, or none do.
-    const updatedTitle = makeParsedTitle({
-      id: "movie-3",
-      genres: ["Drama", "Comedy"],
-    });
-    await upsertTitles([updatedTitle]);
-
-    const afterGenres = await db
-      .select({ genre: titleGenres.genre })
-      .from(titleGenres)
-      .where(eq(titleGenres.titleId, "movie-3"))
-      .all();
-
-    // Genres should be fully replaced (not a mix of old + new)
-    expect(afterGenres.map((g) => g.genre).sort()).toEqual(["Comedy", "Drama"]);
-  });
-
   it("inserts offers and preserves deep links across upserts", async () => {
     const offer = makeParsedOffer({
       titleId: "movie-4",
@@ -136,7 +105,7 @@ describe("upsertTitles", () => {
     await upsertTitles([title]);
 
     // Manually set a deep link in the DB to simulate an existing deep link
-    const rawDb = (await import("../bun-db")).getRawDb();
+    const rawDb = getRawDb();
     rawDb
       .prepare(
         "UPDATE offers SET deep_link = 'plex://movie/4' WHERE title_id = 'movie-4'",
@@ -221,7 +190,7 @@ describe("upsertTitles", () => {
 });
 
 describe("multi-row writes", () => {
-  // Offer counts straddle the 11-row insert chunk; 13 titles span three batches.
+  // Include sparse and dense titles, repeated providers and repeated titles.
   const OFFER_COUNTS = [0, 1, 5, 11, 12, 15, 25, 3, 3, 3, 3, 3, 0];
 
   function makeBatch(version: string, offerShift: number) {
@@ -327,36 +296,31 @@ describe("multi-row writes", () => {
     ]);
   });
 
-  it("keeps statements under D1's parameter cap and refills offers right after clearing them", async () => {
+  it("rolls back changes to every table when an offer insert fails mid-sync", async () => {
     await upsertTitles(makeBatch("old", 0));
-    const prepare = spyOn(getRawDb(), "prepare");
-    let statements: string[];
-    try {
-      await upsertTitles(makeBatch("new", 2));
-      await insertTitlesIfAbsent(
-        Array.from({ length: 7 }, (_, i) =>
-          makeParsedTitle({ id: `movie-fresh-${i}` }),
-        ),
-      );
-      statements = prepare.mock.calls.map(([query]) => String(query));
-    } finally {
-      prepare.mockRestore();
-    }
-
-    for (const query of statements) {
-      expect(query.split("?").length - 1).toBeLessThanOrEqual(100);
-    }
-    const deletes = statements.flatMap((query, i) =>
-      query.startsWith('delete from "offers"') ? [i] : [],
+    const raw = getRawDb();
+    raw.run("UPDATE offers SET deep_link = 'app://old/' || id");
+    const before = dump();
+    raw.exec(`
+      CREATE TRIGGER reject_offer BEFORE INSERT ON offers
+      WHEN NEW.title_id = 'movie-6'
+      BEGIN
+        SELECT RAISE(ABORT, 'fixture failure after deleting existing offers');
+      END;
+    `);
+    const failure = await upsertTitles(makeBatch("new", 2)).catch(
+      (error: unknown) => error,
     );
-    expect(deletes.length).toBeGreaterThan(0);
-    for (const i of deletes) {
-      expect(statements[i - 1]).toContain('from "offers"');
-      expect(statements[i + 1]).toStartWith('insert into "offers"');
-    }
+    expect(failure).toBeInstanceOf(Error);
+    expect(dump()).toEqual(before);
+    raw.exec("DROP TRIGGER reject_offer");
+    expect(await upsertTitles(makeBatch("retry", 3))).toBe(
+      OFFER_COUNTS.length + 2,
+    );
+    expect(dump().titles[0].title).toBe("retry 0");
   });
 
-  it("writes an import batch of 10 titles with 15 offers in 49 statements", async () => {
+  it("commits 10 titles with 15 offers each in a single transaction", async () => {
     const batch = Array.from({ length: 10 }, (_, i) =>
       makeParsedTitle({
         id: `movie-${i}`,
@@ -365,55 +329,87 @@ describe("multi-row writes", () => {
         ),
       }),
     );
-    const prepare = spyOn(getRawDb(), "prepare");
-    try {
-      await upsertTitles(batch);
-      // 1 providers + 2 × (titles, genre delete, genre insert, scores)
-      // + 10 × (link read, delete, 2 inserts)
-      expect(prepare).toHaveBeenCalledTimes(49);
-    } finally {
-      prepare.mockRestore();
-    }
+    expect(await upsertTitles(batch)).toBe(10);
+    const rows = dump();
+    expect(rows.offers).toHaveLength(150);
+    expect(rows.providers).toHaveLength(15);
+    expect(rows.title_genres).toHaveLength(20);
+    expect(rows.scores).toHaveLength(10);
+    expect(getRawDb().query("PRAGMA foreign_key_check").all()).toEqual([]);
+  });
+
+  it("rolls back newly imported rows on an error and accepts a retry", async () => {
+    const batch = makeBatch("import", 1);
+    const raw = getRawDb();
+    raw.exec(`
+      CREATE TRIGGER reject_genre BEFORE INSERT ON title_genres
+      WHEN NEW.title_id = 'movie-8'
+      BEGIN
+        SELECT RAISE(ABORT, 'fixture error');
+      END;
+    `);
+    const failure = await insertTitlesIfAbsent(batch).catch(
+      (error: unknown) => error,
+    );
+    expect(failure).toBeInstanceOf(Error);
+    for (const rows of Object.values(dump())) expect(rows).toEqual([]);
+    raw.exec("DROP TRIGGER reject_genre");
+    expect(await insertTitlesIfAbsent(batch)).toBe(OFFER_COUNTS.length);
+    expect(await insertTitlesIfAbsent(batch)).toBe(0);
+    const rows = dump();
+    expect(rows.titles.map((t) => t.id)).toEqual(
+      OFFER_COUNTS.map((_, i) => `movie-${i}`),
+    );
+    expect(rows.titles[2].title).toBe("import again");
+    expect(rows.offers.filter((o) => o.title_id === "movie-2")).toEqual([]);
+    expect(rows.title_genres.filter((g) => g.title_id === "movie-1")).toEqual([
+      { title_id: "movie-1", genre: "Late" },
+    ]);
   });
 });
 
-describe("upsertProviderRows", () => {
-  it("inserts new providers", async () => {
-    const db = getDb();
-    await upsertProviderRows(
-      [
-        { id: 8, name: "Netflix", technicalName: "netflix", iconUrl: "n.png" },
-        { id: 9, name: "Prime", technicalName: "prime", iconUrl: "p.png" },
-      ],
-      db,
-    );
+// Exercise the public write paths so these tests see the same transaction and
+// parser-to-SQL conversion as a full sync.
+function syncOne(fields: Partial<ParsedTitle>) {
+  return upsertTitles([makeParsedTitle(fields)]);
+}
 
-    const rows = await db.select().from(providers).all();
+describe("catalog providers", () => {
+  it("takes metadata from the first occurrence of each provider in a batch", async () => {
+    await upsertTitles([
+      makeParsedTitle({
+        offers: [
+          makeParsedOffer(),
+          makeParsedOffer({ providerId: 9, providerName: "Prime" }),
+        ],
+      }),
+      makeParsedTitle({
+        id: "another",
+        offers: [
+          makeParsedOffer({ titleId: "another", providerName: "Duplicate" }),
+        ],
+      }),
+    ]);
+    const rows = await getDb().select().from(providers).all();
     const byId = new Map(rows.map((r) => [r.id, r]));
+    expect(rows).toHaveLength(2);
     expect(byId.get(8)?.name).toBe("Netflix");
     expect(byId.get(8)?.technicalName).toBe("netflix");
     expect(byId.get(9)?.name).toBe("Prime");
   });
 
-  it("updates existing providers on conflict", async () => {
-    const db = getDb();
-    await upsertProviderRows(
-      [{ id: 8, name: "Netflix", technicalName: "netflix", iconUrl: "n1.png" }],
-      db,
-    );
-    await upsertProviderRows(
-      [
-        {
-          id: 8,
-          name: "Netflix Renamed",
-          technicalName: "nf",
-          iconUrl: "n2.png",
-        },
+  it("updates provider metadata on the next sync", async () => {
+    await syncOne({ offers: [makeParsedOffer()] });
+    await syncOne({
+      offers: [
+        makeParsedOffer({
+          providerName: "Netflix Renamed",
+          providerTechnicalName: "nf",
+          providerIconUrl: "n2.png",
+        }),
       ],
-      db,
-    );
-
-    const row = await db
+    });
+    const row = await getDb()
       .select()
       .from(providers)
       .where(eq(providers.id, 8))
@@ -423,21 +419,33 @@ describe("upsertProviderRows", () => {
     expect(row?.iconUrl).toBe("n2.png");
   });
 
-  it("is a no-op for an empty list", async () => {
-    const db = getDb();
-    await upsertProviderRows([], db);
-    const rows = await db.select().from(providers).all();
-    expect(rows).toHaveLength(0);
+  it("is a no-op for empty provider and title lists", async () => {
+    await insertProvidersIfAbsent([]);
+    await upsertTitles([]);
+    await syncOne({ offers: [] });
+    expect(await getDb().select().from(providers).all()).toEqual([]);
+  });
+
+  it("allows registering unsynced subscriptions without overriding synced metadata", async () => {
+    await syncOne({ offers: [makeParsedOffer()] });
+    await insertProvidersIfAbsent(
+      Array.from({ length: 250 }, (_, i) => ({
+        id: i + 1,
+        name: "Service",
+        technicalName: "svc",
+        iconUrl: "service.png",
+      })),
+    );
+    const rows = await getDb().select().from(providers).all();
+    expect(rows).toHaveLength(250);
+    expect(rows.find((r) => r.id === 8)?.name).toBe("Netflix");
   });
 });
 
-describe("upsertTitleRows", () => {
+describe("catalog metadata", () => {
   it("inserts a new title row", async () => {
-    const db = getDb();
-    const title = makeParsedTitle({ id: "movie-row-1", title: "Row Test" });
-    await upsertTitleRows([title], db);
-
-    const row = await db
+    await syncOne({ id: "movie-row-1", title: "Row Test" });
+    const row = await getDb()
       .select()
       .from(titles)
       .where(eq(titles.id, "movie-row-1"))
@@ -446,296 +454,109 @@ describe("upsertTitleRows", () => {
     expect(row?.objectType).toBe("MOVIE");
   });
 
-  it("updates an existing title on conflict and refreshes mutable fields", async () => {
-    const db = getDb();
-    await upsertTitleRows(
-      [
-        makeParsedTitle({
-          id: "movie-row-2",
-          title: "Original",
-          shortDescription: "old",
-        }),
-      ],
-      db,
-    );
-    await upsertTitleRows(
-      [
-        makeParsedTitle({
-          id: "movie-row-2",
-          title: "Renamed",
-          shortDescription: "new",
-        }),
-      ],
-      db,
-    );
-
-    const row = await db
+  it("updates mutable fields and keeps enrichment flags and object type", async () => {
+    await syncOne({
+      id: "movie-row-2",
+      title: "Original",
+      shortDescription: "old",
+    });
+    getRawDb().run(`UPDATE titles SET backdrop_checked=1, offers_checked=1,
+      sa_fetched_at='2026-01-01', updated_at='2000-01-01'`);
+    await syncOne({
+      id: "movie-row-2",
+      title: "Renamed",
+      shortDescription: "new",
+      objectType: "SHOW",
+      originalTitle: "Novi film",
+      releaseYear: 2027,
+      releaseDate: "2027-01-02",
+      runtimeMinutes: 155,
+      originalLanguage: "hr",
+      imdbId: "tt123",
+      tmdbId: "433",
+      posterUrl: "new.png",
+      backdropUrl: "back.png",
+      ageCertification: "PG",
+      tmdbUrl: "/movie/433",
+    });
+    const row = await getDb()
       .select()
       .from(titles)
       .where(eq(titles.id, "movie-row-2"))
       .get();
-    expect(row?.title).toBe("Renamed");
-    expect(row?.shortDescription).toBe("new");
+    expect(row).toMatchObject({
+      id: "movie-row-2",
+      objectType: "MOVIE",
+      title: "Renamed",
+      shortDescription: "new",
+      originalTitle: "Novi film",
+      releaseYear: 2027,
+      releaseDate: "2027-01-02",
+      runtimeMinutes: 155,
+      originalLanguage: "hr",
+      imdbId: "tt123",
+      tmdbId: "433",
+      posterUrl: "new.png",
+      backdropUrl: "back.png",
+      ageCertification: "PG",
+      tmdbUrl: "/movie/433",
+      backdropChecked: 1,
+      offersChecked: 1,
+      saFetchedAt: "2026-01-01",
+    });
+    expect(row?.updatedAt).not.toBe("2000-01-01");
   });
-});
 
-describe("upsertTitleGenres", () => {
-  it("inserts genres for a title", async () => {
-    const db = getDb();
-    await upsertTitleRows([makeParsedTitle({ id: "movie-g-1" })], db);
-    await upsertTitleGenres(
-      [{ id: "movie-g-1", genres: ["Action", "Drama"] }],
-      db,
+  it("deduplicates genres and returns each title once for large input lists", async () => {
+    const ids = Array.from({ length: 250 }, (_, i) => `g-${i}`);
+    await upsertTitles(
+      ids.map((id) =>
+        makeParsedTitle({ id, genres: ["Action", "Drama", "Drama"] }),
+      ),
     );
-
-    const rows = await db
-      .select({ genre: titleGenres.genre })
-      .from(titleGenres)
-      .where(eq(titleGenres.titleId, "movie-g-1"))
-      .all();
-    expect(rows.map((r) => r.genre).sort()).toEqual(["Action", "Drama"]);
+    const result = await getGenresForTitles([...ids, ...ids]);
+    expect(result.size).toBe(ids.length);
+    for (const id of ids)
+      expect(result.get(id)?.sort()).toEqual(["Action", "Drama"]);
   });
 
   it("replaces existing genres rather than appending", async () => {
-    const db = getDb();
-    await upsertTitleRows([makeParsedTitle({ id: "movie-g-2" })], db);
-    await upsertTitleGenres([{ id: "movie-g-2", genres: ["Action"] }], db);
-    await upsertTitleGenres(
-      [{ id: "movie-g-2", genres: ["Comedy", "Romance"] }],
-      db,
-    );
-
-    const rows = await db
-      .select({ genre: titleGenres.genre })
-      .from(titleGenres)
-      .where(eq(titleGenres.titleId, "movie-g-2"))
-      .all();
-    expect(rows.map((r) => r.genre).sort()).toEqual(["Comedy", "Romance"]);
+    await syncOne({ id: "movie-g-2", genres: ["Action"] });
+    await syncOne({ id: "movie-g-2", genres: ["Comedy", "Romance"] });
+    expect(
+      (await getGenresForTitles(["movie-g-2"])).get("movie-g-2")?.sort(),
+    ).toEqual(["Comedy", "Romance"]);
   });
 
-  it("clears all genres when given an empty list", async () => {
-    const db = getDb();
-    await upsertTitleRows([makeParsedTitle({ id: "movie-g-3" })], db);
-    await upsertTitleGenres([{ id: "movie-g-3", genres: ["Action"] }], db);
-    await upsertTitleGenres([{ id: "movie-g-3", genres: [] }], db);
-
-    const rows = await db
-      .select({ genre: titleGenres.genre })
-      .from(titleGenres)
-      .where(eq(titleGenres.titleId, "movie-g-3"))
-      .all();
-    expect(rows).toHaveLength(0);
+  it.each([
+    { state: "empty", genres: new Array<string>() },
+    { state: "absent", genres: undefined },
+  ])("clears genres when $state", async ({ genres }) => {
+    await syncOne({ id: "movie-g-3", genres: ["Action"] });
+    await syncOne({ id: "movie-g-3", genres });
+    expect((await getGenresForTitles(["movie-g-3"])).size).toBe(0);
   });
 
-  it("treats undefined genres the same as an empty list", async () => {
-    const db = getDb();
-    await upsertTitleRows([makeParsedTitle({ id: "movie-g-4" })], db);
-    await upsertTitleGenres([{ id: "movie-g-4", genres: ["Action"] }], db);
-    await upsertTitleGenres([{ id: "movie-g-4", genres: undefined }], db);
-
-    const rows = await db
-      .select({ genre: titleGenres.genre })
-      .from(titleGenres)
-      .where(eq(titleGenres.titleId, "movie-g-4"))
-      .all();
-    expect(rows).toHaveLength(0);
-  });
-});
-
-describe("mergeOffers", () => {
-  it("inserts offers for a title", async () => {
-    const db = getDb();
-    await upsertProviderRows(
-      [{ id: 8, name: "Netflix", technicalName: "netflix", iconUrl: "n.png" }],
-      db,
-    );
-    await upsertTitleRows([makeParsedTitle({ id: "movie-o-1" })], db);
-
-    const offer = makeParsedOffer({
-      titleId: "movie-o-1",
-      providerId: 8,
-      monetizationType: "FLATRATE",
-    });
-    await mergeOffers([{ id: "movie-o-1", offers: [offer] }], db);
-
-    const rows = await db
-      .select()
-      .from(offers)
-      .where(eq(offers.titleId, "movie-o-1"))
-      .all();
-    expect(rows).toHaveLength(1);
-    expect(rows[0].providerId).toBe(8);
-    expect(rows[0].monetizationType).toBe("FLATRATE");
-  });
-
-  it("preserves existing deep links across merges", async () => {
-    const db = getDb();
-    await upsertProviderRows(
-      [{ id: 8, name: "Netflix", technicalName: "netflix", iconUrl: "n.png" }],
-      db,
-    );
-    await upsertTitleRows([makeParsedTitle({ id: "movie-o-2" })], db);
-
-    const offer = makeParsedOffer({
-      titleId: "movie-o-2",
-      providerId: 8,
-      monetizationType: "FLATRATE",
-    });
-    await mergeOffers([{ id: "movie-o-2", offers: [offer] }], db);
-
-    // Stamp a deep link as if the SA enrichment had filled it in
-    const rawDb = (await import("../bun-db")).getRawDb();
-    rawDb
-      .prepare(
-        "UPDATE offers SET deep_link = 'plex://movie/4' WHERE title_id = 'movie-o-2'",
-      )
-      .run();
-
-    // Re-merge with the same offer payload — deep link must survive
-    await mergeOffers([{ id: "movie-o-2", offers: [offer] }], db);
-
-    const row = rawDb
-      .prepare("SELECT deep_link FROM offers WHERE title_id = 'movie-o-2'")
-      .get() as { deep_link: string | null };
-    expect(row?.deep_link).toBe("plex://movie/4");
-  });
-
-  it("preserves deep links across canonical provider remaps", async () => {
-    const db = getDb();
-    // Seed both the duplicate (1899) and canonical (384) HBO Max IDs
-    await upsertProviderRows(
-      [
-        {
-          id: 1899,
-          name: "HBO Max",
-          technicalName: "hbo_max",
-          iconUrl: "h.png",
-        },
-        { id: 384, name: "HBO Max", technicalName: "hbo", iconUrl: "h.png" },
-      ],
-      db,
-    );
-    await upsertTitleRows([makeParsedTitle({ id: "movie-o-3" })], db);
-
-    const dupOffer = makeParsedOffer({
-      titleId: "movie-o-3",
-      providerId: 1899,
-      monetizationType: "FLATRATE",
-    });
-    await mergeOffers([{ id: "movie-o-3", offers: [dupOffer] }], db);
-
-    const rawDb = (await import("../bun-db")).getRawDb();
-    rawDb
-      .prepare(
-        "UPDATE offers SET deep_link = 'plex://movie/hbo' WHERE title_id = 'movie-o-3'",
-      )
-      .run();
-
-    // Now the parser produces the canonical ID — the deep link should still be picked up
-    const canonicalOffer = makeParsedOffer({
-      titleId: "movie-o-3",
-      providerId: 384,
-      monetizationType: "FLATRATE",
-    });
-    await mergeOffers([{ id: "movie-o-3", offers: [canonicalOffer] }], db);
-
-    const row = rawDb
-      .prepare("SELECT deep_link FROM offers WHERE title_id = 'movie-o-3'")
-      .get() as { deep_link: string | null };
-    expect(row?.deep_link).toBe("plex://movie/hbo");
-  });
-
-  it("is a no-op when newOffers is empty (preserves existing offers)", async () => {
-    const db = getDb();
-    await upsertProviderRows(
-      [{ id: 8, name: "Netflix", technicalName: "netflix", iconUrl: "n.png" }],
-      db,
-    );
-    await upsertTitleRows([makeParsedTitle({ id: "movie-o-4" })], db);
-    const offer = makeParsedOffer({ titleId: "movie-o-4", providerId: 8 });
-    await mergeOffers([{ id: "movie-o-4", offers: [offer] }], db);
-
-    await mergeOffers([{ id: "movie-o-4", offers: [] }], db);
-
-    const rows = await db
-      .select()
-      .from(offers)
-      .where(eq(offers.titleId, "movie-o-4"))
-      .all();
-    expect(rows).toHaveLength(1);
-  });
-});
-
-describe("upsertScores", () => {
-  it("inserts a new score row", async () => {
-    const db = getDb();
-    await upsertTitleRows([makeParsedTitle({ id: "movie-s-1" })], db);
-    await upsertScores(
-      [
-        {
-          id: "movie-s-1",
-          scores: { imdbScore: 7.5, imdbVotes: 100, tmdbScore: 6.9 },
-        },
-      ],
-      db,
-    );
-
-    const row = await db
-      .select()
-      .from(scores)
-      .where(eq(scores.titleId, "movie-s-1"))
-      .get();
-    expect(row?.imdbScore).toBe(7.5);
-    expect(row?.imdbVotes).toBe(100);
-    expect(row?.tmdbScore).toBe(6.9);
-  });
-
-  it("updates existing scores on conflict", async () => {
-    const db = getDb();
-    await upsertTitleRows([makeParsedTitle({ id: "movie-s-2" })], db);
-    await upsertScores(
-      [
-        {
-          id: "movie-s-2",
-          scores: { imdbScore: 6.0, imdbVotes: 50, tmdbScore: 5.5 },
-        },
-      ],
-      db,
-    );
-    await upsertScores(
-      [
-        {
-          id: "movie-s-2",
-          scores: { imdbScore: 8.1, imdbVotes: 999, tmdbScore: 8.0 },
-        },
-      ],
-      db,
-    );
-
-    const row = await db
-      .select()
-      .from(scores)
-      .where(eq(scores.titleId, "movie-s-2"))
-      .get();
-    expect(row?.imdbScore).toBe(8.1);
-    expect(row?.imdbVotes).toBe(999);
-    expect(row?.tmdbScore).toBe(8.0);
+  it("inserts and updates scores on conflict", async () => {
+    const first = { imdbScore: 7.5, imdbVotes: 100, tmdbScore: 6.9 };
+    const second = { imdbScore: 8.1, imdbVotes: 999, tmdbScore: 8.0 };
+    for (const values of [first, second]) {
+      await syncOne({ id: "movie-s-1", scores: values });
+      const row = await getDb()
+        .select()
+        .from(scores)
+        .where(eq(scores.titleId, "movie-s-1"))
+        .get();
+      expect(row).toEqual({ titleId: "movie-s-1", ...values });
+    }
   });
 
   it("accepts null score values", async () => {
-    const db = getDb();
-    await upsertTitleRows([makeParsedTitle({ id: "movie-s-3" })], db);
-    await upsertScores(
-      [
-        {
-          id: "movie-s-3",
-          scores: { imdbScore: null, imdbVotes: null, tmdbScore: null },
-        },
-      ],
-      db,
-    );
-
-    const row = await db
+    await syncOne({
+      id: "movie-s-3",
+      scores: { imdbScore: null, imdbVotes: null, tmdbScore: null },
+    });
+    const row = await getDb()
       .select()
       .from(scores)
       .where(eq(scores.titleId, "movie-s-3"))
@@ -744,6 +565,79 @@ describe("upsertScores", () => {
     expect(row?.imdbVotes).toBeNull();
     expect(row?.tmdbScore).toBeNull();
   });
+
+  it("preserves fractional runtime minutes accepted by the tracking API", async () => {
+    const title = makeParsedTitle({ runtimeMinutes: 94.5 });
+    expect(await insertTitlesIfAbsent([title])).toBe(1);
+    expect((await getTitleById(title.id))?.runtime_minutes).toBe(94.5);
+  });
+});
+
+describe("catalog offers", () => {
+  it("stores offer fields under the parent title", async () => {
+    const offer = makeParsedOffer({
+      titleId: "movie-o-1",
+      providerId: 8,
+      monetizationType: "RENT",
+      presentationType: "HD",
+      priceValue: 3.99,
+      priceCurrency: "EUR",
+      availableTo: "2027-02-01",
+    });
+    await syncOne({ id: "movie-o-1", offers: [offer] });
+    const rows = await getDb()
+      .select()
+      .from(offers)
+      .where(eq(offers.titleId, "movie-o-1"))
+      .all();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      providerId: 8,
+      monetizationType: "RENT",
+      presentationType: "HD",
+      url: offer.url,
+      priceValue: 3.99,
+      priceCurrency: "EUR",
+      availableTo: "2027-02-01",
+    });
+  });
+
+  it.each([
+    [1899, 384],
+    [119, 9],
+  ])("preserves deep links when remapping %i to %i", async (oldId, newId) => {
+    const id = "movie-o-3";
+    await syncOne({
+      id,
+      offers: [makeParsedOffer({ titleId: id, providerId: oldId })],
+    });
+    getRawDb().run("UPDATE offers SET deep_link='app://deep'");
+    await syncOne({
+      id,
+      offers: [
+        makeParsedOffer({ titleId: id, providerId: newId }),
+        makeParsedOffer({
+          titleId: id,
+          providerId: newId,
+          monetizationType: "BUY",
+        }),
+      ],
+    });
+    const rows = getRawDb()
+      .query("SELECT monetization_type, deep_link FROM offers ORDER BY id")
+      .all();
+    expect(rows).toEqual([
+      { monetization_type: "FLATRATE", deep_link: "app://deep" },
+      { monetization_type: "BUY", deep_link: null },
+    ]);
+  });
+
+  it("leaves offers untouched when no fresh data is supplied", async () => {
+    await syncOne({ offers: [makeParsedOffer()] });
+    const existing = await getDb().select().from(offers).all();
+    await syncOne({ offers: [] });
+    expect(await getDb().select().from(offers).all()).toEqual(existing);
+  });
 });
 
 describe("getGenres / getLanguages — TTL cache", () => {
@@ -751,9 +645,7 @@ describe("getGenres / getLanguages — TTL cache", () => {
 
   beforeEach(() => {
     invalidateFilterCaches();
-    traceSpy = spyOn(tracing, "traceDbQuery").mockImplementation(
-      (_name: any, fn: any) => fn(),
-    );
+    traceSpy = spyOn(tracing, "traceDbQuery");
   });
 
   afterEach(() => {
@@ -761,18 +653,38 @@ describe("getGenres / getLanguages — TTL cache", () => {
     invalidateFilterCaches();
   });
 
-  it("getGenres: returns cached value on second call without hitting DB", async () => {
-    await getGenres(); // prime the cache
-    traceSpy.mockClear();
-    await getGenres();
-    expect(traceSpy).not.toHaveBeenCalled();
+  it.each([
+    { name: "genres", read: getGenres },
+    { name: "languages", read: getLanguages },
+  ])(
+    "shares concurrent $name reads but evicts outstanding queries on sync",
+    async ({ read }) => {
+      const pending = read();
+      expect(read()).toBe(pending);
+      invalidateFilterCaches();
+      await pending;
+      await read();
+      await read();
+      expect(traceSpy).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it("allows retry after a transient query failure", async () => {
+    const query = spyOn(native, "nativeQuery").mockRejectedValueOnce(
+      new Error("test failure"),
+    );
+    try {
+      const failure = await getGenres().catch((error: unknown) => error);
+      expect(failure).toBeInstanceOf(Error);
+    } finally {
+      query.mockRestore();
+    }
+    expect(await getGenres()).toEqual([]);
+    expect(traceSpy).toHaveBeenCalledTimes(2);
   });
 });
 
 // ─── getTitlesByTmdbIds ───────────────────────────────────────────────────────
-
-import { getTitlesByTmdbIds } from "./titles";
-import type { ParsedOffer } from "../../tmdb/parser";
 
 describe("getTitlesByTmdbIds", () => {
   it("returns [] for empty input", async () => {
@@ -921,7 +833,7 @@ describe("getTitleLabels", () => {
     expect(result.has("missing-title")).toBe(false);
   });
 
-  it("returns every title past the D1 parameter cap", async () => {
+  it("returns every label for a large list", async () => {
     const ids = Array.from({ length: 101 }, (_, i) => `label-chunk-${i}`);
     await upsertTitles(
       ids.map((id, i) =>
@@ -943,7 +855,44 @@ describe("getTitleLabels", () => {
 });
 
 describe("insertTitlesIfAbsent", () => {
-  it("inserts titles past one chunk and leaves an existing title unchanged", async () => {
+  it("only imports one complete version when two requests add the same title", async () => {
+    const competing = ["first", "second"].map((version, index) =>
+      makeParsedTitle({
+        title: version,
+        genres: [version],
+        offers: [
+          makeParsedOffer({ providerId: index + 10, providerName: version }),
+        ],
+      }),
+    );
+    const counts = await Promise.all(
+      competing.map((title) => insertTitlesIfAbsent([title])),
+    );
+    expect(counts.toSorted()).toEqual([0, 1]);
+    const winner = competing[counts.indexOf(1)];
+    const row = await getTitleById(winner.id);
+    expect(row?.title).toBe(winner.title);
+    expect(row?.genres).toEqual(winner.genres);
+    expect(row?.offers).toHaveLength(1);
+    expect(row?.offers[0].provider_name).toBe(winner.title);
+    expect(await getDb().select().from(providers).all()).toHaveLength(1);
+  });
+
+  it("prevents a new imported title from renaming a known provider", async () => {
+    await syncOne({ offers: [makeParsedOffer()] });
+    await insertTitlesIfAbsent([
+      makeParsedTitle({
+        id: "movie-new",
+        offers: [
+          makeParsedOffer({ titleId: "movie-new", providerName: "Different" }),
+        ],
+      }),
+    ]);
+    const imported = await getTitleById("movie-new");
+    expect(imported?.offers[0].provider_name).toBe("Netflix");
+  });
+
+  it("inserts new titles and leaves existing titles and providers unchanged", async () => {
     await upsertTitles([
       makeParsedTitle({
         id: "movie-keep",

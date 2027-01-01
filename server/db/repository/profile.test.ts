@@ -12,7 +12,11 @@ import {
   follow,
 } from "../repository";
 import { getDb, watchedTitles } from "../schema";
-import { getUserPublicProfile } from "./profile";
+import {
+  getActivitySettings,
+  getUserPublicProfile,
+  setActivitySettings,
+} from "./profile";
 import { followPerson } from "./person-follows";
 import { sql } from "drizzle-orm";
 
@@ -26,6 +30,44 @@ beforeEach(async () => {
 
 afterAll(() => {
   teardownTestDb();
+});
+
+it("keeps historical watch counts public while gating the profile breakdown", async () => {
+  await updateProfilePublic(userId, "private");
+  await upsertTitles([makeParsedTitle({ id: "film", runtimeMinutes: 122 })]);
+  await trackTitle("film", userId);
+  await watchTitle("film", userId);
+
+  const hidden = await getUserPublicProfile("testuser");
+  expect(hidden?.overview.watched_movies).toBe(1);
+  expect(hidden?.overview.watch_time_minutes).toBe(0);
+  expect(hidden?.overview.tracked_movies).toBe(0);
+  expect(hidden?.monthly).toEqual([]);
+  expect(hidden?.genres).toEqual([]);
+
+  const own = await getUserPublicProfile("testuser", true, userId);
+  expect(own?.overview.watch_time_minutes).toBe(122);
+  expect(own?.overview.tracked_movies).toBe(1);
+  expect(own?.monthly).toHaveLength(12);
+  expect(own?.genres).toContainEqual({ genre: "Drama", count: 1 });
+});
+
+it("rolls back activity visibility if any part of the update fails", async () => {
+  await setActivitySettings(userId, { enabled: false });
+  getDb().run(sql`
+    CREATE TEMP TRIGGER reject_visibility BEFORE INSERT ON activity_kind_visibility
+    BEGIN SELECT RAISE(ABORT, 'test rejection'); END
+  `);
+  await expect(
+    setActivitySettings(userId, {
+      enabled: true,
+      kindVisibility: { rating_title: "private" },
+    }),
+  ).rejects.toThrow();
+  expect(await getActivitySettings(userId)).toEqual({
+    enabled: false,
+    kind_visibility: {},
+  });
 });
 
 describe("getUserPublicProfile movie sort order", () => {

@@ -2449,102 +2449,75 @@ describe("PATCH /track/:id/remind-on-release", () => {
     ).toHaveLength(0);
   });
 
-  it("persists the reminder flag before a DO can dispatch during enqueue", async () => {
-    const { runWithEnv } = await import("../jobs/backend");
-    const { handleReleaseReminder } = await import("../jobs/release-reminders");
-    const previousBackend = CONFIG.JOB_QUEUE_BACKEND;
+  function changeReminder(enabled: boolean) {
+    return app.request("/track/movie-123/remind-on-release", {
+      method: "PATCH",
+      headers: { ...headers(), "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled }),
+    });
+  }
+
+  function reminderFlag() {
+    return getRawDb()
+      .query(
+        "SELECT remind_on_release AS enabled FROM tracked WHERE title_id = 'movie-123'",
+      )
+      .get();
+  }
+
+  it("persists the flag before enqueueing and does not undo a completed reminder", async () => {
     const releaseDate = new Date(Date.now() + 86_400_000)
       .toISOString()
       .slice(0, 10);
     await upsertTitles([makeParsedTitle({ releaseDate })]);
-    const namespace = {
-      idFromName: (name: string) => name,
-      get: () => ({
-        fetch: async (request: Request) => {
-          const body = (await request.json()) as { data?: string };
-          if (new URL(request.url).pathname === "/enqueue") {
-            const flag = getRawDb()
-              .query(
-                "SELECT remind_on_release AS enabled FROM tracked WHERE title_id = 'movie-123'",
-              )
-              .get() as { enabled: number };
-            expect(flag.enabled).toBe(1);
-            // Simulate the scheduled time passing while the RPC is in flight.
-            await handleReleaseReminder(JSON.parse(body.data!));
-          }
-          return Response.json({ ok: true });
-        },
-      }),
-    } as unknown as DurableObjectNamespace;
-    try {
-      CONFIG.JOB_QUEUE_BACKEND = "durable-object";
-      const res = await runWithEnv(
-        { DB: {} as D1Database, JOB_QUEUE_DO: namespace },
-        () =>
-          app.request("/track/movie-123/remind-on-release", {
-            method: "PATCH",
-            headers: { ...headers(), "Content-Type": "application/json" },
-            body: JSON.stringify({ enabled: true }),
-          }),
-      );
-      expect(res.status).toBe(200);
-      const flag = getRawDb()
+    // The local queue and tracked titles share the same SQLite connection.
+    // Finish the reminder immediately after insertion to exercise ordering.
+    getRawDb().exec(`
+      CREATE TEMP TRIGGER verify_reminder BEFORE INSERT ON jobs
+      WHEN NEW.name = 'release-reminder' AND NOT EXISTS (
+        SELECT 1 FROM tracked WHERE title_id = json_extract(NEW.data,'$.titleId')
+          AND user_id = json_extract(NEW.data,'$.userId') AND remind_on_release = 1
+      )
+      BEGIN SELECT RAISE(ABORT, 'reminder not enabled'); END;
+      CREATE TEMP TRIGGER finish_reminder AFTER INSERT ON jobs
+      WHEN NEW.name = 'release-reminder'
+      BEGIN
+        UPDATE tracked SET remind_on_release = 0
+        WHERE title_id = json_extract(NEW.data,'$.titleId') AND user_id = json_extract(NEW.data,'$.userId');
+        UPDATE jobs SET status = 'completed' WHERE id = NEW.id;
+      END;
+    `);
+    expect((await changeReminder(true)).status).toBe(200);
+    expect(reminderFlag()).toEqual({ enabled: 0 });
+    expect(
+      getRawDb()
         .query(
-          "SELECT remind_on_release AS enabled FROM tracked WHERE title_id = 'movie-123'",
+          "SELECT status, max_attempts FROM jobs WHERE name = 'release-reminder'",
         )
-        .get() as { enabled: number };
-      expect(flag.enabled).toBe(0); // Completed during enqueue; the route must not re-enable it.
-    } finally {
-      CONFIG.JOB_QUEUE_BACKEND = previousBackend;
-    }
+        .get(),
+    ).toEqual({ status: "completed", max_attempts: 3 });
   });
 
   it("keeps reminders disabled when queue creation or cancellation fails", async () => {
-    const { runWithEnv } = await import("../jobs/backend");
-    const previousBackend = CONFIG.JOB_QUEUE_BACKEND;
     const releaseDate = new Date(Date.now() + 86_400_000)
       .toISOString()
       .slice(0, 10);
     await upsertTitles([makeParsedTitle({ releaseDate })]);
-    let failingPath = "/enqueue";
-    const namespace = {
-      idFromName: (name: string) => name,
-      get: () => ({
-        fetch: async (request: Request) => {
-          if (new URL(request.url).pathname === failingPath)
-            throw new Error("Queue unavailable");
-          return Response.json({ ok: true });
-        },
-      }),
-    } as unknown as DurableObjectNamespace;
-    try {
-      CONFIG.JOB_QUEUE_BACKEND = "durable-object";
-      app.onError(() => new Response("Queue unavailable", { status: 503 }));
-      for (const enabled of [true, false]) {
-        if (!enabled) {
-          failingPath = "/cancel-reminder";
-          getRawDb().run("UPDATE tracked SET remind_on_release = 1");
-        }
-        const res = await runWithEnv(
-          { DB: {} as D1Database, JOB_QUEUE_DO: namespace },
-          () =>
-            app.request("/track/movie-123/remind-on-release", {
-              method: "PATCH",
-              headers: { ...headers(), "Content-Type": "application/json" },
-              body: JSON.stringify({ enabled }),
-            }),
-        );
-        expect(res.status).toBe(503);
-        const flag = getRawDb()
-          .query(
-            "SELECT remind_on_release AS enabled FROM tracked WHERE title_id = 'movie-123'",
-          )
-          .get() as { enabled: number };
-        expect(flag.enabled).toBe(0);
-      }
-    } finally {
-      CONFIG.JOB_QUEUE_BACKEND = previousBackend;
-    }
+    const db = getRawDb();
+    app.onError(() => new Response("Queue unavailable", { status: 503 }));
+    db.exec(`CREATE TEMP TRIGGER block_enqueue BEFORE INSERT ON jobs
+      WHEN NEW.name = 'release-reminder'
+      BEGIN SELECT RAISE(ABORT, 'queue unavailable'); END;`);
+    expect((await changeReminder(true)).status).toBe(503);
+    expect(reminderFlag()).toEqual({ enabled: 0 });
+    db.exec("DROP TRIGGER block_enqueue");
+    expect((await changeReminder(true)).status).toBe(200);
+    expect(reminderFlag()).toEqual({ enabled: 1 });
+    db.exec(`CREATE TEMP TRIGGER block_cancel BEFORE DELETE ON jobs
+      WHEN OLD.name = 'release-reminder'
+      BEGIN SELECT RAISE(ABORT, 'queue unavailable'); END;`);
+    expect((await changeReminder(false)).status).toBe(503);
+    expect(reminderFlag()).toEqual({ enabled: 0 });
   });
 
   it("returns 401 without auth", async () => {

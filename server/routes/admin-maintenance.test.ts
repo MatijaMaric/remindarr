@@ -4,11 +4,16 @@ import {
   expect,
   beforeEach,
   afterAll,
-  mock,
-  spyOn,
   afterEach,
 } from "bun:test";
 import { Hono } from "hono";
+import { CONFIG } from "../config";
+import { registerBackupJob } from "../jobs/backup";
+import { getRecentJobs, registerCron } from "../jobs/queue";
+import { processJobs } from "../jobs/worker";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { setupTestDb, teardownTestDb } from "../test-utils/setup";
 import {
   createUser,
@@ -45,9 +50,13 @@ function createMockAuth() {
 
 let app: Hono<AppEnv>;
 let adminCookie: string;
+const originalBackup = CONFIG.BACKUP_DIR;
+const originalEnabled = CONFIG.ENABLE_BACKGROUND_JOBS;
 
 beforeEach(async () => {
   setupTestDb();
+  CONFIG.ENABLE_BACKGROUND_JOBS = true;
+  CONFIG.BACKUP_DIR = "";
   const hash = await Bun.password.hash("admin123");
   const adminId = await createUser(
     "admin",
@@ -67,6 +76,11 @@ beforeEach(async () => {
   });
   app.use("/maintenance/*", requireAuth, requireAdmin);
   app.route("/maintenance", maintenanceApp);
+});
+
+afterEach(() => {
+  CONFIG.BACKUP_DIR = originalBackup;
+  CONFIG.ENABLE_BACKGROUND_JOBS = originalEnabled;
 });
 
 afterAll(() => {
@@ -103,14 +117,31 @@ describe("POST /maintenance/flush-cache", () => {
 });
 
 describe("POST /maintenance/run-jobs", () => {
-  it("returns queued array", async () => {
+  it("queues the registered schedules", async () => {
+    registerCron("sync-titles", "0 3 * * *");
     const res = await app.request("/maintenance/run-jobs", {
       method: "POST",
       headers: { Cookie: adminCookie },
     });
     expect(res.status).toBe(200);
     const body = await res.json();
-    expect(Array.isArray(body.queued)).toBe(true);
+    expect(body.queued).toEqual(["sync-titles"]);
+    expect(getRecentJobs()).toMatchObject([
+      { name: "sync-titles", status: "pending" },
+    ]);
+  });
+
+  it("does not claim maintenance was scheduled while jobs are disabled", async () => {
+    CONFIG.ENABLE_BACKGROUND_JOBS = false;
+    registerCron("sync-titles", "0 3 * * *");
+    for (const action of ["run-jobs", "backup"]) {
+      const res = await app.request(`/maintenance/${action}`, {
+        method: "POST",
+        headers: { Cookie: adminCookie },
+      });
+      expect(res.status).toBe(503);
+    }
+    expect(getRecentJobs()).toHaveLength(0);
   });
 
   it("returns 401 without auth", async () => {
@@ -120,14 +151,38 @@ describe("POST /maintenance/run-jobs", () => {
 });
 
 describe("POST /maintenance/backup", () => {
-  it("returns queued: true", async () => {
+  it("queues the configured handler and produces a database snapshot", async () => {
+    const dir = fs.mkdtempSync(
+      path.join(os.tmpdir(), "remindarr-manual-backup-"),
+    );
+    try {
+      CONFIG.BACKUP_DIR = dir;
+      registerBackupJob();
+      const res = await app.request("/maintenance/backup", {
+        method: "POST",
+        headers: { Cookie: adminCookie },
+      });
+      expect(res.status).toBe(200);
+      const body = await res.json();
+      expect(body.queued).toBe(true);
+      await processJobs();
+      expect(getRecentJobs()).toMatchObject([
+        { name: "backup-db", status: "completed" },
+      ]);
+      expect(fs.readdirSync(dir)).toHaveLength(1);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("explains missing backup configuration without enqueueing an unusable job", async () => {
     const res = await app.request("/maintenance/backup", {
       method: "POST",
       headers: { Cookie: adminCookie },
     });
-    expect(res.status).toBe(200);
-    const body = await res.json();
-    expect(body.queued).toBe(true);
+    expect(res.status).toBe(503);
+    expect((await res.json()).error).toContain("BACKUP_DIR");
+    expect(getRecentJobs()).toHaveLength(0);
   });
 
   it("returns 401 without auth", async () => {

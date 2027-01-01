@@ -20,8 +20,10 @@ import {
   trackTitle,
   createUser,
   getOffersForTitle,
+  setOwnedFormats,
 } from "../db/repository";
 import {
+  makeParsedOffer,
   makeParsedTitle,
   makeTmdbDiscoverMovie,
   makeTmdbDiscoverTv,
@@ -40,9 +42,11 @@ const browseApp = (await import("./browse")).default;
 
 let app: Hono<AppEnv>;
 let spies: ReturnType<typeof spyOn>[] = [];
+const previousKey = CONFIG.TMDB_API_KEY;
 
 beforeEach(() => {
   setupTestDb();
+  CONFIG.TMDB_API_KEY = "test-key";
   initCache(new MemoryCache(1000));
 
   app = new Hono<AppEnv>();
@@ -85,12 +89,112 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  CONFIG.TMDB_API_KEY = previousKey;
   for (const spy of spies) spy.mockRestore();
   spies = [];
 });
 
 afterAll(() => {
   teardownTestDb();
+});
+
+describe("GET /browse without a TMDB key", () => {
+  beforeEach(() => {
+    CONFIG.TMDB_API_KEY = "";
+  });
+
+  it("uses the stored catalog with filters and never asks TMDB for discovery or enrichment", async () => {
+    const offer = makeParsedOffer();
+    const movie = makeParsedTitle({ offers: [offer] });
+    await upsertTitles([
+      movie,
+      makeParsedTitle({ id: "movie-2", title: "Not available" }),
+    ]);
+    const res = await app.request(
+      "/browse?category=popular&type=MOVIE&genre=Action%20%26%20Adventure&provider=8&language=en,hr&min_rating=7&year_min=2010",
+    );
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      titles: [{ ...movie, isTracked: false }],
+      page: 1,
+      totalPages: 1,
+      totalResults: 1,
+    });
+    expect(tmdbClient.discoverMovies).not.toHaveBeenCalled();
+    expect(tmdbClient.getMovieGenres).not.toHaveBeenCalled();
+    expect(tmdbClient.cachedFetchMovieDetails).not.toHaveBeenCalled();
+  });
+
+  it("limits the upcoming category to the next six months", async () => {
+    const date = new Date();
+    date.setDate(date.getDate() + 14);
+    await upsertTitles([
+      makeParsedTitle({ id: "movie-1", releaseDate: "1990-01-02" }),
+      makeParsedTitle({
+        id: "movie-2",
+        releaseDate: date.toISOString().slice(0, 10),
+      }),
+      makeParsedTitle({ id: "movie-3", releaseDate: "2199-01-01" }),
+    ]);
+    const res = await app.request("/browse?category=upcoming");
+    const body = await res.json();
+    expect(body.totalResults).toBe(1);
+    expect(body.titles[0].id).toBe("movie-2");
+  });
+
+  it("ranks by stored score and paginates 20 results per type without repeating titles", async () => {
+    await upsertTitles([
+      ...Array.from({ length: 21 }, (_, n) =>
+        makeParsedTitle({
+          id: `movie-${n}`,
+          scores: { imdbScore: null, imdbVotes: null, tmdbScore: n / 3 },
+        }),
+      ),
+      makeParsedTitle({ id: "tv-9", objectType: "SHOW" }),
+    ]);
+    const first = await (
+      await app.request("/browse?category=top_rated")
+    ).json();
+    const second = await (
+      await app.request("/browse?category=top_rated&page=2")
+    ).json();
+    expect(first.totalResults).toBe(22);
+    expect(first.totalPages).toBe(2);
+    expect(first.titles).toHaveLength(21);
+    expect(first.titles[0].id).toBe("movie-20");
+    expect(first.titles[1].id).toBe("tv-9");
+    expect(second.titles).toHaveLength(1);
+    expect(second.titles[0].id).toBe("movie-0");
+    expect(second.totalResults).toBe(22);
+  });
+
+  it("includes owned copies under onlyMine, and never shares the viewer's overlay", async () => {
+    const userId = await createUser("owner", "hash");
+    await upsertTitles([makeParsedTitle(), makeParsedTitle({ id: "movie-2" })]);
+    await setOwnedFormats(userId, "movie-123", ["dvd"]);
+    await trackTitle("movie-123", userId);
+    const authed = new Hono<AppEnv>();
+    authed.use("*", async (c, next) => {
+      c.set("user", {
+        id: userId,
+        username: "owner",
+        name: null,
+        role: null,
+        is_admin: false,
+      });
+      await next();
+    });
+    authed.route("/browse", browseApp);
+    const res = await authed.request("/browse?category=popular&onlyMine=true");
+    expect(res.headers.get("Cache-Control")).toBe("private, no-store");
+    const owner = await res.json();
+    expect(owner.totalResults).toBe(1);
+    expect(owner.titles[0].isTracked).toBe(true);
+    const anon = await (
+      await app.request("/browse?category=popular&provider=owned")
+    ).json();
+    expect(anon.titles).toEqual([]);
+  });
 });
 
 describe("GET /browse", () => {
@@ -481,6 +585,25 @@ describe("GET /browse", () => {
     expect(body.titles[0].isTracked).toBe(true);
   });
 
+  it("does not re-enrich or rewrite offers already present in the local catalog", async () => {
+    const stored = makeParsedTitle({ offers: [makeParsedOffer()] });
+    await upsertTitles([stored]);
+    const writes = spyOn(repository, "upsertTitles");
+    spies.push(writes);
+    spyOn(tmdbClient, "discoverMovies").mockResolvedValueOnce({
+      results: [makeTmdbDiscoverMovie({ id: 123 })],
+      total_pages: 1,
+      total_results: 1,
+      page: 1,
+    });
+    const body = await (
+      await app.request("/browse?category=popular&type=MOVIE")
+    ).json();
+    expect(body.titles).toEqual([{ ...stored, isTracked: false }]);
+    expect(tmdbClient.cachedFetchMovieDetails).not.toHaveBeenCalled();
+    expect(writes).not.toHaveBeenCalled();
+  });
+
   it("persists titles with offers to database", async () => {
     const movie = makeTmdbDiscoverMovie({ id: 900 });
     (tmdbClient.discoverMovies as any).mockResolvedValueOnce({
@@ -709,7 +832,7 @@ describe("GET /browse", () => {
     it("treats a cache read failure as a miss and still returns discover results", async () => {
       spies.push(
         spyOn(MemoryCache.prototype, "get").mockRejectedValueOnce(
-          new Error("KV timeout"),
+          new Error("Cache timeout"),
         ),
       );
       const movie = makeTmdbDiscoverMovie({ id: 5150 });
@@ -733,7 +856,7 @@ describe("GET /browse", () => {
     it("returns the page when the browse cache write throws", async () => {
       spies.push(
         spyOn(MemoryCache.prototype, "set").mockRejectedValueOnce(
-          new Error("KV put failed"),
+          new Error("Cache write failed"),
         ),
       );
       const movie = makeTmdbDiscoverMovie({ id: 6160 });
@@ -757,7 +880,7 @@ describe("GET /browse", () => {
     it("falls through to TMDB enrichment when the title lookup throws", async () => {
       spies.push(
         spyOn(repository, "getTitlesByTmdbIds").mockRejectedValueOnce(
-          new Error("D1 timeout"),
+          new Error("Database timeout"),
         ),
       );
       const movie = makeTmdbDiscoverMovie({ id: 7170 });
@@ -1004,7 +1127,7 @@ describe("GET /browse", () => {
     it("returns 500 via route catch when getSubscribedProviderIds throws", async () => {
       spies.push(
         spyOn(repository, "getSubscribedProviderIds").mockRejectedValueOnce(
-          new Error("D1 connection lost"),
+          new Error("Database connection lost"),
         ),
       );
 

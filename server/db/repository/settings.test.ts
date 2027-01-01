@@ -4,6 +4,8 @@ import { withConfigGuard } from "../../test-utils/config";
 import { setupTestDb, teardownTestDb } from "../../test-utils/setup";
 import { getRawDb } from "../bun-db";
 import {
+  createOidcState,
+  consumeOidcState,
   deleteSetting,
   getOidcConfig,
   isOidcConfigured,
@@ -46,6 +48,15 @@ describe("OIDC settings lookup", () => {
     teardownTestDb();
   });
 
+  it("consumes a pending OIDC state once across simultaneous requests", async () => {
+    await createOidcState("one-time-state");
+    const results = await Promise.all([
+      consumeOidcState("one-time-state"),
+      consumeOidcState("one-time-state"),
+    ]);
+    expect(results.sort()).toEqual([false, true]);
+  });
+
   it("reads every OIDC setting once when a request resolves config twice", async () => {
     await setSetting("oidc_issuer_url", "https://db.example");
     await setSetting("oidc_client_id", "db-client");
@@ -54,8 +65,6 @@ describe("OIDC settings lookup", () => {
     await setSetting("oidc_admin_claim", "groups");
     await setSetting("oidc_admin_value", "admins");
 
-    // Same sequence as the worker's per-request OIDC resolve:
-    // isOidcConfigured() then getOidcConfig().
     const selects = await countSettingsSelects(async () => {
       expect(await isOidcConfigured()).toBe(true);
       const config = await getOidcConfig();

@@ -1,6 +1,7 @@
 import { eq, and, count, desc, isNull, or, lt, type SQL } from "drizzle-orm";
 import { getDb } from "../schema";
 import { watchHistory } from "../schema";
+import { sqliteBatches } from "./sqlite";
 import { traceDbQuery } from "../../tracing";
 import { randomUUID } from "node:crypto";
 
@@ -32,10 +33,6 @@ export type LogWatchRow = {
   watchedAt?: string;
 };
 
-// id, user_id, title_id, episode_id, watched_at = 5 binds.
-// 18 rows × 5 = 90, under D1's 100-parameter cap (same headroom as watchEpisodesBulk).
-const BULK_HISTORY_CHUNK_SIZE = 18;
-
 export async function logWatchBulk(rows: LogWatchRow[]): Promise<void> {
   return traceDbQuery("logWatchBulk", async () => {
     if (rows.length === 0) return;
@@ -46,23 +43,23 @@ export async function logWatchBulk(rows: LogWatchRow[]): Promise<void> {
       rows.filter((r) => r.watchedAt),
       rows.filter((r) => !r.watchedAt),
     ];
-    for (const group of groups) {
-      for (let i = 0; i < group.length; i += BULK_HISTORY_CHUNK_SIZE) {
-        const chunk = group.slice(i, i + BULK_HISTORY_CHUNK_SIZE);
-        await db
-          .insert(watchHistory)
-          .values(
-            chunk.map((row) => ({
-              id: randomUUID(),
-              userId: row.userId,
-              titleId: row.titleId,
-              episodeId: row.episodeId ?? null,
-              ...(row.watchedAt ? { watchedAt: row.watchedAt } : {}),
-            })),
-          )
-          .run();
+    db.transaction((tx) => {
+      for (const group of groups) {
+        for (const chunk of sqliteBatches(group)) {
+          tx.insert(watchHistory)
+            .values(
+              chunk.map((row) => ({
+                id: randomUUID(),
+                userId: row.userId,
+                titleId: row.titleId,
+                episodeId: row.episodeId ?? null,
+                ...(row.watchedAt ? { watchedAt: row.watchedAt } : {}),
+              })),
+            )
+            .run();
+        }
       }
-    }
+    });
   });
 }
 

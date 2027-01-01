@@ -2,7 +2,7 @@ Run the full pre-PR validation gauntlet for remindarr.
 
 **Steps (run 1 and 2 in parallel, then 3):**
 
-1. `bun run check` — full CI pipeline (tsc + lint + tests)
+1. `bun run factory` — full check plus an isolated Docker smoke test
 2. `bun run sentry:env-check` — verify Sentry release env vars are configured
 
 3. After both complete: `bun run test:e2e -- --project=chromium` — Playwright e2e suite

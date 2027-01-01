@@ -1,5 +1,7 @@
 # Implementation Plan: Trending on Home
 
+> **Historical record.** This document describes the original release. See the [current runtime decision](../../docs/adr/0001-local-runtime.md) for deployment and verification.
+
 **Branch**: `001-trending-home` | **Date**: 2026-06-17 | **Spec**: [spec.md](./spec.md)
 
 **Input**: Feature specification from `/specs/001-trending-home/spec.md`

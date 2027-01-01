@@ -5,10 +5,18 @@ import {
   wrappedOgDescription,
   wrappedOgImage,
   wrappedShareOgTags,
+  watchlistShareOgTags,
+  renderSharePage,
 } from "./og-tags";
 import type { YearInReview } from "../db/repository/year-in-review";
 import { setupTestDb, teardownTestDb } from "../test-utils/setup";
-import { createUser, setWatchlistShareToken } from "../db/repository";
+import {
+  createUser,
+  setWatchlistShareToken,
+  trackTitle,
+  upsertTitles,
+} from "../db/repository";
+import { makeParsedTitle } from "../test-utils/fixtures";
 import { setWrappedShareToken } from "../db/repository/wrapped-shares";
 import { initCache } from "../cache";
 import { MemoryCache } from "../cache/memory";
@@ -115,20 +123,48 @@ describe("wrappedOgImage", () => {
   });
 });
 
-describe("wrappedShareOgTags", () => {
+describe("share previews", () => {
   const wrappedToken = "a".repeat(32);
   const watchlistToken = "b".repeat(32);
+  let userId: string;
 
   beforeEach(async () => {
     setupTestDb();
     initCache(new MemoryCache(100, 60_000));
-    const userId = await createUser("ogowner", "hash");
+    userId = await createUser("ogowner", "hash");
     await setWrappedShareToken(userId, 2025, wrappedToken);
     await setWatchlistShareToken(userId, watchlistToken);
   });
 
   afterAll(() => {
     teardownTestDb();
+  });
+
+  it("restricts the watchlist preview to the current watchlist token", async () => {
+    const tags = await watchlistShareOgTags(watchlistToken);
+    expect(tags).toContain("ogowner's Watchlist");
+    expect(await watchlistShareOgTags(wrappedToken)).toBe("");
+    expect(await watchlistShareOgTags("malformed")).toBe("");
+  });
+
+  it("uses the complete stored poster URL once on the watchlist preview", async () => {
+    const posterUrl = "https://image.tmdb.org/t/p/w342/poster.jpg";
+    await upsertTitles([makeParsedTitle({ id: "movie-1", posterUrl })]);
+    await trackTitle("movie-1", userId, "private note");
+    const tags = await watchlistShareOgTags(watchlistToken);
+    expect(tags).toContain(`og:image" content="${posterUrl}"`);
+    expect(tags).not.toContain("private note");
+  });
+
+  it("renders metadata literally in the shell and marks previews private", async () => {
+    const shell = new Blob(["<head></head><body>app</body>"]);
+    const tags = buildOgTags({ title: "A $& B", description: "Test" });
+    const page = await renderSharePage(tags, shell);
+    expect(await page.text()).toContain(tags);
+    expect(page.headers.get("Cache-Control")).toBe("private, no-store");
+    expect(page.headers.get("Referrer-Policy")).toBe("no-referrer");
+    const revoked = await renderSharePage("", shell);
+    expect(await revoked.text()).toBe(await shell.text());
   });
 
   it("builds tags for a Year in Review token of that year", async () => {

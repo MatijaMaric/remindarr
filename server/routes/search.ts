@@ -14,7 +14,9 @@ import {
   parseTvDetails,
   type ParsedTitle,
 } from "../tmdb/parser";
-import { getTrackedTitleIds, upsertTitles } from "../db/repository";
+import { getTrackedStatusForIds, upsertTitles } from "../db/repository";
+import { findCatalogTitles } from "../db/repository/titles";
+import { CONFIG } from "../config";
 import { getFollowedPersonIdsAmong } from "../db/repository/person-follows";
 import { logger } from "../logger";
 import { syncFailureTotal } from "../metrics";
@@ -70,6 +72,30 @@ app.get("/", zValidator("query", searchQuerySchema), async (c) => {
   }
 
   try {
+    if (!CONFIG.TMDB_API_KEY) {
+      // The local catalog contains movies and shows. Person metadata belongs
+      // to the live discovery service, not to other users' follow histories.
+      c.header("Cache-Control", "private, no-store");
+      if (typeParam === "PERSON")
+        return ok(c, { titles: [], people: [], count: 0 });
+      const titles = await findCatalogTitles(
+        query,
+        {
+          yearMin,
+          yearMax,
+          minRating,
+          objectType: typeParam,
+          language: languageParam,
+        },
+        c.get("user")?.id,
+      );
+      return ok(c, {
+        titles,
+        count: titles.length,
+        ...(typeParam === undefined && { people: [] }),
+      });
+    }
+
     if (typeParam === "PERSON") {
       const { results } = await searchMulti(query);
       const people = await peopleFrom(results);
@@ -160,7 +186,10 @@ app.get("/", zValidator("query", searchQuerySchema), async (c) => {
 
     const user = c.get("user");
     const trackedIds = user
-      ? await getTrackedTitleIds(user.id)
+      ? await getTrackedStatusForIds(
+          user.id,
+          filteredTitles.map((t) => t.id),
+        )
       : new Set<string>();
     const titlesWithTracked = filteredTitles.map((t) => ({
       ...t,

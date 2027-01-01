@@ -18,14 +18,16 @@ import {
   makeTmdbTrendingPerson,
 } from "../test-utils/fixtures";
 import * as tmdbClient from "../tmdb/client";
-import { initCache } from "../cache";
+import { CONFIG } from "../config";
+import { getCache, initCache } from "../cache";
 import { MemoryCache } from "../cache/memory";
 
-const trendingApp = (await import("./trending")).default;
+const { default: trendingApp, trendingCacheKey } = await import("./trending");
 
 const emptyPage = { results: [], total_pages: 1, total_results: 0, page: 1 };
 
 let app: Hono<AppEnv>;
+let originalKey: string;
 let spies: ReturnType<typeof spyOn>[] = [];
 
 function authedApp(userId: string) {
@@ -45,6 +47,8 @@ function authedApp(userId: string) {
 }
 
 beforeEach(() => {
+  originalKey = CONFIG.TMDB_API_KEY;
+  CONFIG.TMDB_API_KEY = "test-key";
   setupTestDb();
   initCache(new MemoryCache(1000));
 
@@ -65,12 +69,54 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  CONFIG.TMDB_API_KEY = originalKey;
   for (const s of spies) s.mockRestore();
   spies = [];
 });
 
 afterAll(() => {
   teardownTestDb();
+});
+
+describe("GET /trending without a TMDB key", () => {
+  it("returns empty groups without fetching or caching a miss", async () => {
+    CONFIG.TMDB_API_KEY = "";
+    const res = await app.request("/trending?time_window=day");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
+    expect(await res.json()).toEqual({
+      movies: [],
+      shows: [],
+      people: [],
+      refreshedAt: expect.any(String),
+    });
+    expect(await getCache().get(trendingCacheKey("day"))).toBeNull();
+    for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+  });
+
+  it("serves the requested snapshot with the tracking overlay", async () => {
+    CONFIG.TMDB_API_KEY = "";
+    const movie = {
+      id: "movie-1",
+      objectType: "MOVIE",
+      title: "Cached",
+      posterUrl: null,
+      releaseDate: null,
+    };
+    const snapshot = {
+      movies: [movie],
+      shows: [],
+      people: [],
+      refreshedAt: "2025-01-01T00:00:00.000Z",
+    };
+    await getCache().set(trendingCacheKey("week"), snapshot, 60);
+    const res = await app.request("/trending?time_window=week");
+    expect(await res.json()).toEqual({
+      ...snapshot,
+      movies: [{ ...movie, isTracked: false }],
+    });
+    for (const spy of spies) expect(spy).not.toHaveBeenCalled();
+  });
 });
 
 describe("GET /trending — validation", () => {

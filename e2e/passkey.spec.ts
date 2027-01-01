@@ -33,42 +33,14 @@ test.describe("Passkey signup + login", () => {
       },
     );
 
-    await loginUi(page, user.username, user.password);
-
-    // Enrol a passkey via better-auth's passkey plugin. The UI doesn't
-    // currently expose a dedicated enrol button on every build, so we drive
-    // the client-side helper directly. We import via the Vite dev server
-    // URL (/src/lib/auth-client.ts) — typechecking can't resolve it, hence
-    // the `@ts-expect-error` pragma.
-    const addResult = await page.evaluate(async () => {
-      // @ts-expect-error dynamic import resolved by the Vite dev server at runtime
-      const mod = await import("/src/lib/auth-client.ts");
-      const client = (
-        mod as {
-          authClient: {
-            passkey: {
-              addPasskey: (opts?: Record<string, unknown>) => Promise<{
-                data: unknown;
-                error: unknown;
-              }>;
-            };
-          };
-        }
-      ).authClient;
-      try {
-        const r = await client.passkey.addPasskey({ name: "e2e-passkey" });
-        return { ok: true, result: r };
-      } catch (err) {
-        return {
-          ok: false,
-          error: err instanceof Error ? err.message : String(err),
-        };
-      }
-    });
-
-    expect(addResult.ok, "virtual passkey enrolment must succeed").toBe(true);
-    expect(addResult.result?.error).toBeNull();
-    expect(addResult.result?.data).toBeTruthy();
+    // Let the login redirect return to Settings within the same document.
+    // A hard reload would hide a leaked conditional passkey prompt (#1468).
+    await loginUi(page, user.username, user.password, "/settings?tab=account");
+    await expect(page).toHaveURL("/settings?tab=account");
+    await page.getByLabel("Passkey name").fill("e2e-passkey");
+    await page.getByRole("button", { name: /add passkey/i }).click();
+    await expect(page.getByText("Passkey added successfully")).toBeVisible();
+    await expect(page.getByText("e2e-passkey", { exact: true })).toBeVisible();
 
     // Sign the user out to prove the passkey alone can sign them back in.
     // Clearing cookies is enough for the frontend to treat the user as
@@ -98,7 +70,7 @@ test.describe("Passkey signup + login", () => {
     const session = await page.request.get("/api/auth/get-session");
     expect(session.ok()).toBeTruthy();
     const body = await session.json().catch(() => null);
-    expect(body?.user?.id).toBeTruthy();
+    expect(body?.user?.id).toBe(user.userId);
 
     await cdp.send("WebAuthn.removeVirtualAuthenticator", { authenticatorId });
   });

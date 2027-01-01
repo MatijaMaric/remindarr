@@ -2,6 +2,7 @@ import { ACHIEVEMENTS, ACHIEVEMENT_META } from "./definitions";
 import { upsertAchievementDefs } from "../db/repository/achievements";
 import { getSetting } from "../db/repository/settings";
 import { enqueueOnce } from "../jobs/backend";
+import { CONFIG } from "../config";
 import { logger } from "../logger";
 
 const log = logger.child({ module: "achievements-sync" });
@@ -25,8 +26,9 @@ export async function syncAchievementRegistry(): Promise<void> {
 
   log.info("Achievement registry sync complete");
 
-  // Auto-trigger backfill once — idempotent via the backend dispatcher's
-  // dedup logic (DO: idempotent flag; D1: enqueueOneTimeMigration sentinel row)
+  if (!CONFIG.ENABLE_BACKGROUND_JOBS) return;
+
+  // Persist the backfill once in the local queue across restarts.
   const done = await getSetting(BACKFILL_DONE_KEY);
   if (!done) {
     await enqueueOnce("backfill-achievements");

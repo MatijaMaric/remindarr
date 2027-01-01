@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
+import { CONFIG } from "../config";
 import * as syncTitles from "../tmdb/sync-titles";
 import { upsertTitles } from "../db/repository";
 import { ok, err } from "./response";
@@ -14,6 +15,9 @@ const syncBodySchema = z.object({
 });
 
 app.post("/", zValidator("json", syncBodySchema), async (c) => {
+  if (!CONFIG.TMDB_API_KEY) {
+    return err(c, "Set TMDB_API_KEY to sync titles", 503);
+  }
   const body = c.req.valid("json");
   const daysBack = body.daysBack ?? 30;
   const objectType = body.type;

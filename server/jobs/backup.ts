@@ -1,73 +1,47 @@
 import path from "node:path";
-import fs from "node:fs";
-import { getRawDb } from "../db/bun-db";
+import { nativeQuery } from "../native";
 import { logger } from "../logger";
 import { CONFIG } from "../config";
 import { registerHandler } from "./worker";
-import { registerCron } from "./queue";
+import { registerCron, unregisterCron } from "./queue";
 
 const log = logger.child({ module: "backup" });
+export const BACKUP_JOB_NAME = "backup-db";
 
-const BACKUP_FILE_PATTERN =
-  /^remindarr-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z\.db$/;
+interface BackupResult {
+  path: string;
+  pruned: number;
+}
 
-/**
- * Creates a backup of the SQLite database using VACUUM INTO and prunes old backups.
- * Returns the backup path and the number of old backups pruned.
- */
-export async function runBackup(): Promise<{ path: string; pruned: number }> {
+/** The engine snapshots a consistent WAL view without blocking the HTTP loop. */
+export async function runBackup(): Promise<BackupResult> {
   const backupDir = CONFIG.BACKUP_DIR;
   if (!backupDir) {
     log.info("Skipping backup", { reason: "BACKUP_DIR not configured" });
     return { path: "", pruned: 0 };
   }
 
-  fs.mkdirSync(backupDir, { recursive: true });
-
-  // Build a timestamped filename with only safe characters
-  const timestamp = new Date()
-    .toISOString()
-    .replace(/:/g, "-")
-    .replace(".", "-");
-  const backupPath = path.join(
-    path.resolve(backupDir),
-    `remindarr-${timestamp}.db`,
-  );
-
-  // VACUUM INTO creates a defragmented, consistent snapshot of the database.
-  // The path is constructed from server-controlled values (env var + timestamp),
-  // not from user input, so string interpolation is safe here.
-  const db = getRawDb();
-  db.exec(`VACUUM INTO '${backupPath.replace(/'/g, "''")}'`);
-  log.info("Database backup created", { path: backupPath });
-
-  // Prune oldest backups beyond the retention limit
-  const entries = fs
-    .readdirSync(backupDir)
-    .filter((f) => BACKUP_FILE_PATTERN.test(f))
-    .sort(); // ISO timestamps sort lexicographically
-
   const retain = CONFIG.BACKUP_RETAIN;
-  const toDelete = entries.slice(0, Math.max(0, entries.length - retain));
-  for (const name of toDelete) {
-    const filePath = path.join(backupDir, name);
-    fs.unlinkSync(filePath);
-    log.info("Pruned old backup", { path: filePath });
+  if (!Number.isSafeInteger(retain) || retain < 1) {
+    throw new Error("BACKUP_RETAIN must be a positive integer");
   }
-
-  return { path: backupPath, pruned: toDelete.length };
+  return nativeQuery<BackupResult>("backup.snapshot", {
+    directory: path.resolve(backupDir),
+    retain,
+  });
 }
 
 export function registerBackupJob() {
   if (!CONFIG.BACKUP_DIR) {
+    unregisterCron(BACKUP_JOB_NAME);
     log.info("Backup job disabled", { reason: "BACKUP_DIR not configured" });
     return;
   }
 
-  registerHandler("backup-db", async () => {
+  registerHandler(BACKUP_JOB_NAME, async () => {
     const result = await runBackup();
     log.info("Backup complete", { path: result.path, pruned: result.pruned });
   });
 
-  registerCron("backup-db", CONFIG.BACKUP_CRON);
+  registerCron(BACKUP_JOB_NAME, CONFIG.BACKUP_CRON);
 }

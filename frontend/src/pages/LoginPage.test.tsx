@@ -42,7 +42,9 @@ let cancelCeremonySpy:
   | ReturnType<typeof spyOn<typeof WebAuthnAbortService, "cancelCeremony">>
   | undefined;
 let mockGetSession: () => Promise<SessionResult>;
-const mockSocialSignIn = mock((_opts: unknown) => {});
+const mockSocialSignIn = mock((_opts: unknown) =>
+  Promise.resolve({ error: null }),
+);
 
 mock.module("../lib/auth-client", () => ({
   authClient: {
@@ -85,6 +87,7 @@ const originalPublicKeyCredential = (
 ).PublicKeyCredential;
 
 beforeEach(() => {
+  mockSocialSignIn.mockClear();
   // Make isWebAuthnSupported() true without triggering conditional mediation.
   (
     globalThis as unknown as { PublicKeyCredential: unknown }
@@ -281,6 +284,115 @@ describe("LoginPage layout", () => {
     renderAt({ pathname: "/login", search: "?error=<b>pwned</b>" });
     expect(screen.queryByText(/pwned/)).toBeNull();
     expect(screen.getByText(/sign-in failed/i)).toBeDefined();
+  });
+
+  it("explains how to link an existing account after an OIDC redirect", () => {
+    renderAt({ pathname: "/login", search: "?error=account_not_linked" });
+    expect(screen.getByText(/Settings → Account/)).toBeDefined();
+  });
+
+  it("reports failed OIDC startup and keeps password sign-in available", async () => {
+    mockSocialSignIn.mockRejectedValueOnce(new Error("Provider offline"));
+    renderAt(
+      { pathname: "/login" },
+      {
+        providers: {
+          local: true,
+          oidc: { name: "OpenID Connect", providerId: "example" },
+        },
+      },
+    );
+    fireEvent.click(
+      screen.getByRole("button", { name: /sign in with openid connect/i }),
+    );
+    expect(await screen.findByText(/sign-in failed/i)).toBeDefined();
+    expect(mockSocialSignIn).toHaveBeenCalledWith({
+      provider: "example",
+      callbackURL: "/",
+    });
+    expect(screen.getByRole("button", { name: /^sign in$/i })).toBeDefined();
+  });
+});
+
+describe("LoginPage with only Pocket ID", () => {
+  const providers = {
+    local: false,
+    passkey: false,
+    oidc: { name: "Pocket ID", providerId: "pocketid" },
+  };
+
+  function expectNoLocalAuth() {
+    expect(document.querySelector("form, input, details")).toBeNull();
+    expect(screen.queryByRole("link", { name: /sign up/i })).toBeNull();
+    expect(screen.queryByText(/^or$/i)).toBeNull();
+    expect(screen.queryByText(/password|passkey/i)).toBeNull();
+  }
+
+  it("only offers Pocket ID and returns invited users to their invitation", async () => {
+    const passkey = mock(() => Promise.resolve({ data: null, error: null }));
+    mockPasskeySignIn = passkey;
+    PublicKeyCredential.isConditionalMediationAvailable = async () => true;
+    renderAt(
+      { pathname: "/login", state: { from: "/invite?code=abc123" } },
+      { providers },
+    );
+    expectNoLocalAuth();
+    expect(screen.getAllByRole("button")).toHaveLength(1);
+    fireEvent.click(
+      screen.getByRole("button", { name: "Sign in with Pocket ID" }),
+    );
+    await waitFor(() =>
+      expect(mockSocialSignIn).toHaveBeenCalledWith({
+        provider: "pocketid",
+        callbackURL: "/invite?code=abc123",
+      }),
+    );
+    expect(passkey).not.toHaveBeenCalled();
+  });
+
+  it("shows a retryable failure without switching to local credentials", async () => {
+    mockSocialSignIn.mockRejectedValueOnce(new Error("Provider offline"));
+    renderAt({ pathname: "/login" }, { providers });
+    const button = screen.getByRole("button", {
+      name: "Sign in with Pocket ID",
+    });
+    fireEvent.click(button);
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Sign-in failed",
+    );
+    expect((button as HTMLButtonElement).disabled).toBe(false);
+    expectNoLocalAuth();
+  });
+
+  it("does not instruct a user to sign in another way after a callback error", () => {
+    renderAt(
+      { pathname: "/login", search: "?error=account_not_linked" },
+      { providers },
+    );
+    expect(screen.getByRole("alert").textContent).toContain(
+      "Contact your administrator",
+    );
+    expect(screen.queryByText(/Settings → Account/)).toBeNull();
+    expectNoLocalAuth();
+  });
+
+  it("waits for the server without showing disabled methods", () => {
+    renderAt({ pathname: "/login" }, { providers: null });
+    expect(screen.getByRole("status")).toBeDefined();
+    expect(screen.queryByRole("button")).toBeNull();
+    expectNoLocalAuth();
+  });
+
+  it("offers a retry instead of a local fallback when no provider is available", () => {
+    renderAt(
+      { pathname: "/login" },
+      { providers: { ...providers, oidc: null } },
+    );
+    expect(screen.getByRole("alert").textContent).toContain(
+      "Sign-in is unavailable",
+    );
+    expect(screen.getByRole("button", { name: "Retry" })).toBeDefined();
+    expectNoLocalAuth();
   });
 });
 

@@ -1,12 +1,10 @@
-import { setupTestDb, teardownTestDb } from "../test-utils/setup";
-import { bunClientAddress } from "./client-address";
-import { describe, it, expect, spyOn, beforeEach, afterAll } from "bun:test";
+import { clientAddress } from "./client-address";
+import { describe, it, expect, spyOn } from "bun:test";
 import { Hono, type Context } from "hono";
 import { Logger } from "../logger";
 import {
   rateLimiter,
   MemoryRateLimitStore,
-  SqlRateLimitStore,
   isSafeAuthRead,
   type RateLimitStore,
 } from "./rate-limit";
@@ -63,7 +61,7 @@ describe("MemoryRateLimitStore", () => {
         await app.request("/", {
           headers: {
             "x-forwarded-for": "2.2.2.2",
-            "cf-connecting-ip": "2.2.2.2",
+            "x-real-ip": "2.2.2.2",
           },
         })
       ).status,
@@ -274,52 +272,64 @@ describe("rateLimiter — cross-route enforcement", () => {
   });
 });
 
-// ─── SqlRateLimitStore tests ─────────────────────────────────────────────────
-
-describe("SqlRateLimitStore", () => {
-  beforeEach(setupTestDb);
-  afterAll(teardownTestDb);
-  it("atomically limits concurrent requests across stores and resets at the window boundary", async () => {
-    const results = await Promise.all(
-      Array.from({ length: 20 }, () =>
-        new SqlRateLimitStore().consume("auth:client", 1, 60_000, 1_000),
-      ),
-    );
-    expect(results.filter((r) => r.allowed)).toHaveLength(1);
-    expect(results[1].retryAfterMs).toBe(59_000);
-    expect(
-      (await new SqlRateLimitStore().consume("auth:client", 1, 60_000, 60_000))
-        .allowed,
-    ).toBe(true);
-    expect(
-      (
-        await new SqlRateLimitStore().consume(
-          "global:client",
-          1,
-          60_000,
-          60_000,
-        )
-      ).allowed,
-    ).toBe(true);
-  });
-});
-
 describe("trusted client addresses", () => {
-  it("uses the peer by default and rejects a spoofed left-hand prefix", () => {
-    expect(bunClientAddress("203.0.113.4", "1.1.1.1")).toBe("203.0.113.4");
-    expect(
-      bunClientAddress("127.0.0.1", "1.1.1.1, 203.0.113.4", ["127.0.0.1"]),
-    ).toBe("203.0.113.4");
-    expect(
-      bunClientAddress("127.0.0.1", "203.0.113.4, 10.0.0.1", [
-        "127.0.0.1",
-        "10.0.0.1",
-      ]),
-    ).toBe("203.0.113.4");
-    expect(bunClientAddress("::ffff:127.0.0.1", "bad-ip", ["127.0.0.1"])).toBe(
-      "127.0.0.1",
+  const app = new Hono<AppEnv>();
+  app.use("*", clientAddress(["127.0.0.1", "10.0.0.1"]));
+  app.get("/", (c) =>
+    c.json({
+      clientIp: c.get("clientIp"),
+      authIp: c.req.raw.headers.get("x-forwarded-for"),
+      host: c.req.raw.headers.get("x-forwarded-host"),
+      protocol: c.req.raw.headers.get("x-forwarded-proto"),
+    }),
+  );
+
+  async function resolve(
+    peerAddress: string | undefined,
+    forwardedFor: string,
+  ) {
+    const response = await app.request(
+      "/",
+      {
+        headers: {
+          "x-forwarded-for": forwardedFor,
+          "x-forwarded-host": "example.test",
+          "x-forwarded-proto": "https",
+        },
+      },
+      { peerAddress },
     );
-    expect(bunClientAddress(undefined, "1.1.1.1")).toBe("anonymous");
+    return response.json();
+  }
+
+  it("uses the network peer and strips forwarding metadata on direct requests", async () => {
+    expect(await resolve("203.0.113.4", "1.1.1.1")).toEqual({
+      clientIp: "203.0.113.4",
+      authIp: "203.0.113.4",
+      host: null,
+      protocol: null,
+    });
+    expect(await resolve(undefined, "1.1.1.1")).toEqual({
+      clientIp: "anonymous",
+      authIp: null,
+      host: null,
+      protocol: null,
+    });
+  });
+
+  it("accepts only hops from trusted proxies for rate limits and sessions", async () => {
+    for (const chain of ["1.1.1.1, 203.0.113.4", "203.0.113.4, 10.0.0.1"]) {
+      expect(await resolve("127.0.0.1", chain)).toEqual({
+        clientIp: "203.0.113.4",
+        authIp: "203.0.113.4",
+        host: "example.test",
+        protocol: "https",
+      });
+    }
+    expect(await resolve("::ffff:127.0.0.1", "bad-ip")).toMatchObject({
+      clientIp: "127.0.0.1",
+      authIp: "127.0.0.1",
+    });
   });
 });
 

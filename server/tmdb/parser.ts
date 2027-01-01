@@ -377,22 +377,3 @@ export function parseTrendingPerson(
     knownForDepartment: person.known_for_department || null,
   };
 }
-
-// ─── Provider extraction (for DB upsert) ────────────────────────────────────
-
-export function extractProviders(titles: ParsedTitle[]): ParsedProvider[] {
-  const seen = new Map<number, ParsedProvider>();
-  for (const t of titles) {
-    for (const o of t.offers) {
-      if (!seen.has(o.providerId)) {
-        seen.set(o.providerId, {
-          id: o.providerId,
-          name: o.providerName,
-          technicalName: o.providerTechnicalName,
-          iconUrl: o.providerIconUrl,
-        });
-      }
-    }
-  }
-  return Array.from(seen.values());
-}

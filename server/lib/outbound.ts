@@ -96,9 +96,7 @@ export async function checkOutboundDestination(input: string): Promise<URL> {
         ])
       )
         .flat()
-        // workerd's node:dns (before cloudflare/workerd#7890) also returned the
-        // CNAME chain, e.g. "mozilla.map.fastly.net.". Those are names, not
-        // addresses; the A/AAAA records they lead to are what gets checked.
+        // DNS results can include a CNAME chain. Check its A/AAAA addresses.
         .filter((address) => isIP(address));
   if (!addresses.length || addresses.some((address) => !publicAddress(address)))
     throw new Error(

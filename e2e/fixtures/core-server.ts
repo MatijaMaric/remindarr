@@ -5,6 +5,7 @@ import net from "node:net";
 fs.mkdirSync(".e2e", { recursive: true });
 const directory = fs.mkdtempSync(path.resolve(".e2e/core-"));
 Object.assign(process.env, {
+  ENABLE_BACKGROUND_JOBS: "false",
   DB_PATH: path.join(directory, "synthetic.db"),
   PORT: "4338",
   BASE_URL: "http://localhost:4337",
@@ -14,6 +15,7 @@ Object.assign(process.env, {
   AUTH_RATE_LIMIT_PER_MINUTE: "1000",
   GLOBAL_RATE_LIMIT_PER_MINUTE: "10000",
   TRUSTED_PROXIES: "127.0.0.1,::1,::ffff:127.0.0.1",
+  OIDC_ONLY: "false",
   OIDC_ISSUER_URL: "",
   SENTRY_DSN: "",
   BACKUP_DIR: "",
@@ -58,8 +60,6 @@ globalThis.fetch = (async (input: string | URL | Request) => {
   return Response.json(body);
 }) as typeof fetch;
 await import("../../server/index");
-const { stopWorker } = await import("../../server/jobs/worker");
-stopWorker();
 
 // A transport outage exercises cached navigation without WebKit's broken
 // setOffline emulation (microsoft/playwright#42775). Keep the real server and

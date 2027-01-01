@@ -29,6 +29,7 @@ const serverEnv: Record<string, string> = {
   DB_PATH: path.resolve(UX_DB_PATH),
   PORT: String(UX_PORT),
   BASE_URL: UX_BASE_URL,
+  OIDC_ONLY: "false",
   BETTER_AUTH_SECRET: "ux-review-better-auth-secret",
   TMDB_API_KEY: "ux-review-placeholder",
   AUTH_RATE_LIMIT_PER_MINUTE: "1000",

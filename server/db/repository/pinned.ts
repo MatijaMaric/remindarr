@@ -40,8 +40,7 @@ export async function getPinnedTitles(userId: string): Promise<PinnedTitle[]> {
 
 /**
  * Pins a title for a user at the next available position.
- * Returns { ok: true } on success, or { ok: false, error: string } when the limit is reached
- * or the title is already pinned.
+ * Returns an error at the limit. Otherwise a duplicate is a no-op.
  */
 export async function pinTitle(
   userId: string,
@@ -50,9 +49,11 @@ export async function pinTitle(
   return traceDbQuery("pinTitle", async () => {
     const db = getDb();
 
-    // Check existing count
-    const existing = await db
-      .select({ count: sql<number>`COUNT(*)` })
+    const existing = db
+      .select({
+        count: sql<number>`COUNT(*)`,
+        maxPos: max(pinnedTitles.position),
+      })
       .from(pinnedTitles)
       .where(eq(pinnedTitles.userId, userId))
       .get();
@@ -64,17 +65,8 @@ export async function pinTitle(
       };
     }
 
-    // Get next position
-    const maxRow = await db
-      .select({ maxPos: max(pinnedTitles.position) })
-      .from(pinnedTitles)
-      .where(eq(pinnedTitles.userId, userId))
-      .get();
-
-    const nextPosition = (maxRow?.maxPos ?? -1) + 1;
-
-    await db
-      .insert(pinnedTitles)
+    const nextPosition = (existing?.maxPos ?? -1) + 1;
+    db.insert(pinnedTitles)
       .values({ userId, titleId, position: nextPosition })
       .onConflictDoNothing()
       .run();
@@ -93,34 +85,31 @@ export async function unpinTitle(
   return traceDbQuery("unpinTitle", async () => {
     const db = getDb();
 
-    const pinned = await db
-      .select({ position: pinnedTitles.position })
-      .from(pinnedTitles)
-      .where(
-        and(eq(pinnedTitles.userId, userId), eq(pinnedTitles.titleId, titleId)),
-      )
-      .get();
+    db.transaction((tx) => {
+      const pinned = tx
+        .delete(pinnedTitles)
+        .where(
+          and(
+            eq(pinnedTitles.userId, userId),
+            eq(pinnedTitles.titleId, titleId),
+          ),
+        )
+        .returning({ position: pinnedTitles.position })
+        .get();
 
-    if (!pinned) return;
+      if (!pinned) return;
 
-    await db
-      .delete(pinnedTitles)
-      .where(
-        and(eq(pinnedTitles.userId, userId), eq(pinnedTitles.titleId, titleId)),
-      )
-      .run();
-
-    // Close the gap: shift everything after the removed position down by one
-    await db
-      .update(pinnedTitles)
-      .set({ position: sql`${pinnedTitles.position} - 1` })
-      .where(
-        and(
-          eq(pinnedTitles.userId, userId),
-          gt(pinnedTitles.position, pinned.position),
-        ),
-      )
-      .run();
+      // Close the gap: shift everything after the removed position down by one
+      tx.update(pinnedTitles)
+        .set({ position: sql`${pinnedTitles.position} - 1` })
+        .where(
+          and(
+            eq(pinnedTitles.userId, userId),
+            gt(pinnedTitles.position, pinned.position),
+          ),
+        )
+        .run();
+    });
   });
 }
 
@@ -147,27 +136,26 @@ export async function reorderPinnedTitles(
       return;
     }
 
-    // Delete any existing pinned rows not in the new ordered list
-    await db
-      .delete(pinnedTitles)
-      .where(
-        and(
-          eq(pinnedTitles.userId, userId),
-          notInArray(pinnedTitles.titleId, ordered),
-        ),
-      )
-      .run();
+    db.transaction((tx) => {
+      // Delete any existing pinned rows not in the new ordered list
+      tx.delete(pinnedTitles)
+        .where(
+          and(
+            eq(pinnedTitles.userId, userId),
+            notInArray(pinnedTitles.titleId, ordered),
+          ),
+        )
+        .run();
 
-    // Upsert all titles with their new positions in one statement.
-    // MAX_PINNED is 8, so this binds at most ~24 params — far below D1's 100 cap.
-    await db
-      .insert(pinnedTitles)
-      .values(ordered.map((titleId, i) => ({ userId, titleId, position: i })))
-      .onConflictDoUpdate({
-        target: [pinnedTitles.userId, pinnedTitles.titleId],
-        set: { position: sql`excluded.position` },
-      })
-      .run();
+      // Upsert all titles with their new positions in one statement.
+      tx.insert(pinnedTitles)
+        .values(ordered.map((titleId, i) => ({ userId, titleId, position: i })))
+        .onConflictDoUpdate({
+          target: [pinnedTitles.userId, pinnedTitles.titleId],
+          set: { position: sql`excluded.position` },
+        })
+        .run();
+    });
   });
 }
 

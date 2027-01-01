@@ -15,6 +15,7 @@ import type {
   Achievement,
   AchievementMeta,
 } from "../../achievements/definitions";
+import { sqliteIds, sqliteBatches } from "./sqlite";
 import { traceDbQuery } from "../../tracing";
 import { getCache } from "../../cache";
 
@@ -68,9 +69,6 @@ function achievementDefUnchanged(
     row.category === values.category
   );
 }
-
-// 13 bound params per row. D1 caps a statement at 100, so 7 rows = 91.
-const ACHIEVEMENT_DEF_CHUNK = 7;
 
 /**
  * Upsert a single achievement definition into the achievements table.
@@ -139,36 +137,36 @@ export async function upsertAchievementDefs(
     const rows = entries.map(({ achievement, meta }) =>
       achievementDefValues(achievement, meta),
     );
-    const existing = await db.select().from(achievements).all();
+    const existing = db.select().from(achievements).all();
     const byKey = new Map(existing.map((row) => [row.key, row]));
     if (rows.every((row) => achievementDefUnchanged(byKey.get(row.key), row))) {
       return;
     }
 
-    for (let i = 0; i < rows.length; i += ACHIEVEMENT_DEF_CHUNK) {
-      const chunk = rows.slice(i, i + ACHIEVEMENT_DEF_CHUNK);
-      await db
-        .insert(achievements)
-        .values(chunk)
-        .onConflictDoUpdate({
-          target: achievements.key,
-          set: {
-            kind: sql`excluded.kind`,
-            threshold: sql`excluded.threshold`,
-            points: sql`excluded.points`,
-            title: sql`excluded.title`,
-            description: sql`excluded.description`,
-            icon: sql`excluded.icon`,
-            metadata: sql`excluded.metadata`,
-            repeatable: sql`excluded.repeatable`,
-            tier: sql`excluded.tier`,
-            family: sql`excluded.family`,
-            rungIndex: sql`excluded.rung_index`,
-            category: sql`excluded.category`,
-          },
-        })
-        .run();
-    }
+    db.transaction((tx) => {
+      for (const chunk of sqliteBatches(rows)) {
+        tx.insert(achievements)
+          .values(chunk)
+          .onConflictDoUpdate({
+            target: achievements.key,
+            set: {
+              kind: sql`excluded.kind`,
+              threshold: sql`excluded.threshold`,
+              points: sql`excluded.points`,
+              title: sql`excluded.title`,
+              description: sql`excluded.description`,
+              icon: sql`excluded.icon`,
+              metadata: sql`excluded.metadata`,
+              repeatable: sql`excluded.repeatable`,
+              tier: sql`excluded.tier`,
+              family: sql`excluded.family`,
+              rungIndex: sql`excluded.rung_index`,
+              category: sql`excluded.category`,
+            },
+          })
+          .run();
+      }
+    });
   });
 }
 
@@ -216,15 +214,10 @@ function userAchievementUnchanged(
   return true;
 }
 
-// 7 bound params per row (last_earned_at is inlined NULL). D1 caps a
-// statement at 100, so 14 rows = 98.
-const USER_ACHIEVEMENT_CHUNK = 14;
-
 /**
  * Upsert many user_achievement rows for one user in chunked multi-row
  * statements. Skips rows whose progress and earn state already match.
- * One Sentry span for the whole call — watched/tick must not emit
- * `upsertUserAchievement` once per key.
+ * A single Sentry span covers the complete batch.
  *
  * Returns whether each key transitioned earnedAt from null to non-null.
  * Re-eval keeps the first earn time so already-earned badges stay quiet.
@@ -241,7 +234,7 @@ export async function upsertUserAchievements(
     const unique = new Map<string, UserAchievementUpsert>();
     for (const entry of entries) unique.set(entry.key, entry);
 
-    const existing = await db
+    const existing = db
       .select()
       .from(userAchievements)
       .where(eq(userAchievements.userId, userId))
@@ -260,34 +253,33 @@ export async function upsertUserAchievements(
     if (changed.length === 0) return results;
 
     const updatedAt = new Date().toISOString();
-    for (let i = 0; i < changed.length; i += USER_ACHIEVEMENT_CHUNK) {
-      const chunk = changed.slice(i, i + USER_ACHIEVEMENT_CHUNK);
-      await db
-        .insert(userAchievements)
-        .values(
-          chunk.map((entry) => ({
-            userId,
-            achievementKey: entry.key,
-            progress: entry.progress,
-            earnedAt: entry.earnedAt,
-            earnedNotified: entry.earnedNotified ?? 0,
-            updatedAt,
-          })),
-        )
-        .onConflictDoUpdate({
-          target: [userAchievements.userId, userAchievements.achievementKey],
-          set: {
-            progress: sql`excluded.progress`,
-            earnedAt: sql`COALESCE(${userAchievements.earnedAt}, excluded.earned_at)`,
-            // A backfilled-but-unearned row carries earned_notified = 1; re-arm it
-            // on the real first earn so the user still gets notified (#1464).
-            earnedNotified: sql`CASE WHEN excluded.earned_notified = 1 THEN 1 WHEN ${userAchievements.earnedAt} IS NULL AND excluded.earned_at IS NOT NULL THEN 0 ELSE ${userAchievements.earnedNotified} END`,
-            updatedAt: sql`excluded.updated_at`,
-          },
-        })
-        .run();
-    }
-
+    db.transaction((tx) => {
+      for (const chunk of sqliteBatches(changed)) {
+        tx.insert(userAchievements)
+          .values(
+            chunk.map((entry) => ({
+              userId,
+              achievementKey: entry.key,
+              progress: entry.progress,
+              earnedAt: entry.earnedAt,
+              earnedNotified: entry.earnedNotified ?? 0,
+              updatedAt,
+            })),
+          )
+          .onConflictDoUpdate({
+            target: [userAchievements.userId, userAchievements.achievementKey],
+            set: {
+              progress: sql`excluded.progress`,
+              earnedAt: sql`COALESCE(${userAchievements.earnedAt}, excluded.earned_at)`,
+              // A backfilled-but-unearned row carries earned_notified = 1; re-arm it
+              // on the real first earn so the user still gets notified (#1464).
+              earnedNotified: sql`CASE WHEN excluded.earned_notified = 1 THEN 1 WHEN ${userAchievements.earnedAt} IS NULL AND excluded.earned_at IS NOT NULL THEN 0 ELSE ${userAchievements.earnedNotified} END`,
+              updatedAt: sql`excluded.updated_at`,
+            },
+          })
+          .run();
+      }
+    });
     return results;
   });
 }
@@ -387,9 +379,6 @@ export async function sumXpForUser(userId: string): Promise<number> {
   });
 }
 
-// D1 caps bound parameters at 100 per statement; 4 params per row -> 80 per chunk.
-const EARN_INSERT_CHUNK_SIZE = 20;
-
 /**
  * Insert new earn audit rows and bump earned_count + last_earned_at in user_achievements.
  */
@@ -406,37 +395,36 @@ export async function appendUserAchievementEarns(
       earns[0].earnedAt,
     );
 
-    for (let i = 0; i < earns.length; i += EARN_INSERT_CHUNK_SIZE) {
-      const chunk = earns.slice(i, i + EARN_INSERT_CHUNK_SIZE);
-      await db
-        .insert(userAchievementEarns)
-        .values(
-          chunk.map((earn) => ({
-            userId,
-            achievementKey: key,
-            earnedAt: earn.earnedAt,
-            context: earn.context ? JSON.stringify(earn.context) : null,
-          })),
+    db.transaction((tx) => {
+      for (const chunk of sqliteBatches(earns)) {
+        tx.insert(userAchievementEarns)
+          .values(
+            chunk.map((earn) => ({
+              userId,
+              achievementKey: key,
+              earnedAt: earn.earnedAt,
+              context: earn.context ? JSON.stringify(earn.context) : null,
+            })),
+          )
+          .run();
+      }
+
+      // Bump earned_count and last_earned_at
+      tx.update(userAchievements)
+        .set({
+          earnedCount: sql`${userAchievements.earnedCount} + ${earns.length}`,
+          lastEarnedAt: latestEarnedAt,
+          earnedAt: sql`COALESCE(${userAchievements.earnedAt}, ${latestEarnedAt})`,
+          updatedAt: new Date().toISOString(),
+        })
+        .where(
+          and(
+            eq(userAchievements.userId, userId),
+            eq(userAchievements.achievementKey, key),
+          ),
         )
         .run();
-    }
-
-    // Bump earned_count and last_earned_at
-    await db
-      .update(userAchievements)
-      .set({
-        earnedCount: sql`${userAchievements.earnedCount} + ${earns.length}`,
-        lastEarnedAt: latestEarnedAt,
-        earnedAt: sql`COALESCE(${userAchievements.earnedAt}, ${latestEarnedAt})`,
-        updatedAt: new Date().toISOString(),
-      })
-      .where(
-        and(
-          eq(userAchievements.userId, userId),
-          eq(userAchievements.achievementKey, key),
-        ),
-      )
-      .run();
+    });
   });
 }
 
@@ -556,12 +544,8 @@ export async function getRecentlyEarned(
   });
 }
 
-// D1 caps bound parameters per statement at 100.
-// Chunk at 50 IDs to stay safely under the cap.
-const XP_BATCH_CHUNK_SIZE = 50;
-
 /**
- * Sum XP for multiple users in chunks of 50 (D1 100-param safety).
+ * Sum XP for the requested users in a single query.
  * Returns a Map<userId, xp>.
  */
 export async function sumXpBatch(
@@ -573,31 +557,27 @@ export async function sumXpBatch(
 
     const db = getDb();
 
-    for (let i = 0; i < userIds.length; i += XP_BATCH_CHUNK_SIZE) {
-      const chunk = userIds.slice(i, i + XP_BATCH_CHUNK_SIZE);
+    const rows = await db
+      .select({
+        userId: userAchievements.userId,
+        total: sum(achievements.points),
+      })
+      .from(userAchievements)
+      .innerJoin(
+        achievements,
+        eq(achievements.key, userAchievements.achievementKey),
+      )
+      .where(
+        and(
+          inArray(userAchievements.userId, sqliteIds(userIds)),
+          sql`${userAchievements.earnedAt} IS NOT NULL`,
+        ),
+      )
+      .groupBy(userAchievements.userId)
+      .all();
 
-      const rows = await db
-        .select({
-          userId: userAchievements.userId,
-          total: sum(achievements.points),
-        })
-        .from(userAchievements)
-        .innerJoin(
-          achievements,
-          eq(achievements.key, userAchievements.achievementKey),
-        )
-        .where(
-          and(
-            inArray(userAchievements.userId, chunk),
-            sql`${userAchievements.earnedAt} IS NOT NULL`,
-          ),
-        )
-        .groupBy(userAchievements.userId)
-        .all();
-
-      for (const row of rows) {
-        result.set(row.userId, Number(row.total ?? 0));
-      }
+    for (const row of rows) {
+      result.set(row.userId, Number(row.total ?? 0));
     }
 
     return result;

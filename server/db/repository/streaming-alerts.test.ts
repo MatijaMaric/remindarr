@@ -121,14 +121,12 @@ describe("getUnalertedProvidersBulk", () => {
     expect(departures.get(userId)).toEqual([]);
   });
 
-  it("returns correct results for >60 users (userId chunking)", async () => {
-    // 50 providerIds → chunk size 47 (97 - 50), so 61 users span 2 chunks
+  it("checks all provider and user pairs in a large request", async () => {
     const providerIds = Array.from({ length: 50 }, (_, i) => i + 1);
     const userIds: string[] = [];
     for (let i = 0; i < 61; i++) {
       userIds.push(await createUser(`bulk-chunk-${i}`, "hash"));
     }
-    // One alerted user in the first chunk, one in the second
     await markAlerted(userIds[0], TITLE_ID, 1, "Provider 1");
     await markAlerted(userIds[60], TITLE_ID, 2, "Provider 2");
 
@@ -182,8 +180,7 @@ describe("getArrivalAlertedProvidersForTitles", () => {
     expect(result.has("missing-title")).toBe(false);
   });
 
-  it("returns alerts for every title past the D1 parameter cap", async () => {
-    // kind takes 1 bound parameter, so title ids chunk at 99.
+  it("returns alerts for every title in a large request", async () => {
     const ids = Array.from({ length: 100 }, (_, i) => `chunk-alert-${i}`);
     await upsertTitles(
       ids.map((id, i) =>
