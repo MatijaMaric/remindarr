@@ -1,5 +1,6 @@
 import { logger } from "../logger";
 import { registerHandler } from "./worker";
+import type { JobResult } from "./queue";
 import {
   getDueNotifiers,
   getDistinctNotifierTimezones,
@@ -15,6 +16,8 @@ import {
 } from "../notifications/content";
 import { deletePersonCreditAlerts } from "../db/repository/person-follows";
 import {
+  type NotificationContent,
+  type NotificationProvider,
   PartialDeliveryError,
   PermanentDeliveryError,
 } from "../notifications/types";
@@ -103,6 +106,55 @@ export async function registerNotificationJobs() {
         return result;
       }
 
+      // Keep one outcome for the entire check. Any failure takes precedence
+      // over successful sends to other destinations.
+      let result: JobResult | undefined;
+      async function deliver(
+        notifier: (typeof dueNotifiers)[number],
+        provider: NotificationProvider,
+        content: NotificationContent,
+        kind: "daily" | "digest",
+      ) {
+        const start = Date.now();
+        const eventKind = kind === "daily" ? "episode_air" : "digest";
+        try {
+          await provider.send(notifier.config, content);
+          result ??= { delivery: "sent" };
+          await recordDelivery({
+            notifierId: notifier.id,
+            status: "success",
+            latencyMs: Date.now() - start,
+            eventKind,
+          });
+          notificationsSentTotal.inc({
+            provider: notifier.provider,
+            kind,
+            outcome: "success",
+          });
+        } catch (err) {
+          result = { delivery: "failed" };
+          await recordDelivery({
+            notifierId: notifier.id,
+            status: "failure",
+            latencyMs: Date.now() - start,
+            errorMessage: err instanceof Error ? err.message : String(err),
+            eventKind,
+          });
+          notificationsSentTotal.inc({
+            provider: notifier.provider,
+            kind,
+            outcome: "failure",
+          });
+          // Partial sends must still advance the schedule to avoid duplicates.
+          if (!(err instanceof PartialDeliveryError)) throw err;
+          log.warn("Partial delivery, not retrying", {
+            provider: notifier.provider,
+            notifierId: notifier.id,
+            reason: err.message,
+          });
+        }
+      }
+
       for (const notifier of dueNotifiers) {
         try {
           const provider = getProvider(notifier.provider);
@@ -152,42 +204,7 @@ export async function registerNotificationJobs() {
               continue;
             }
 
-            const weeklyStart = Date.now();
-            try {
-              await provider.send(notifier.config, content);
-              await recordDelivery({
-                notifierId: notifier.id,
-                status: "success",
-                latencyMs: Date.now() - weeklyStart,
-                eventKind: "digest",
-              });
-              notificationsSentTotal.inc({
-                provider: notifier.provider,
-                kind: "digest",
-                outcome: "success",
-              });
-            } catch (sendErr) {
-              await recordDelivery({
-                notifierId: notifier.id,
-                status: "failure",
-                latencyMs: Date.now() - weeklyStart,
-                errorMessage:
-                  sendErr instanceof Error ? sendErr.message : String(sendErr),
-                eventKind: "digest",
-              });
-              notificationsSentTotal.inc({
-                provider: notifier.provider,
-                kind: "digest",
-                outcome: "failure",
-              });
-              // Not retried, so the bookkeeping below still applies.
-              if (!(sendErr instanceof PartialDeliveryError)) throw sendErr;
-              log.warn("Partial delivery, not retrying", {
-                provider: notifier.provider,
-                notifierId: notifier.id,
-                reason: sendErr.message,
-              });
-            }
+            await deliver(notifier, provider, content, "digest");
             await deletePersonCreditAlerts(notifier.id, personCredits);
             await markNotifierSent(notifier.id, notifier.todayDate);
             log.info("Sent weekly digest notification", {
@@ -250,42 +267,7 @@ export async function registerNotificationJobs() {
             continue;
           }
 
-          const dailyStart = Date.now();
-          try {
-            await provider.send(notifier.config, content);
-            await recordDelivery({
-              notifierId: notifier.id,
-              status: "success",
-              latencyMs: Date.now() - dailyStart,
-              eventKind: "episode_air",
-            });
-            notificationsSentTotal.inc({
-              provider: notifier.provider,
-              kind: "daily",
-              outcome: "success",
-            });
-          } catch (sendErr) {
-            await recordDelivery({
-              notifierId: notifier.id,
-              status: "failure",
-              latencyMs: Date.now() - dailyStart,
-              errorMessage:
-                sendErr instanceof Error ? sendErr.message : String(sendErr),
-              eventKind: "episode_air",
-            });
-            notificationsSentTotal.inc({
-              provider: notifier.provider,
-              kind: "daily",
-              outcome: "failure",
-            });
-            // Not retried, so the bookkeeping below still applies.
-            if (!(sendErr instanceof PartialDeliveryError)) throw sendErr;
-            log.warn("Partial delivery, not retrying", {
-              provider: notifier.provider,
-              notifierId: notifier.id,
-              reason: sendErr.message,
-            });
-          }
+          await deliver(notifier, provider, content, "daily");
           // Mark achievements as notified after successful send
           if (achievementKeys.length > 0) {
             await markAchievementsNotified(notifier.user_id, achievementKeys);
@@ -297,6 +279,7 @@ export async function registerNotificationJobs() {
             userId: notifier.user_id,
           });
         } catch (err) {
+          result = { delivery: "failed" };
           // Dead endpoint / revoked credentials: retrying every tick only logs
           // the same error again (#1351), so disable until the user fixes it.
           if (err instanceof PermanentDeliveryError) {
@@ -316,6 +299,7 @@ export async function registerNotificationJobs() {
           });
         }
       }
+      return result;
     });
     handlerRegistered = true;
   }

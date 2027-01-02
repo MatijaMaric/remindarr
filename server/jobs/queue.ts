@@ -31,7 +31,10 @@ export interface CronJob {
   enabled: number;
 }
 
-export type JobHandler = (job: Job) => Promise<void>;
+// Scheduled notification checks have no input payload. Only checks with
+// delivery activity return a result to save in the completed job's data.
+export type JobResult = { delivery: "sent" | "failed" };
+export type JobHandler = (job: Job) => Promise<void | JobResult>;
 
 // ─── Cron Expression Parser ─────────────────────────────────────────────────
 
@@ -100,11 +103,12 @@ export function claimNextJob(name: string): Job | null {
   return row;
 }
 
-export function completeJob(id: number) {
+export function completeJob(id: number, result?: JobResult | void) {
   const db = getRawDb();
   db.query(
-    "UPDATE jobs SET status = 'completed', completed_at = ?, error = NULL WHERE id = ?",
-  ).run(new Date().toISOString(), id);
+    `UPDATE jobs SET status = 'completed', completed_at = ?, error = NULL,
+       data = coalesce(?, data) WHERE id = ?`,
+  ).run(new Date().toISOString(), result ? JSON.stringify(result) : null, id);
 }
 
 export function failJob(id: number, error: string) {
@@ -248,8 +252,24 @@ export function getCronJobs(): CronJob[] {
 }
 
 export function getRecentJobs(limit: number = 20): Job[] {
-  const db = getRawDb();
-  return db
-    .prepare(`SELECT * FROM jobs ORDER BY id DESC LIMIT ?`)
-    .all(limit) as Job[];
+  // Filter before LIMIT so a night of quiet checks cannot bury other jobs.
+  const rows = getRawDb()
+    .query(
+      `WITH runs AS (
+      SELECT *, CASE WHEN name = 'send-notifications' AND status = 'completed'
+        AND data IS NOT NULL AND json_valid(data)
+        THEN json_extract(data, '$.delivery') END AS delivery
+      FROM jobs
+    )
+    SELECT * FROM runs
+    WHERE name <> 'send-notifications' OR status = 'failed' OR delivery IN ('sent', 'failed')
+    ORDER BY id DESC LIMIT ?`,
+    )
+    .all(limit) as (Job & { delivery: string | null })[];
+  // A destination can fail even though the worker finished the batch.
+  // Reporting it here leaves the queue's retry and scheduling state intact.
+  return rows.map(({ delivery, ...job }) => {
+    if (delivery === "failed") job.status = "failed";
+    return job;
+  });
 }

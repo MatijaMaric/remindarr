@@ -10,7 +10,7 @@ import {
 import { eq } from "drizzle-orm";
 import { setupTestDb, teardownTestDb } from "../test-utils/setup";
 import { makeParsedOffer, makeParsedTitle } from "../test-utils/fixtures";
-import { getDb, notificationLog, notifiers } from "../db/schema";
+import { getDb, jobs, notificationLog, notifiers } from "../db/schema";
 import {
   createNotifier,
   createUser,
@@ -26,7 +26,7 @@ import {
 } from "../notifications/types";
 import { processJobs } from "./worker";
 import { registerNotificationJobs } from "./notifications";
-import { enqueueJob, getRecentJobs } from "./queue";
+import { enqueueJob, getRecentJobs, registerCron } from "./queue";
 import { checkStreamingAlerts } from "./check-streaming-alerts";
 import {
   insertPersonCreditAlerts,
@@ -85,12 +85,17 @@ it("does not resend a streaming alert after a partial delivery", async () => {
 });
 
 describe("digest modes through the local queue", () => {
-  async function dispatch() {
+  async function dispatch(
+    history: "completed" | "failed" | "hidden" = "completed",
+  ) {
     const id = enqueueJob("send-notifications");
     await processJobs();
-    expect(getRecentJobs().find((job) => job.id === id)?.status).toBe(
-      "completed",
-    );
+    // Per-destination failures are handled without retrying the whole batch.
+    const stored = getDb().select().from(jobs).where(eq(jobs.id, id)).get();
+    expect(stored?.status).toBe("completed");
+    const entry = getRecentJobs().find((job) => job.id === id);
+    if (history === "hidden") expect(entry).toBeUndefined();
+    else expect(entry?.status).toBe(history);
   }
   async function notifier(mode: string | null, day: number | null = null) {
     return createNotifier(
@@ -133,7 +138,7 @@ describe("digest modes through the local queue", () => {
       .update(notifiers)
       .set({ config: JSON.stringify({ which: "dead" }) })
       .where(eq(notifiers.id, dead));
-    await dispatch();
+    await dispatch("failed");
     const enabled = async (id: string) =>
       (
         await getDb()
@@ -147,6 +152,7 @@ describe("digest modes through the local queue", () => {
   });
 
   it("sends and caches seven-day content on the configured local weekday", async () => {
+    registerCron("send-notifications", "* * * * *");
     const weekly = spyOn(content, "buildWeeklyDigestContent");
     spies.push(weekly);
     await notifier("weekly", 4);
@@ -165,8 +171,62 @@ describe("digest modes through the local queue", () => {
         (entry) => entry.eventKind === "digest",
       ),
     ).toBe(true);
-    await dispatch();
+    await dispatch("hidden");
     expect(send).toHaveBeenCalledTimes(2);
+  });
+
+  it("hides checks with no destinations or no due notifications", async () => {
+    await dispatch("hidden");
+    await createNotifier(
+      userId,
+      "discord",
+      "Later",
+      {},
+      "18:00",
+      "Pacific/Auckland",
+    );
+    await dispatch("hidden");
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  for (const mode of ["daily", "weekly"]) {
+    it(`hides empty ${mode} digests even when the schedule is advanced`, async () => {
+      const id = await notifier(mode, 4);
+      spies.push(
+        spyOn(
+          content,
+          mode === "daily"
+            ? "buildNotificationContent"
+            : "buildWeeklyDigestContent",
+        ).mockResolvedValue({ episodes: [], movies: [], date: localDate }),
+      );
+      await dispatch("hidden");
+      expect(send).not.toHaveBeenCalled();
+      expect(
+        getDb().select().from(notifiers).where(eq(notifiers.id, id)).get()
+          ?.lastSentDate,
+      ).toBe(localDate);
+    });
+  }
+
+  it("shows a mixed batch once as failed even when the next delivery succeeds", async () => {
+    await notifier("daily");
+    await notifier("daily");
+    send.mockRejectedValueOnce(new Error("unavailable"));
+    await dispatch("failed");
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(getRecentJobs()).toHaveLength(1);
+  });
+
+  it("keeps a failed check visible if building its content throws before delivery", async () => {
+    await notifier("daily");
+    spies.push(
+      spyOn(content, "buildNotificationContent").mockRejectedValue(
+        new Error("content unavailable"),
+      ),
+    );
+    await dispatch("failed");
+    expect(send).not.toHaveBeenCalled();
   });
 
   it("delivers pending New credits to every notifier, then clears them", async () => {
@@ -203,13 +263,13 @@ describe("digest modes through the local queue", () => {
 
   it("skips weekly digests on other local weekdays", async () => {
     await notifier("weekly", 0);
-    await dispatch();
+    await dispatch("hidden");
     expect(send).not.toHaveBeenCalled();
   });
 
   it("keeps separately enabled streaming alerts when scheduled digests are off", async () => {
     const id = await notifier("off");
-    await dispatch();
+    await dispatch("hidden");
     expect(send).not.toHaveBeenCalled();
     expect(
       (await getDb().select().from(notifiers).where(eq(notifiers.id, id)).get())

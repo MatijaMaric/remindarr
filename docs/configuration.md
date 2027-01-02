@@ -41,6 +41,10 @@ The local catalog works without a key. Configure a [TMDB API key](https://www.th
 
 Set `ENABLE_BACKGROUND_JOBS=false` before rehearsing a [restore](restore.md). This keeps scheduled and queued work paused, including notification delivery, syncs, cleanup and backups. It does not sandbox manual requests or sign-ins. Review imported jobs and notification destinations before enabling them.
 
+Starting Remindarr with a TMDB key schedules regular syncs. It no longer scans the whole catalog for missing offers, original titles or backdrops. **Sync Titles** fetches details for recent releases. **Backfill Title Offers** looks up one title from a watchlist import.
+
+**Send Notifications** checks for due deliveries every minute when a destination is enabled. **Recent history** shows one row when a check sends a message or fails. If any destination fails, the row shows **failed**, even when other destinations received their messages. The schedule and queue totals still include quiet checks. Older completed checks without a recorded outcome stay out of recent history. Per-destination delivery logs are unchanged.
+
 | Variable                 | Default      | Description                            |
 | ------------------------ | ------------ | -------------------------------------- |
 | `ENABLE_BACKGROUND_JOBS` | `true`       | Enables the local worker and scheduler |

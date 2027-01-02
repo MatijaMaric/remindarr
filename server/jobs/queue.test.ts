@@ -185,6 +185,43 @@ describe("getJobStats", () => {
 });
 
 describe("getRecentJobs", () => {
+  it("ignores unrecognized outcomes and preserves other jobs' input data", () => {
+    const data = { delivery: "failed", page: 2 };
+    const other = enqueueJob("sync-titles", data);
+    claimNextJob("sync-titles");
+    completeJob(other);
+    getRawDb().run(`INSERT INTO jobs (name, status, data) VALUES
+      ('send-notifications', 'completed', 'invalid'),
+      ('send-notifications', 'completed', '{"delivery":"skipped"}')`);
+    expect(getRecentJobs()).toMatchObject([
+      { id: other, status: "completed", data: JSON.stringify(data) },
+    ]);
+  });
+
+  it("filters quiet, pending and running notification checks before the history limit", () => {
+    const other = enqueueJob("sync-titles");
+    const failed = enqueueJob("send-notifications", undefined, {
+      maxAttempts: 1,
+    });
+    claimNextJob("send-notifications");
+    failJob(failed, "handler timed out");
+    for (let i = 0; i < 25; i++) {
+      const id = enqueueJob("send-notifications");
+      claimNextJob("send-notifications");
+      completeJob(id);
+    }
+    enqueueJob("send-notifications");
+    claimNextJob("send-notifications");
+    enqueueJob("send-notifications");
+    expect(getRecentJobs(2).map((job) => job.id)).toEqual([failed, other]);
+    expect(getJobStats()["send-notifications"]).toEqual({
+      pending: 1,
+      running: 1,
+      completed: 25,
+      failed: 1,
+    });
+  });
+
   it("returns recent jobs in descending order", () => {
     enqueueJob("job-a");
     enqueueJob("job-b");
