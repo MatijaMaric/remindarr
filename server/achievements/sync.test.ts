@@ -5,12 +5,12 @@ import { describe, it, expect, beforeEach, afterEach, spyOn } from "bun:test";
 import { eq } from "drizzle-orm";
 import { setupTestDb, teardownTestDb } from "../test-utils/setup";
 import { ACHIEVEMENTS, ACHIEVEMENT_META } from "./definitions";
-import { syncAchievementRegistry, BACKFILL_DONE_KEY } from "./sync";
+import { syncAchievementRegistry } from "./sync";
 import { listAchievementDefs } from "../db/repository/achievements";
 import { getRawDb } from "../db/bun-db";
-import { getDb } from "../db/schema";
-import { achievements, settings } from "../db/schema";
-import * as backend from "../jobs/backend";
+import { getDb, achievements } from "../db/schema";
+import { setSetting } from "../db/repository/settings";
+import { getRecentJobs } from "../jobs/queue";
 
 /** Count achievement INSERT statements issued through the raw sqlite handle. */
 function countAchievementInserts(): {
@@ -115,31 +115,30 @@ describe("syncAchievementRegistry", () => {
 
   it("syncs definitions without queuing a backfill when jobs are disabled", async () => {
     CONFIG.ENABLE_BACKGROUND_JOBS = false;
-    const spy = spyOn(backend, "enqueueOnce").mockResolvedValue(undefined);
-    try {
+    await setSetting("achievements_backfill_cursor", "");
+    await syncAchievementRegistry();
+    expect(await listAchievementDefs()).toHaveLength(ACHIEVEMENTS.length);
+    expect(getRecentJobs()).toEqual([]);
+  });
+
+  it("never starts a historical backfill on a fresh install or its next boot", async () => {
+    await syncAchievementRegistry();
+    getRawDb().run("INSERT INTO users (id, username) VALUES ('u', 'alice')");
+    await syncAchievementRegistry();
+    expect(getRecentJobs()).toEqual([]);
+  });
+
+  it.each(["", "user-50"])(
+    "schedules one unfinished backfill from cursor %j",
+    async (cursor) => {
+      await setSetting("achievements_backfill_cursor", cursor);
       await syncAchievementRegistry();
-      expect(await listAchievementDefs()).toHaveLength(ACHIEVEMENTS.length);
-      expect(spy).not.toHaveBeenCalled();
-    } finally {
-      spy.mockRestore();
-    }
-  });
-
-  it("enqueues backfill-achievements job when not yet done", async () => {
-    const spy = spyOn(backend, "enqueueOnce").mockResolvedValue(undefined);
-    await syncAchievementRegistry();
-    expect(spy).toHaveBeenCalledWith("backfill-achievements");
-    spy.mockRestore();
-  });
-
-  it("does not enqueue backfill when BACKFILL_DONE_KEY is set", async () => {
-    const db = getDb();
-    await db.insert(settings).values({ key: BACKFILL_DONE_KEY, value: "1" });
-    const spy = spyOn(backend, "enqueueOnce").mockResolvedValue(undefined);
-    await syncAchievementRegistry();
-    expect(spy).not.toHaveBeenCalled();
-    spy.mockRestore();
-  });
+      await syncAchievementRegistry();
+      expect(getRecentJobs().map((job) => job.name)).toEqual([
+        "backfill-achievements",
+      ]);
+    },
+  );
 
   it("batches definition upserts and skips them when unchanged (#1331)", async () => {
     const counter = countAchievementInserts();

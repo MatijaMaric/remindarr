@@ -71,7 +71,7 @@ describe("passkey support", () => {
         email: "test@example.com",
         emailVerified: false,
         authProvider: "local",
-        isAdmin: 0,
+        role: "user",
       })
       .run();
 
@@ -115,7 +115,7 @@ describe("passkey support", () => {
         email: "test2@example.com",
         emailVerified: false,
         authProvider: "local",
-        isAdmin: 0,
+        role: "user",
       })
       .run();
 

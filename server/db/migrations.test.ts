@@ -1,393 +1,176 @@
-import { describe, it, expect } from "bun:test";
 import { Database } from "bun:sqlite";
+import { describe, expect, test } from "bun:test";
+import { getTableName, is } from "drizzle-orm";
 import { readMigrationFiles } from "drizzle-orm/migrator";
-import path from "node:path";
+import { getTableConfig, SQLiteTable } from "drizzle-orm/sqlite-core";
 import fs from "node:fs";
+import path from "node:path";
+import { createPreviousDatabase } from "../test-utils/previous-schema";
+import { migrateDatabase, migrationsFolder } from "./bun-db";
+import { schemaExports } from "./schema";
 
-const MIGRATIONS_DIR = path.resolve(import.meta.dir, "../../drizzle");
+const journal = readMigrationFiles({ migrationsFolder });
 
-/**
- * Run all migrations with PRAGMA foreign_keys=ON. Drizzle applies the SQL
- * inside a transaction, where toggling foreign_keys has no effect.
- *
- * If any migration recreates a FK-parent table (users, titles, etc.) via
- * DROP TABLE instead of ALTER TABLE ADD COLUMN, the cascade will delete the
- * seeded FK-child rows and the assertions below will catch it.
- *
- * Background: drizzle/0037 caused a production data-loss incident (2026-04-29)
- * by recreating the users table with DROP TABLE, triggering ON DELETE CASCADE
- * on account, passkey and sessions.
- */
-describe("migrations FK-cascade regression", () => {
-  it("account/session/passkey rows survive all migrations with foreign_keys=ON", () => {
-    const db = new Database(":memory:");
-    db.exec("PRAGMA foreign_keys = ON");
-
-    const sqlFiles = fs
-      .readdirSync(MIGRATIONS_DIR)
-      .filter((f) => f.endsWith(".sql"))
-      .sort();
-
-    let seededAuth = false;
-    let seededPasskey = false;
-
-    for (const file of sqlFiles) {
-      const content = fs.readFileSync(path.join(MIGRATIONS_DIR, file), "utf-8");
-      const statements = content
-        .split("--> statement-breakpoint")
-        .map((s) => s.trim())
-        .filter(Boolean)
-        // Keep enforcement on across every statement, just like startup.
-        .filter((s) => !/^PRAGMA\s+foreign_keys\s*=/i.test(s));
-
-      for (const stmt of statements) {
-        db.exec(stmt);
-      }
-
-      // After migration 0000 creates users/account/sessions, seed FK-child rows.
-      // These rows must survive every subsequent migration.
-      if (!seededAuth && file.startsWith("0000_")) {
-        db.exec(
-          `INSERT INTO users (id, username) VALUES ('u-1', 'regress_user')`,
-        );
-        db.exec(
-          `INSERT INTO account (id, user_id, account_id, provider_id, password) ` +
-            `VALUES ('acct-1', 'u-1', 'u-1', 'credential', 'pbkdf2:100000:salt:hash')`,
-        );
-        db.exec(
-          `INSERT INTO sessions (id, user_id, token, expires_at) ` +
-            `VALUES ('sess-1', 'u-1', 'tok-xyz', datetime('now', '+30 days'))`,
-        );
-        seededAuth = true;
-      }
-
-      // After migration 0006 creates the passkey table, seed a passkey row.
-      // webauthn_user_id is NOT NULL in 0006 (made nullable in 0008).
-      if (!seededPasskey && file.startsWith("0006_")) {
-        db.exec(
-          `INSERT INTO passkey (id, public_key, user_id, webauthn_user_id, counter, credential_id) ` +
-            `VALUES ('pk-1', 'pub-key-bytes', 'u-1', 'webauthn-uid', 0, 'cred-1')`,
-        );
-        seededPasskey = true;
-      }
+describe("migration journal", () => {
+  test("starts with the baseline and lists every SQL file once in increasing version order", () => {
+    const { entries } = JSON.parse(
+      fs.readFileSync(
+        path.join(migrationsFolder, "meta/_journal.json"),
+        "utf8",
+      ),
+    ) as {
+      entries: { idx: number; tag: string; when: number }[];
+    };
+    expect(entries[0].tag).toBe("0000_baseline");
+    expect(entries[0].when).toBeGreaterThan(1798819320001);
+    expect(entries.map((entry) => entry.tag + ".sql")).toEqual(
+      fs
+        .readdirSync(migrationsFolder)
+        .filter((name) => name.endsWith(".sql"))
+        .sort(),
+    );
+    for (const [index, entry] of entries.entries()) {
+      expect(entry.idx).toBe(index);
+      if (index > 0)
+        expect(entry.when).toBeGreaterThan(entries[index - 1].when);
     }
-
-    const user = db.prepare("SELECT id FROM users WHERE id = 'u-1'").get();
-    expect(user).toEqual({ id: "u-1" });
-
-    const acct = db.prepare("SELECT id FROM account WHERE id = 'acct-1'").get();
-    expect(acct).toEqual({ id: "acct-1" });
-
-    const sess = db
-      .prepare("SELECT id FROM sessions WHERE id = 'sess-1'")
-      .get();
-    expect(sess).toEqual({ id: "sess-1" });
-
-    const pk = db.prepare("SELECT id FROM passkey WHERE id = 'pk-1'").get();
-    expect(pk).toEqual({ id: "pk-1" });
-    expect(db.query("PRAGMA foreign_key_check").all()).toEqual([]);
-
-    db.close();
-  });
-});
-
-/**
- * Regression guard for issue #1025: better-auth writes `impersonated_by` to the
- * sessions table on every session update. The column is defined in schema.ts and
- * in the CREATE TABLE in drizzle/0000, so any DB built from the migrations must
- * have it.
- *
- * A production database created from a previous version of 0000 lacked
- * this column. The migration journal prevents replaying the edited file.
- */
-describe("sessions.impersonated_by column (issue #1025)", () => {
-  it("exists on the sessions table after applying all migrations", () => {
-    const db = new Database(":memory:");
-    db.exec("PRAGMA foreign_keys = ON");
-
-    const sqlFiles = fs
-      .readdirSync(MIGRATIONS_DIR)
-      .filter((f) => f.endsWith(".sql"))
-      .sort();
-
-    for (const file of sqlFiles) {
-      const content = fs.readFileSync(path.join(MIGRATIONS_DIR, file), "utf-8");
-      const statements = content
-        .split("--> statement-breakpoint")
-        .map((s) => s.trim())
-        .filter(Boolean)
-        .filter((s) => !/^PRAGMA\s+foreign_keys\s*=/i.test(s));
-      for (const stmt of statements) db.exec(stmt);
-    }
-
-    const columns = (
-      db.prepare("PRAGMA table_info(sessions)").all() as { name: string }[]
-    ).map((c) => c.name);
-
-    expect(columns).toContain("impersonated_by");
-
-    db.close();
-  });
-});
-
-/**
- * The startup migrator tracks individual entries to accommodate historical
- * dates out of order. Keep new timestamps ordered for version detection and
- * compatibility with other Drizzle tools.
- */
-describe("journal ordering", () => {
-  it("uses unambiguous migration IDs and file hashes", () => {
-    const migrations = readMigrationFiles({ migrationsFolder: MIGRATIONS_DIR });
-    expect(new Set(migrations.map((entry) => entry.folderMillis)).size).toBe(
-      migrations.length,
-    );
-    expect(new Set(migrations.map((entry) => entry.hash)).size).toBe(
-      migrations.length,
+    expect(new Set(journal.map((entry) => entry.hash)).size).toBe(
+      journal.length,
     );
   });
 
-  it("the newest entry's `when` exceeds every earlier entry's", () => {
-    const journal = JSON.parse(
-      fs.readFileSync(path.join(MIGRATIONS_DIR, "meta/_journal.json"), "utf-8"),
-    ) as { entries: { idx: number; when: number; tag: string }[] };
-
-    const entries = journal.entries;
-    const newest = entries[entries.length - 1]!;
-    const maxEarlier = entries
-      .slice(0, -1)
-      .reduce((max, e) => (e.when > max.when ? e : max));
-
-    expect(newest.when).toBeGreaterThan(maxEarlier.when);
-  });
-});
-
-describe("0043 consolidate duplicate providers", () => {
-  it("merges offers/user_subscribed_providers and deletes duplicate provider rows", () => {
-    const db = new Database(":memory:");
-    db.exec("PRAGMA foreign_keys = ON");
-
-    // Run all migrations up to and including 0042 (before the consolidation).
-    const sqlFiles = fs
-      .readdirSync(MIGRATIONS_DIR)
-      .filter((f) => f.endsWith(".sql") && f < "0043_")
-      .sort();
-
-    let seededAuth = false;
-    for (const file of sqlFiles) {
-      const content = fs.readFileSync(path.join(MIGRATIONS_DIR, file), "utf-8");
-      const stmts = content
-        .split("--> statement-breakpoint")
-        .map((s) => s.trim())
-        .filter(Boolean)
-        .filter((s) => !/^PRAGMA\s+foreign_keys\s*=/i.test(s));
-      for (const stmt of stmts) db.exec(stmt);
-
-      if (!seededAuth && file.startsWith("0000_")) {
-        db.exec(
-          `INSERT INTO users (id, username) VALUES ('u-consol', 'consol_user')`,
-        );
-        seededAuth = true;
-      }
-    }
-
-    // Seed canonical providers (9, 384) and their legacy duplicates (119, 1899).
-    db.exec(
-      `INSERT INTO titles (id, tmdb_id, title, object_type) VALUES ('t1', 1, 'Test Movie', 'movie')`,
+  test("fresh installs match the declared columns, indexes and foreign keys", () => {
+    using db = new Database(":memory:");
+    db.run("PRAGMA foreign_keys=ON");
+    migrateDatabase(db);
+    const tables = Object.values<unknown>(schemaExports).filter((value) =>
+      is(value, SQLiteTable),
     );
-    db.exec(
-      `INSERT OR IGNORE INTO providers (id, name, technical_name, icon_url) VALUES (9,    'Amazon Prime Video', 'amazon_prime_video', NULL)`,
-    );
-    db.exec(
-      `INSERT OR IGNORE INTO providers (id, name, technical_name, icon_url) VALUES (119,  'Amazon Prime Video', 'amazon_prime_video', NULL)`,
-    );
-    db.exec(
-      `INSERT OR IGNORE INTO providers (id, name, technical_name, icon_url) VALUES (384,  'HBO Max', 'hbo_max', NULL)`,
-    );
-    db.exec(
-      `INSERT OR IGNORE INTO providers (id, name, technical_name, icon_url) VALUES (1899, 'HBO Max', 'hbo_max', NULL)`,
-    );
-
-    // Seed offers referencing duplicate IDs.
-    db.exec(
-      `INSERT INTO offers (title_id, provider_id, monetization_type, presentation_type, url) VALUES ('t1', 119, 'FLATRATE', '', 'https://example.com')`,
-    );
-    db.exec(
-      `INSERT INTO offers (title_id, provider_id, monetization_type, presentation_type, url) VALUES ('t1', 1899, 'FLATRATE', '', 'https://example.com')`,
-    );
-
-    // Seed user_subscribed_providers: one user with both duplicate + canonical (conflict case),
-    // another user with only the duplicate.
-    db.exec(
-      `INSERT INTO users (id, username) VALUES ('u-conflict', 'conflict_user')`,
-    );
-    db.exec(
-      `INSERT INTO user_subscribed_providers (user_id, provider_id) VALUES ('u-consol', 119)`,
-    );
-    db.exec(
-      `INSERT INTO user_subscribed_providers (user_id, provider_id) VALUES ('u-conflict', 9)`,
-    );
-    db.exec(
-      `INSERT INTO user_subscribed_providers (user_id, provider_id) VALUES ('u-conflict', 119)`,
-    );
-
-    // Run the consolidation migration.
-    const consolidation = fs.readFileSync(
-      path.join(MIGRATIONS_DIR, "0043_consolidate_duplicate_providers.sql"),
-      "utf-8",
-    );
-    const stmts = consolidation
-      .split("--> statement-breakpoint")
-      .map((s) => s.trim())
-      .filter(Boolean);
-    for (const stmt of stmts) db.exec(stmt);
-
-    // Providers: duplicate rows should be gone.
-    const providerIds = (
-      db.prepare("SELECT id FROM providers").all() as { id: number }[]
-    ).map((r) => r.id);
-    expect(providerIds).not.toContain(119);
-    expect(providerIds).not.toContain(1899);
-
-    // Offers: all repointed to canonical IDs.
-    const offerProviders = (
-      db.prepare("SELECT provider_id FROM offers").all() as {
-        provider_id: number;
-      }[]
-    ).map((r) => r.provider_id);
-    expect(offerProviders).not.toContain(119);
-    expect(offerProviders).not.toContain(1899);
-    expect(offerProviders).toContain(9);
-    expect(offerProviders).toContain(384);
-
-    // user_subscribed_providers: u-consol remapped 119→9; u-conflict deduplicated (no double 9).
-    const uConsolSubs = (
-      db
-        .prepare(
-          "SELECT provider_id FROM user_subscribed_providers WHERE user_id = 'u-consol'",
+    const actual = db
+      .query(
+        `SELECT name FROM sqlite_schema WHERE type='table'
+      AND name NOT GLOB 'sqlite_*' AND name <> '__drizzle_migrations' ORDER BY name`,
+      )
+      .values()
+      .flat();
+    expect(actual).toEqual(tables.map((table) => getTableName(table)).sort());
+    for (const table of tables) {
+      const { name, columns, indexes, foreignKeys } = getTableConfig(table);
+      const fields = db
+        .query(
+          "SELECT name, type, [notnull] FROM pragma_table_info(?) ORDER BY name",
         )
-        .all() as { provider_id: number }[]
-    ).map((r) => r.provider_id);
-    expect(uConsolSubs).toContain(9);
-    expect(uConsolSubs).not.toContain(119);
+        .values(name);
+      expect(fields, name).toEqual(
+        columns
+          .map((column) => [
+            column.name,
+            column.getSQLType().toUpperCase(),
+            Number(column.notNull),
+          ])
+          .sort(),
+      );
 
-    const uConflictSubs = (
-      db
-        .prepare(
-          "SELECT provider_id FROM user_subscribed_providers WHERE user_id = 'u-conflict'",
+      const keys = db
+        .query(
+          "SELECT name, [unique] FROM pragma_index_list(?) WHERE origin='c' ORDER BY name",
         )
-        .all() as { provider_id: number }[]
-    ).map((r) => r.provider_id);
-    expect(uConflictSubs.filter((id) => id === 9)).toHaveLength(1);
-    expect(uConflictSubs).not.toContain(119);
+        .values(name);
+      expect(keys, name).toEqual(
+        [
+          ...indexes.map((index) => [
+            index.config.name,
+            Number(index.config.unique),
+          ]),
+          ...columns
+            .filter((column) => column.isUnique)
+            .map((column) => [column.uniqueName!, 1]),
+        ].sort(),
+      );
 
-    db.close();
+      const references = db
+        .query(
+          "SELECT [from], [table], [to], on_delete, on_update FROM pragma_foreign_key_list(?) ORDER BY [from]",
+        )
+        .values(name);
+      expect(references, name).toEqual(
+        foreignKeys
+          .flatMap((key) => {
+            const ref = key.reference();
+            return ref.columns.map((column, i) => [
+              column.name,
+              getTableName(ref.foreignTable),
+              ref.foreignColumns[i].name,
+              (key.onDelete ?? "no action").toUpperCase(),
+              (key.onUpdate ?? "no action").toUpperCase(),
+            ]);
+          })
+          .sort(),
+      );
+    }
+    expect(db.query("PRAGMA integrity_check").get()).toEqual({
+      integrity_check: "ok",
+    });
   });
 });
 
-describe("0044 reconcile movie watched/completed", () => {
-  it("backfills tracked and watched_titles in both directions without touching shows or explicit statuses", () => {
-    const db = new Database(":memory:");
-    db.exec("PRAGMA foreign_keys = ON");
-
-    const sqlFiles = fs
-      .readdirSync(MIGRATIONS_DIR)
-      .filter((f) => f.endsWith(".sql") && f < "0044_")
-      .sort();
-
-    let seededAuth = false;
-    for (const file of sqlFiles) {
-      const content = fs.readFileSync(path.join(MIGRATIONS_DIR, file), "utf-8");
-      const stmts = content
-        .split("--> statement-breakpoint")
-        .map((s) => s.trim())
-        .filter(Boolean)
-        .filter((s) => !/^PRAGMA\s+foreign_keys\s*=/i.test(s));
-      for (const stmt of stmts) db.exec(stmt);
-
-      if (!seededAuth && file.startsWith("0000_")) {
-        db.exec(
-          `INSERT INTO users (id, username) VALUES ('u-0044', 'user_0044')`,
-        );
-        seededAuth = true;
-      }
-    }
-
-    // Seed titles
-    db.exec(
-      `INSERT INTO titles (id, tmdb_id, title, object_type) VALUES ('m-null', 1, 'Watched Movie No Status', 'MOVIE')`,
-    );
-    db.exec(
-      `INSERT INTO titles (id, tmdb_id, title, object_type) VALUES ('m-drop', 2, 'Dropped Movie', 'MOVIE')`,
-    );
-    db.exec(
-      `INSERT INTO titles (id, tmdb_id, title, object_type) VALUES ('m-comp', 3, 'Completed No Watch Row', 'MOVIE')`,
-    );
-    db.exec(
-      `INSERT INTO titles (id, tmdb_id, title, object_type) VALUES ('s-null', 4, 'Show With Watch Row', 'SHOW')`,
-    );
-
-    // Track all titles
-    db.exec(
-      `INSERT INTO tracked (title_id, user_id) VALUES ('m-null', 'u-0044')`,
-    );
-    db.exec(
-      `INSERT INTO tracked (title_id, user_id, user_status) VALUES ('m-drop', 'u-0044', 'dropped')`,
-    );
-    db.exec(
-      `INSERT INTO tracked (title_id, user_id, user_status) VALUES ('m-comp', 'u-0044', 'completed')`,
-    );
-    db.exec(
-      `INSERT INTO tracked (title_id, user_id) VALUES ('s-null', 'u-0044')`,
-    );
-
-    // watched_titles rows for m-null and s-null (m-drop and m-comp don't have one initially)
-    db.exec(
-      `INSERT INTO watched_titles (title_id, user_id) VALUES ('m-null', 'u-0044')`,
-    );
-    db.exec(
-      `INSERT INTO watched_titles (title_id, user_id) VALUES ('s-null', 'u-0044')`,
-    );
-
-    // Run migration 0044
-    const migration = fs.readFileSync(
-      path.join(MIGRATIONS_DIR, "0044_reconcile_movie_watched_completed.sql"),
-      "utf-8",
-    );
-    const stmts = migration
-      .split("--> statement-breakpoint")
-      .map((s) => s.trim())
-      .filter(Boolean);
-    for (const stmt of stmts) db.exec(stmt);
-
-    type TrackedRow = { user_status: string | null };
-    const getStatus = (titleId: string): string | null =>
-      (
-        db
-          .prepare(
-            "SELECT user_status FROM tracked WHERE title_id = ? AND user_id = 'u-0044'",
-          )
-          .get(titleId) as TrackedRow | undefined
-      )?.user_status ?? null;
-
-    const hasWatchRow = (titleId: string): boolean =>
+describe("baseline upgrade", () => {
+  test("keeps explicit role and visibility, falling back only when missing", () => {
+    using db = new Database(":memory:");
+    createPreviousDatabase(db);
+    db.exec(`
+      INSERT INTO users (id, username, role, is_admin, profile_visibility, profile_public) VALUES
+        ('a', 'alice', 'user', 1, 'friends_only', 1),
+        ('b', 'bob', 'admin', 0, 'private', 1),
+        ('c', 'carla', NULL, 1, '', 1);
+    `);
+    migrateDatabase(db);
+    expect(
       db
-        .prepare(
-          "SELECT 1 FROM watched_titles WHERE title_id = ? AND user_id = 'u-0044'",
+        .query("SELECT role, profile_visibility FROM users ORDER BY id")
+        .values(),
+    ).toEqual([
+      ["user", "friends_only"],
+      ["admin", "private"],
+      ["admin", "public"],
+    ]);
+    expect(
+      db
+        .query(
+          "SELECT name FROM pragma_table_info('users') WHERE name IN ('is_admin','profile_public','password_hash')",
         )
-        .get(titleId) != null;
+        .all(),
+    ).toEqual([]);
+  });
 
-    // m-null: had watched_titles row + user_status=NULL → should be 'completed' now
-    expect(getStatus("m-null")).toBe("completed");
-
-    // m-drop: had watched_titles row but user_status='dropped' (explicit) → preserved
-    expect(getStatus("m-drop")).toBe("dropped");
-
-    // m-comp: had user_status='completed' but no watched_titles row → row inserted
-    expect(hasWatchRow("m-comp")).toBe(true);
-
-    // s-null: SHOW with watched_titles row + user_status=NULL → status stays NULL (SHOWs untouched)
-    expect(getStatus("s-null")).toBeNull();
-
-    db.close();
+  test("a failed upgrade restores dropped columns, queued jobs and the previous journal", () => {
+    using db = new Database(":memory:");
+    createPreviousDatabase(db, 64);
+    db.exec(`
+      INSERT INTO users (id, username, kiosk_token) VALUES ('a','alice','same'),('b','bob','same');
+      INSERT INTO jobs (name) VALUES ('migrate-offers');
+      INSERT INTO titles (id, title, object_type, offers_checked) VALUES ('movie-1','Movie','MOVIE',1);
+    `);
+    const before = db.query("SELECT * FROM __drizzle_migrations").all();
+    expect(() => migrateDatabase(db)).toThrow(/UNIQUE/);
+    expect(db.query("SELECT * FROM __drizzle_migrations").all()).toEqual(
+      before,
+    );
+    expect(db.query("SELECT name FROM jobs").get()).toEqual({
+      name: "migrate-offers",
+    });
+    expect(db.query("SELECT offers_checked FROM titles").get()).toEqual({
+      offers_checked: 1,
+    });
+    db.run("UPDATE users SET kiosk_token = NULL WHERE id='b'");
+    migrateDatabase(db);
+    expect(db.query("SELECT name FROM jobs").all()).toEqual([]);
+    expect(
+      db
+        .query(
+          "SELECT name FROM pragma_table_info('titles') WHERE name IN ('offers_checked','backdrop_checked')",
+        )
+        .all(),
+    ).toEqual([]);
   });
 });

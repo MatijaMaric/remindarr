@@ -1,38 +1,29 @@
 import { sql } from "drizzle-orm";
 import { getDb } from "../db/schema";
-import { BACKFILL_DONE_KEY } from "../achievements/sync";
-import { getSetting, setSetting } from "../db/repository/settings";
+import { BACKFILL_CURSOR_KEY } from "../achievements/sync";
+import {
+  deleteSetting,
+  getSetting,
+  setSetting,
+} from "../db/repository/settings";
 import { enqueueJob } from "./queue";
 import { logger } from "../logger";
 import { registerHandler } from "./worker";
 import { backfillUserAchievements } from "./achievement-handlers";
 
-export { backfillUserAchievements };
-
 const log = logger.child({ module: "backfill-achievements" });
 const PAGE_SIZE = 50;
 
-export async function runBackfillAchievements(
-  _data?: string | null,
-): Promise<void> {
-  const db = getDb();
+export async function runBackfillAchievements(): Promise<void> {
+  const cursor = await getSetting(BACKFILL_CURSOR_KEY);
+  if (cursor === null) return;
 
-  // 1. Read cursor
-  const cursor = (await getSetting("achievements_backfill_cursor")) ?? "";
-
-  // 2. Fetch next page of users
-  const rows = await db.all<{ id: string }>(sql`
+  const rows = await getDb().all<{ id: string }>(sql`
     SELECT id FROM users
     WHERE id > ${cursor}
     ORDER BY id ASC
     LIMIT ${PAGE_SIZE}
   `);
-
-  if (rows.length === 0) {
-    await setSetting(BACKFILL_DONE_KEY, "1");
-    log.info("Backfill complete — no more users");
-    return;
-  }
 
   log.info("Backfill: processing page", { count: rows.length, cursor });
 
@@ -48,12 +39,9 @@ export async function runBackfillAchievements(
     }
   }
 
-  // 4. Update cursor
-  const lastUserId = rows[rows.length - 1].id;
-  await setSetting("achievements_backfill_cursor", lastUserId);
-
-  // 5. If full page returned, enqueue next batch
   if (rows.length === PAGE_SIZE) {
+    const lastUserId = rows[rows.length - 1].id;
+    await setSetting(BACKFILL_CURSOR_KEY, lastUserId);
     enqueueJob(
       "backfill-achievements",
       {},
@@ -61,10 +49,9 @@ export async function runBackfillAchievements(
     );
     log.info("Backfill: enqueued next batch", { nextCursor: lastUserId });
   } else {
-    // 6. Done
-    await setSetting(BACKFILL_DONE_KEY, "1");
+    await deleteSetting(BACKFILL_CURSOR_KEY);
     log.info("Backfill: complete", { totalProcessed: rows.length });
   }
 }
 
-registerHandler("backfill-achievements", () => runBackfillAchievements());
+registerHandler("backfill-achievements", runBackfillAchievements);

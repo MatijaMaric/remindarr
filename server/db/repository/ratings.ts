@@ -122,7 +122,7 @@ export async function getTitleRatings(
 
 // Named ratings follow profile visibility; friends means mutual following.
 function visibleRatingProfile(viewerId: string) {
-  return sql`(COALESCE(NULLIF(${users.profileVisibility}, ''), CASE WHEN ${users.profilePublic} = 1 THEN 'public' ELSE 'private' END) = 'public'
+  return sql`(${users.profileVisibility} = 'public'
     OR (${users.profileVisibility} = 'friends_only' AND EXISTS (
       SELECT 1 FROM follows reverse_follow WHERE reverse_follow.follower_id = ${users.id}
         AND reverse_follow.following_id = ${viewerId}

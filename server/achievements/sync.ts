@@ -7,7 +7,7 @@ import { logger } from "../logger";
 
 const log = logger.child({ module: "achievements-sync" });
 
-export const BACKFILL_DONE_KEY = "achievements_backfill_done_v2";
+export const BACKFILL_CURSOR_KEY = "achievements_backfill_cursor";
 
 /**
  * Sync the ACHIEVEMENTS registry into the `achievements` table.
@@ -28,10 +28,9 @@ export async function syncAchievementRegistry(): Promise<void> {
 
   if (!CONFIG.ENABLE_BACKGROUND_JOBS) return;
 
-  // Persist the backfill once in the local queue across restarts.
-  const done = await getSetting(BACKFILL_DONE_KEY);
-  if (!done) {
+  // Only an unfinished historical import has a cursor. An empty cursor
+  // starts at the first user, while a fresh install has no cursor.
+  if ((await getSetting(BACKFILL_CURSOR_KEY)) !== null) {
     await enqueueOnce("backfill-achievements");
-    log.info("Enqueued achievements backfill job");
   }
 }

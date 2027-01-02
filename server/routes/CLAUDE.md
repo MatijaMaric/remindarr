@@ -51,37 +51,37 @@ test("happy path — minimal realistic body", async () => {
 
 ## Route files
 
-| File                     | Description                                                                  |
-| ------------------------ | ---------------------------------------------------------------------------- |
-| `titles.ts`              | Title listing with filters (daysBack, objectType, provider, genre, language) |
-| `search.ts`              | TMDB search (rate-limited 30/min)                                            |
-| `browse.ts`              | Category browsing (popular, upcoming, top_rated)                             |
-| `calendar.ts`            | Monthly calendar view                                                        |
-| `details.ts`             | Movie/show/season/episode/person details                                     |
-| `track.ts`               | Watchlist add/remove (requires auth)                                         |
-| `episodes.ts`            | Upcoming episodes, episode sync trigger                                      |
-| `watched.ts`             | Episode watched status (single + bulk)                                       |
-| `sync.ts`                | Manual sync trigger (admin only, rate-limited 5/min)                         |
-| `imdb.ts`                | IMDB URL resolution                                                          |
-| `auth-custom.ts`         | Custom auth endpoints; better-auth handles `/api/auth/*`                     |
-| `admin.ts`               | OIDC settings + user management (admin only)                                 |
-| `notifiers.ts`           | Notification channel CRUD + test                                             |
-| `integrations.ts`        | External integration CRUD (Plex, etc.)                                       |
-| `import.ts`              | Watchlist CSV import                                                         |
-| `profile.ts`             | User profile (public view)                                                   |
-| `social.ts`              | Follow/unfollow, follower/following lists                                    |
-| `ratings.ts`             | Title and episode ratings (HATE/DISLIKE/LIKE/LOVE)                           |
-| `episode-comments.ts`    | Per-episode discussion threads and emoji reactions (watched gate)            |
-| `owned.ts`               | Owned copies of a title by format (DVD, Blu-ray, …)                          |
-| `recommendations.ts`     | Recommendation broadcast to followers (1-to-N, not 1-to-1)                   |
-| `invitations.ts`         | Signup invite codes                                                          |
-| `feed.ts`                | Public `.ics` calendar feed (token-authenticated) + token management         |
-| `stats.ts`               | User statistics + Year in Review                                             |
-| `user-settings.ts`       | Per-user settings (homepage layout, etc.)                                    |
-| `account.ts`             | Full account export (zip) + self-service deletion with 30-day grace period   |
-| `jobs.ts` / `jobs-cf.ts` | Job stats + manual trigger (Bun / CF variants)                               |
-| `metrics.ts`             | Prometheus metrics                                                           |
-| `health.ts`              | Health check                                                                 |
+| File                  | Description                                                                  |
+| --------------------- | ---------------------------------------------------------------------------- |
+| `titles.ts`           | Title listing with filters (daysBack, objectType, provider, genre, language) |
+| `search.ts`           | TMDB search (rate-limited 30/min)                                            |
+| `browse.ts`           | Category browsing (popular, upcoming, top_rated)                             |
+| `calendar.ts`         | Monthly calendar view                                                        |
+| `details.ts`          | Movie/show/season/episode/person details                                     |
+| `track.ts`            | Watchlist add/remove (requires auth)                                         |
+| `episodes.ts`         | Upcoming episodes, episode sync trigger                                      |
+| `watched.ts`          | Episode watched status (single + bulk)                                       |
+| `sync.ts`             | Manual sync trigger (admin only, rate-limited 5/min)                         |
+| `imdb.ts`             | IMDB URL resolution                                                          |
+| `auth-custom.ts`      | Custom auth endpoints; better-auth handles `/api/auth/*`                     |
+| `admin.ts`            | OIDC settings + user management (admin only)                                 |
+| `notifiers.ts`        | Notification channel CRUD + test                                             |
+| `integrations.ts`     | External integration CRUD (Plex, etc.)                                       |
+| `import.ts`           | Watchlist CSV import                                                         |
+| `profile.ts`          | User profile (public view)                                                   |
+| `social.ts`           | Follow/unfollow, follower/following lists                                    |
+| `ratings.ts`          | Title and episode ratings (HATE/DISLIKE/LIKE/LOVE)                           |
+| `episode-comments.ts` | Per-episode discussion threads and emoji reactions (watched gate)            |
+| `owned.ts`            | Owned copies of a title by format (DVD, Blu-ray, …)                          |
+| `recommendations.ts`  | Recommendation broadcast to followers (1-to-N, not 1-to-1)                   |
+| `invitations.ts`      | Signup invite codes                                                          |
+| `feed.ts`             | Public `.ics` calendar feed (token-authenticated) + token management         |
+| `stats.ts`            | User statistics + Year in Review                                             |
+| `user-settings.ts`    | Per-user settings (homepage layout, etc.)                                    |
+| `account.ts`          | Full account export (zip) + self-service deletion with 30-day grace period   |
+| `jobs.ts`             | Job stats, recent history and manual triggers                                |
+| `metrics.ts`          | Prometheus metrics                                                           |
+| `health.ts`           | Health check                                                                 |
 
 ## API Routes catalog
 

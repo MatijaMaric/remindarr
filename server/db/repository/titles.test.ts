@@ -454,14 +454,15 @@ describe("catalog metadata", () => {
     expect(row?.objectType).toBe("MOVIE");
   });
 
-  it("updates mutable fields and keeps enrichment flags and object type", async () => {
+  it("updates mutable fields and keeps the deep-link timestamp and object type", async () => {
     await syncOne({
       id: "movie-row-2",
       title: "Original",
       shortDescription: "old",
     });
-    getRawDb().run(`UPDATE titles SET backdrop_checked=1, offers_checked=1,
-      sa_fetched_at='2026-01-01', updated_at='2000-01-01'`);
+    getRawDb().run(
+      `UPDATE titles SET sa_fetched_at='2026-01-01', updated_at='2000-01-01'`,
+    );
     await syncOne({
       id: "movie-row-2",
       title: "Renamed",
@@ -500,8 +501,6 @@ describe("catalog metadata", () => {
       backdropUrl: "back.png",
       ageCertification: "PG",
       tmdbUrl: "/movie/433",
-      backdropChecked: 1,
-      offersChecked: 1,
       saFetchedAt: "2026-01-01",
     });
     expect(row?.updatedAt).not.toBe("2000-01-01");

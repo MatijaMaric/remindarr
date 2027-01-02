@@ -1,13 +1,8 @@
 import { describe, it, expect, beforeEach, afterAll, spyOn } from "bun:test";
 import { setupTestDb, teardownTestDb } from "../test-utils/setup";
-import {
-  enqueueJob,
-  registerCron,
-  getCronJobs,
-  claimNextJob,
-  getJobStats,
-} from "./queue";
-import { processJobs, stopWorker } from "./worker";
+import { withConfigGuard } from "../test-utils/config";
+import { enqueueJob, registerCron, getCronJobs, getJobStats } from "./queue";
+import { getHandler, processJobs, stopWorker } from "./worker";
 
 // ─── Mocks ───────────────────────────────────────────────────────────────────
 
@@ -113,20 +108,6 @@ const mockWatchEpisodesBulk = spyOn(
   "watchEpisodesBulk",
 ).mockResolvedValue(undefined);
 
-// Mock migrate-titles — use spyOn
-import * as migrateTitlesModule from "./migrate-titles";
-const mockMigrateTitles = spyOn(
-  migrateTitlesModule,
-  "migrateTitles",
-).mockResolvedValue({ updated: 0, failed: 0 });
-
-// Mock migrate-offers — use spyOn
-import * as migrateOffersModule from "./migrate-offers";
-const mockMigrateOffers = spyOn(
-  migrateOffersModule,
-  "migrateOffers",
-).mockResolvedValue({ updated: 0, skipped: 0, failed: 0, hasMore: false });
-
 // Mock Plex sync modules
 import * as plexSync from "../plex/sync";
 import * as plexLibrarySync from "../plex/library-sync";
@@ -166,8 +147,7 @@ import { registerSyncJobs } from "./sync";
 
 // ─── Setup ───────────────────────────────────────────────────────────────────
 
-const originalTMDB = CONFIG.TMDB_API_KEY;
-const originalSA = CONFIG.STREAMING_AVAILABILITY_API_KEY;
+withConfigGuard();
 
 beforeEach(() => {
   CONFIG.TMDB_API_KEY = "test-key";
@@ -181,8 +161,6 @@ beforeEach(() => {
   mockEnqueueAdhoc.mockClear();
   mockGetEpisodeIdsBySE.mockClear();
   mockWatchEpisodesBulk.mockClear();
-  mockMigrateTitles.mockClear();
-  mockMigrateOffers.mockClear();
   mockFetchMovieDetails.mockClear();
   mockFetchTvDetails.mockClear();
   mockFetchTrendingMovies.mockClear();
@@ -199,8 +177,6 @@ beforeEach(() => {
 });
 
 afterAll(async () => {
-  CONFIG.TMDB_API_KEY = originalTMDB;
-  CONFIG.STREAMING_AVAILABILITY_API_KEY = originalSA;
   await stopWorker();
   withMonitorSpy.mockRestore();
   captureExceptionSpy.mockRestore();
@@ -214,8 +190,6 @@ afterAll(async () => {
   mockEnqueueAdhoc.mockRestore();
   mockGetEpisodeIdsBySE.mockRestore();
   mockWatchEpisodesBulk.mockRestore();
-  mockMigrateTitles.mockRestore();
-  mockMigrateOffers.mockRestore();
   mockFetchMovieDetails.mockRestore();
   mockFetchTvDetails.mockRestore();
   mockFetchTrendingMovies.mockRestore();
@@ -233,6 +207,21 @@ afterAll(async () => {
 // ─── registerSyncJobs ────────────────────────────────────────────────────────
 
 describe("registerSyncJobs", () => {
+  it("schedules regular TMDB sync without starting catalog migrations on restart", () => {
+    registerSyncJobs();
+    registerSyncJobs();
+
+    expect(Object.keys(getJobStats())).toEqual([]);
+    for (const name of [
+      "migrate-titles",
+      "migrate-backdrops",
+      "migrate-offers",
+    ]) {
+      expect(getHandler(name)).toBeUndefined();
+    }
+    expect(getHandler("backfill-title-offers")).toBeDefined();
+  });
+
   it("leaves restored work queued until its integration is configured", async () => {
     CONFIG.TMDB_API_KEY = "";
     registerSyncJobs();
@@ -243,12 +232,12 @@ describe("registerSyncJobs", () => {
       userId: "user-9",
       watchedEpisodes: [{ season: 1, episode: 1 }],
     });
-    enqueueJob("migrate-offers");
+    enqueueJob("backfill-title-offers", { tmdbId: "9", objectType: "SHOW" });
     await processJobs();
     expect(getJobStats()["sync-show-episodes"].pending).toBe(1);
-    expect(getJobStats()["migrate-offers"].pending).toBe(1);
+    expect(getJobStats()["backfill-title-offers"].pending).toBe(1);
     expect(mockSyncEpisodesForShow).not.toHaveBeenCalled();
-    expect(mockMigrateOffers).not.toHaveBeenCalled();
+    expect(mockFetchTvDetails).not.toHaveBeenCalled();
 
     CONFIG.TMDB_API_KEY = "test-key";
     registerSyncJobs();
@@ -257,11 +246,12 @@ describe("registerSyncJobs", () => {
     expect(mockGetEpisodeIdsBySE).toHaveBeenCalledWith("tv-9", [
       { season: 1, episode: 1 },
     ]);
-    expect(mockMigrateOffers).toHaveBeenCalledTimes(1);
+    expect(mockFetchTvDetails).toHaveBeenCalledWith(9);
+    expect(getJobStats()["backfill-title-offers"].completed).toBe(1);
     expect(getJobStats()["sync-show-episodes"].completed).toBe(1);
   });
 
-  it("omits unconfigured schedules and defers one-time backfills until a key exists", () => {
+  it("omits unconfigured schedules and starts no catalog jobs when TMDB becomes available", () => {
     CONFIG.TMDB_API_KEY = "";
     registerCron("sync-trending", "0 1 * * *");
     registerCron("sync-deep-links", "0 1 * * *");
@@ -273,9 +263,8 @@ describe("registerSyncJobs", () => {
     expect(Object.keys(getJobStats())).toHaveLength(0);
     CONFIG.TMDB_API_KEY = "configured";
     registerSyncJobs();
-    expect(getJobStats()["migrate-titles"].pending).toBe(1);
-    expect(getJobStats()["migrate-backdrops"].pending).toBe(1);
-    expect(getJobStats()["migrate-offers"].pending).toBe(1);
+    expect(getCronJobs().map((cron) => cron.name)).toContain("sync-titles");
+    expect(Object.keys(getJobStats())).toEqual([]);
   });
 
   it("registers cron schedules for sync-titles and sync-episodes", () => {
@@ -301,66 +290,6 @@ describe("registerSyncJobs", () => {
     expect(syncEpisodes?.cron).toBe(CONFIG.SYNC_EPISODES_CRON);
     expect(syncTrending?.cron).toBe(CONFIG.SYNC_TRENDING_CRON);
   });
-
-  it("enqueues a one-time migrate-titles job on registration", () => {
-    registerSyncJobs();
-
-    // registerSyncJobs should enqueue a migrate-titles job automatically
-    const job = claimNextJob("migrate-titles");
-    expect(job).not.toBeNull();
-    expect(job!.name).toBe("migrate-titles");
-  });
-
-  it("enqueues a one-time migrate-offers job on registration", () => {
-    registerSyncJobs();
-
-    const job = claimNextJob("migrate-offers");
-    expect(job).not.toBeNull();
-    expect(job!.name).toBe("migrate-offers");
-  });
-
-  it("does not create duplicate migrate-titles jobs when registerSyncJobs is called twice", () => {
-    registerSyncJobs();
-    registerSyncJobs();
-
-    const stats = getJobStats();
-    const migrateTitlesStats = stats["migrate-titles"];
-    // Should have exactly 1 job total (pending + running + completed = 1)
-    const total =
-      (migrateTitlesStats?.pending ?? 0) +
-      (migrateTitlesStats?.running ?? 0) +
-      (migrateTitlesStats?.completed ?? 0) +
-      (migrateTitlesStats?.failed ?? 0);
-    expect(total).toBe(1);
-  });
-
-  it("does not create duplicate migrate-backdrops jobs when registerSyncJobs is called twice", () => {
-    registerSyncJobs();
-    registerSyncJobs();
-
-    const stats = getJobStats();
-    const migrateBackdropsStats = stats["migrate-backdrops"];
-    const total =
-      (migrateBackdropsStats?.pending ?? 0) +
-      (migrateBackdropsStats?.running ?? 0) +
-      (migrateBackdropsStats?.completed ?? 0) +
-      (migrateBackdropsStats?.failed ?? 0);
-    expect(total).toBe(1);
-  });
-
-  it("does not create duplicate migrate-offers jobs when registerSyncJobs is called twice", () => {
-    registerSyncJobs();
-    registerSyncJobs();
-
-    const stats = getJobStats();
-    const migrateOffersStats = stats["migrate-offers"];
-    const total =
-      (migrateOffersStats?.pending ?? 0) +
-      (migrateOffersStats?.running ?? 0) +
-      (migrateOffersStats?.completed ?? 0) +
-      (migrateOffersStats?.failed ?? 0);
-    expect(total).toBe(1);
-  });
 });
 
 // ─── sync-titles handler ─────────────────────────────────────────────────────
@@ -370,10 +299,6 @@ describe("sync-titles handler", () => {
     // Ensure the TMDB_API_KEY guard doesn't skip the handler in CI (no env set)
     CONFIG.TMDB_API_KEY = "test-key";
     registerSyncJobs();
-    // Drain the auto-enqueued migrate-titles job to avoid interfering with assertions
-    claimNextJob("migrate-titles");
-    claimNextJob("migrate-backdrops");
-    claimNextJob("migrate-offers");
   });
 
   it("fetches new releases and upserts them", async () => {
@@ -424,14 +349,12 @@ describe("sync-titles handler", () => {
   });
 
   it("skips sync when TMDB_API_KEY is not set", async () => {
-    const originalKey = CONFIG.TMDB_API_KEY;
     CONFIG.TMDB_API_KEY = "";
 
     enqueueJob("sync-titles");
     await processJobs();
 
     expect(mockFetchNewReleases).not.toHaveBeenCalled();
-    CONFIG.TMDB_API_KEY = originalKey;
   });
 
   it("continues after checkStreamingAlerts throws — job completes, departures check still runs", async () => {
@@ -467,17 +390,8 @@ describe("sync-titles handler", () => {
 // ─── sync-episodes handler ───────────────────────────────────────────────────
 
 describe("sync-episodes handler", () => {
-  const originalApiKey = CONFIG.TMDB_API_KEY;
-
   beforeEach(() => {
     registerSyncJobs();
-    claimNextJob("migrate-titles");
-    claimNextJob("migrate-backdrops");
-    claimNextJob("migrate-offers");
-  });
-
-  afterAll(() => {
-    CONFIG.TMDB_API_KEY = originalApiKey;
   });
 
   it("fans out one sync-show-episodes adhoc job per tracked show", async () => {
@@ -553,20 +467,11 @@ describe("sync-episodes handler", () => {
 // ─── sync-trending handler ───────────────────────────────────────────────────
 
 describe("sync-trending handler", () => {
-  const originalApiKey = CONFIG.TMDB_API_KEY;
-
   beforeEach(() => {
     // Fresh cache per test so pre-seeded snapshots don't leak between cases.
     initCache(new MemoryCache(100));
     CONFIG.TMDB_API_KEY = "test-key";
     registerSyncJobs();
-    claimNextJob("migrate-titles");
-    claimNextJob("migrate-backdrops");
-    claimNextJob("migrate-offers");
-  });
-
-  afterAll(() => {
-    CONFIG.TMDB_API_KEY = originalApiKey;
   });
 
   it("builds the snapshot and populates the cache", async () => {
@@ -623,48 +528,12 @@ describe("sync-trending handler", () => {
   });
 });
 
-// ─── migrate-titles handler ──────────────────────────────────────────────────
-
-describe("migrate-titles handler", () => {
-  beforeEach(() => {
-    // registerSyncJobs() auto-enqueues a migrate-titles job — use that directly
-    registerSyncJobs();
-  });
-
-  it("calls migrateTitles when job is processed", async () => {
-    mockMigrateTitles.mockResolvedValueOnce({ updated: 3, failed: 0 });
-
-    // The migrate-titles job was already enqueued by registerSyncJobs()
-    await processJobs();
-
-    expect(mockMigrateTitles).toHaveBeenCalledTimes(1);
-  });
-
-  it("handles migrateTitles failure gracefully (job fails)", async () => {
-    const error = new Error("Migration error");
-    mockMigrateTitles.mockRejectedValueOnce(error);
-
-    await processJobs();
-
-    expect(captureExceptionSpy).toHaveBeenCalledWith(error);
-  });
-});
-
 // ─── sync-show-episodes handler ─────────────────────────────────────────────
 
 describe("sync-show-episodes handler", () => {
-  const originalApiKey = CONFIG.TMDB_API_KEY;
-
   beforeEach(() => {
     registerSyncJobs();
-    claimNextJob("migrate-titles");
-    claimNextJob("migrate-backdrops");
-    claimNextJob("migrate-offers");
     CONFIG.TMDB_API_KEY = "test-api-key";
-  });
-
-  afterAll(() => {
-    CONFIG.TMDB_API_KEY = originalApiKey;
   });
 
   it("restores watched episodes after syncing when watchedEpisodes and userId are in job data", async () => {
@@ -750,18 +619,9 @@ describe("sync-show-episodes handler", () => {
 // ─── backfill-title-offers handler ──────────────────────────────────────────
 
 describe("backfill-title-offers handler", () => {
-  const originalApiKey = CONFIG.TMDB_API_KEY;
-
   beforeEach(() => {
     registerSyncJobs();
-    claimNextJob("migrate-titles");
-    claimNextJob("migrate-backdrops");
-    claimNextJob("migrate-offers");
     CONFIG.TMDB_API_KEY = "test-api-key";
-  });
-
-  afterAll(() => {
-    CONFIG.TMDB_API_KEY = originalApiKey;
   });
 
   it("fetches movie details and upserts when offers are found", async () => {
@@ -839,9 +699,6 @@ describe("sync-plex-watched handler — error handling", () => {
 
   beforeEach(() => {
     registerSyncJobs();
-    claimNextJob("migrate-titles");
-    claimNextJob("migrate-backdrops");
-    claimNextJob("migrate-offers");
     // Default: return one integration
     mockGetEnabledIntegrations.mockResolvedValue([fakeIntegration as any]);
   });

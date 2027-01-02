@@ -3,7 +3,7 @@ import { Database } from "bun:sqlite";
 import { readMigrationFiles } from "drizzle-orm/migrator";
 import path from "node:path";
 import os from "node:os";
-import crypto from "node:crypto";
+import { createPreviousDatabase } from "../test-utils/previous-schema";
 import fs from "node:fs";
 import { CONFIG } from "../config";
 
@@ -15,11 +15,12 @@ import {
   initBunDb,
   initBunDbFromSnapshot,
   migrateDatabase,
+  migrationsFolder,
   resetDb,
   snapshotDb,
 } from "./bun-db";
 
-const migrationsFolder = path.resolve(import.meta.dir, "../../drizzle");
+const journal = readMigrationFiles({ migrationsFolder });
 
 describe("SQLite initialization", () => {
   let directory: string;
@@ -34,88 +35,6 @@ describe("SQLite initialization", () => {
     resetDb();
     CONFIG.DB_PATH = ":memory:";
     fs.rmSync(directory, { recursive: true, force: true });
-  });
-
-  test("applies skipped migrations when title_genres is missing", () => {
-    // Simulate the broken state: create a DB with only migrations 0000/0001
-    // applied (with old high timestamps), but 0002/0003 skipped.
-    CONFIG.DB_PATH = path.join(directory, "skipped.db");
-    const db = new Database(CONFIG.DB_PATH, { create: true });
-    db.run("PRAGMA journal_mode = WAL");
-    db.run("PRAGMA foreign_keys = ON");
-
-    // Apply migration 0000 SQL directly
-    const m0000sql = fs.readFileSync(
-      path.join(migrationsFolder, "0000_skinny_vulcan.sql"),
-      "utf-8",
-    );
-    for (const stmt of m0000sql.split("--> statement-breakpoint")) {
-      const trimmed = stmt.trim();
-      if (trimmed) db.exec(trimmed);
-    }
-
-    // Apply migration 0001 SQL directly
-    const m0001sql = fs.readFileSync(
-      path.join(migrationsFolder, "0001_open_drax.sql"),
-      "utf-8",
-    );
-    for (const stmt of m0001sql.split("--> statement-breakpoint")) {
-      const trimmed = stmt.trim();
-      if (trimmed) db.exec(trimmed);
-    }
-
-    // Set up __drizzle_migrations with old timestamps (simulating the bug)
-    db.exec(`
-      CREATE TABLE IF NOT EXISTS "__drizzle_migrations" (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        hash TEXT NOT NULL,
-        created_at NUMERIC
-      )
-    `);
-    const hash0000 = crypto.createHash("sha256").update(m0000sql).digest("hex");
-    const hash0001 = crypto.createHash("sha256").update(m0001sql).digest("hex");
-    // Use the old high timestamps that caused the bug
-    db.prepare(
-      'INSERT INTO "__drizzle_migrations" ("hash", "created_at") VALUES (?, ?)',
-    ).run(hash0000, 1774088927594);
-    db.prepare(
-      'INSERT INTO "__drizzle_migrations" ("hash", "created_at") VALUES (?, ?)',
-    ).run(hash0001, 1774106864601);
-
-    // Verify title_genres does NOT exist yet
-    const before = db
-      .prepare(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='title_genres'",
-      )
-      .get();
-    expect(before).toBeNull();
-
-    // Verify genres column exists on titles (migration 0003 hasn't run)
-    const cols = db.prepare("PRAGMA table_info(titles)").all() as Array<{
-      name: string;
-    }>;
-    expect(cols.some((c) => c.name === "genres")).toBe(true);
-
-    // Reopen the same file with the real startup path.
-    db.close(true);
-    initBunDb();
-    const rawDb = getRawDb();
-
-    // The previously skipped migrations have run.
-    const titleGenresExists = rawDb
-      .prepare(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='title_genres'",
-      )
-      .get();
-    expect(titleGenresExists).not.toBeNull();
-
-    // Verify genres column was dropped from titles
-    const titleCols = rawDb
-      .prepare("PRAGMA table_info(titles)")
-      .all() as Array<{
-      name: string;
-    }>;
-    expect(titleCols.some((c) => c.name === "genres")).toBe(false);
   });
 
   test("file-backed snapshots retain rows, enforce SQLite settings and never overwrite", () => {
@@ -139,114 +58,131 @@ describe("SQLite initialization", () => {
     fs.unlinkSync(CONFIG.DB_PATH);
   });
 
-  test("fresh database applies all migrations correctly", () => {
-    initBunDb();
-    const rawDb = getRawDb();
-
-    // title_genres should exist
-    const titleGenresExists = rawDb
-      .prepare(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name='title_genres'",
-      )
-      .get();
-    expect(titleGenresExists).not.toBeNull();
-
-    // genres column should NOT exist on titles
-    const titleCols = rawDb
-      .prepare("PRAGMA table_info(titles)")
-      .all() as Array<{
-      name: string;
-    }>;
-    expect(titleCols.some((c) => c.name === "genres")).toBe(false);
-
-    // All migrations should be recorded
-    const migrations = rawDb
-      .prepare("SELECT COUNT(*) as cnt FROM __drizzle_migrations")
-      .get() as { cnt: number };
-    const journal = JSON.parse(
-      fs.readFileSync(
-        path.join(migrationsFolder, "meta/_journal.json"),
-        "utf-8",
-      ),
-    );
-    expect(migrations.cnt).toBe(journal.entries.length);
-    expect(
-      rawDb
-        .query(
-          "SELECT name FROM sqlite_schema WHERE name='users_kiosk_token_idx'",
-        )
-        .get(),
-    ).toEqual({ name: "users_kiosk_token_idx" });
-  });
-
-  test("upgrades an old journal across every out-of-order date and preserves rows", () => {
-    const journal = readMigrationFiles({ migrationsFolder });
-    CONFIG.DB_PATH = path.join(directory, "old.db");
-    {
-      using db = new Database(CONFIG.DB_PATH, { create: true });
-      db.run("PRAGMA foreign_keys=ON");
-      migrateDatabase(db, journal.slice(0, 17));
-      db.run(
-        "INSERT INTO users (id, username, role) VALUES ('old', 'alice', 'admin')",
-      );
-      db.run(
-        "INSERT INTO account (id, user_id, account_id, provider_id) VALUES ('account', 'old', 'old', 'credential')",
-      );
-      // Earlier releases recorded different dates for 0002/0003 and older
-      // SQL file hashes for other entries. Both cases must remain readable.
-      db.run(
-        "UPDATE __drizzle_migrations SET created_at=1742600000000 WHERE hash=?",
-        [journal[2].hash],
-      );
-      db.run(
-        "UPDATE __drizzle_migrations SET created_at=1742600000001 WHERE hash=?",
-        [journal[3].hash],
-      );
-      db.run(
-        "UPDATE __drizzle_migrations SET hash='historical' WHERE created_at=?",
-        [journal[1].folderMillis],
-      );
-    }
+  test("fresh installs record the baseline once across restarts", () => {
+    CONFIG.DB_PATH = path.join(directory, "fresh.db");
     for (let attempt = 0; attempt < 2; attempt++) {
       initBunDb();
       const db = getRawDb();
-      expect(db.query("SELECT user_id FROM account").get()).toEqual({
-        user_id: "old",
-      });
       expect(
-        db.query("SELECT role, locale, theme_variant FROM users").get(),
-      ).toMatchObject({ role: "admin", theme_variant: "dark" });
-      expect(
-        db.query("SELECT COUNT(*) AS n FROM __drizzle_migrations").get(),
-      ).toEqual({ n: journal.length });
+        db
+          .query(
+            "SELECT hash, created_at FROM __drizzle_migrations ORDER BY id",
+          )
+          .all(),
+      ).toEqual(
+        journal.map(({ hash, folderMillis }) => ({
+          hash,
+          created_at: folderMillis,
+        })),
+      );
       expect(db.query("PRAGMA foreign_key_check").all()).toEqual([]);
       resetDb();
     }
   });
 
-  test("rolls back SQL and ledger entries together if migration fails", () => {
+  test.each([62, 63, 64, 65, 66] as const)(
+    "upgrading local 00%i retires only the old migration jobs, even with no worker",
+    (version) => {
+      CONFIG.DB_PATH = path.join(directory, "previous.db");
+      {
+        using db = new Database(CONFIG.DB_PATH, { create: true });
+        createPreviousDatabase(db, version);
+        db.exec(`
+        INSERT INTO jobs (name, status, data) VALUES
+          ('migrate-offers', 'completed', NULL),
+          ('send-notifications', 'completed', NULL),
+          ('migrate-titles', 'failed', NULL),
+          ('migrate-backdrops', 'running', NULL),
+          ('backfill-title-offers', 'pending', '{"tmdbId":"5","objectType":"MOVIE"}'),
+          ('migrate-offers', 'pending', NULL),
+          ('migrate-other', 'pending', NULL);
+        INSERT INTO cron_jobs (name, cron, next_run) VALUES
+          ('migrate-offers', '* * * * *', '2027-01-03'),
+          ('send-notifications', '* * * * *', '2027-01-03');
+      `);
+      }
+      for (let attempt = 0; attempt < 2; attempt++) {
+        initBunDb();
+        const db = getRawDb();
+        expect(
+          db
+            .query(
+              "SELECT name FROM sqlite_schema WHERE name IN ('idx_jobs_pending_order', 'users_kiosk_token_idx', 'rate_limit_buckets') ORDER BY name",
+            )
+            .values(),
+        ).toEqual([["idx_jobs_pending_order"], ["users_kiosk_token_idx"]]);
+        expect(
+          db.query("SELECT id, name, status, data FROM jobs ORDER BY id").all(),
+        ).toEqual([
+          {
+            id: 2,
+            name: "send-notifications",
+            status: "completed",
+            data: null,
+          },
+          {
+            id: 5,
+            name: "backfill-title-offers",
+            status: "pending",
+            data: '{"tmdbId":"5","objectType":"MOVIE"}',
+          },
+          { id: 7, name: "migrate-other", status: "pending", data: null },
+        ]);
+        expect(
+          db.query("SELECT name, cron, next_run FROM cron_jobs").values(),
+        ).toEqual([["send-notifications", "* * * * *", "2027-01-03"]]);
+        expect(
+          db.query("SELECT COUNT(*) AS n FROM __drizzle_migrations").get(),
+        ).toEqual({ n: 1 + journal.length });
+        resetDb();
+      }
+    },
+  );
+
+  test.each([1, journal[0].folderMillis - 1, journal.at(-1)!.folderMillis + 1])(
+    "refuses an unknown journal head (%i) without changing the data",
+    (version) => {
+      using db = new Database(":memory:");
+      migrateDatabase(db, [journal[0]]);
+      db.run("UPDATE __drizzle_migrations SET created_at = ?", [version]);
+      db.run("INSERT INTO jobs (name) VALUES ('migrate-offers')");
+      expect(() => migrateDatabase(db)).toThrow(/Unsupported|newer/);
+      expect(db.query("SELECT name FROM jobs").get()).toEqual({
+        name: "migrate-offers",
+      });
+      expect(
+        db.query("SELECT created_at FROM __drizzle_migrations").get(),
+      ).toEqual({ created_at: version });
+    },
+  );
+
+  test("rolls back SQL and ledger entries together if a later migration fails", () => {
     using db = new Database(":memory:");
-    const journal = readMigrationFiles({ migrationsFolder });
-    migrateDatabase(db, journal.slice(0, 2));
+    migrateDatabase(db);
+    const latest = journal.at(-1)!;
+    const first = {
+      ...latest,
+      folderMillis: latest.folderMillis + 1,
+      hash: "first",
+      sql: ["CREATE TABLE pending_test (id INTEGER PRIMARY KEY)"],
+    };
     const broken = {
-      ...journal[3],
+      ...latest,
+      folderMillis: latest.folderMillis + 2,
+      hash: "second",
       sql: [
-        "CREATE TABLE failed_test (id INTEGER)",
-        "SELECT * FROM missing_table",
+        "INSERT INTO pending_test VALUES (1)",
+        "INSERT INTO pending_test VALUES (1);\n",
       ],
     };
-    expect(() =>
-      migrateDatabase(db, [...journal.slice(0, 3), broken]),
-    ).toThrow();
+    expect(() => migrateDatabase(db, [...journal, first, broken])).toThrow();
     expect(
-      db.query("SELECT count(*) AS n FROM __drizzle_migrations").get(),
-    ).toEqual({ n: 2 });
+      db.query("SELECT COUNT(*) AS n FROM __drizzle_migrations").get(),
+    ).toEqual({ n: journal.length });
     expect(
       db
-        .query(
-          "SELECT name FROM sqlite_schema WHERE name IN ('failed_test', 'idx_providers_technical_name')",
-        )
-        .all(),
-    ).toEqual([]);
+        .query("SELECT name FROM sqlite_schema WHERE name='pending_test'")
+        .get(),
+    ).toBeNull();
   });
 });

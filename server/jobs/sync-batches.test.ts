@@ -5,16 +5,13 @@ import * as http from "../lib/http";
 import * as enrich from "../streaming-availability/enrich";
 import { RateLimitError } from "../streaming-availability/types";
 import { setupTestDb, teardownTestDb } from "../test-utils/setup";
+import { withConfigGuard } from "../test-utils/config";
 import { makeParsedTitle } from "../test-utils/fixtures";
-import * as backdrops from "./migrate-backdrops";
-import * as offers from "./migrate-offers";
-import * as titles from "./migrate-titles";
 import { getJobStats, getRecentJobs } from "./queue";
 import { registerSyncJobs } from "./sync";
 import { processJobs } from "./worker";
 
-const originalTMDB = CONFIG.TMDB_API_KEY;
-const originalSA = CONFIG.STREAMING_AVAILABILITY_API_KEY;
+withConfigGuard();
 const spies: { mockRestore(): void }[] = [];
 
 beforeEach(() => {
@@ -25,48 +22,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  CONFIG.TMDB_API_KEY = originalTMDB;
-  CONFIG.STREAMING_AVAILABILITY_API_KEY = originalSA;
   for (const spy of spies.splice(0)) spy.mockRestore();
   teardownTestDb();
-});
-
-describe("catalogue backfill jobs", () => {
-  it("persists a continuation per full page and stops on the final page", async () => {
-    CONFIG.TMDB_API_KEY = "test-key";
-    const batch = { updated: 1, skipped: 0, failed: 0 };
-    const titlesSpy = spyOn(titles, "migrateTitles")
-      .mockResolvedValueOnce({ updated: 20, failed: 0, nextCursor: "movie-20" })
-      .mockResolvedValue({ updated: 3, failed: 0 });
-    const backdropsSpy = spyOn(backdrops, "migrateBackdrops")
-      .mockResolvedValueOnce({ ...batch, hasMore: true })
-      .mockResolvedValue({ ...batch, hasMore: false });
-    const offersSpy = spyOn(offers, "migrateOffers")
-      .mockResolvedValueOnce({ ...batch, hasMore: true })
-      .mockResolvedValue({ ...batch, hasMore: false });
-    spies.push(titlesSpy, backdropsSpy, offersSpy);
-    registerSyncJobs();
-    await processJobs();
-    expect(titlesSpy.mock.calls.map((args) => args[0])).toEqual([
-      undefined,
-      "movie-20",
-    ]);
-    for (const name of [
-      "migrate-titles",
-      "migrate-backdrops",
-      "migrate-offers",
-    ]) {
-      expect(getJobStats()[name]).toEqual({
-        pending: 0,
-        running: 0,
-        completed: 2,
-        failed: 0,
-      });
-    }
-    expect(getRecentJobs().every((job) => job.max_attempts === 1)).toBe(true);
-    registerSyncJobs();
-    expect(getRecentJobs()).toHaveLength(6);
-  });
 });
 
 describe("deep-link enrichment", () => {

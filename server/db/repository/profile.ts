@@ -72,7 +72,6 @@ export async function getUserPublicProfile(
         member_since: users.createdAt,
         bio: users.bio,
         country_code: users.countryCode,
-        profile_public: users.profilePublic,
         profile_visibility: users.profileVisibility,
         activity_stream_enabled: users.activityStreamEnabled,
       })
@@ -82,8 +81,7 @@ export async function getUserPublicProfile(
 
     if (!user) return null;
 
-    const visibility = (user.profile_visibility ||
-      (user.profile_public ? "public" : "private")) as ProfileVisibility;
+    const visibility = user.profile_visibility as ProfileVisibility;
 
     let showWatchlist: boolean;
     if (isOwnProfile) {
@@ -234,7 +232,6 @@ export async function getUserVisibilityByUsername(username: string) {
       .select({
         id: users.id,
         username: users.username,
-        profile_public: users.profilePublic,
         profile_visibility: users.profileVisibility,
         activity_stream_enabled: users.activityStreamEnabled,
       })
@@ -242,12 +239,10 @@ export async function getUserVisibilityByUsername(username: string) {
       .where(sql`lower(${users.username}) = lower(${username})`)
       .get();
     if (!row) return null;
-    const visibility = (row.profile_visibility ||
-      (row.profile_public ? "public" : "private")) as ProfileVisibility;
     return {
       id: row.id,
       username: row.username,
-      visibility,
+      visibility: row.profile_visibility as ProfileVisibility,
       activity_stream_enabled: Boolean(row.activity_stream_enabled),
     };
   });
@@ -414,10 +409,7 @@ export async function updateProfilePublic(
     }
     await db
       .update(users)
-      .set({
-        profilePublic: visibility === "public" ? 1 : 0,
-        profileVisibility: visibility,
-      })
+      .set({ profileVisibility: visibility })
       .where(eq(users.id, userId))
       .run();
   });

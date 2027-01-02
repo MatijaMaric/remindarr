@@ -5,15 +5,16 @@ import { createUser } from "../db/repository";
 import { getDb, titles, userAchievements } from "../db/schema";
 import { upsertAchievementDefs } from "../db/repository/achievements";
 import * as streaksRepo from "../db/repository/streaks";
-import { getSetting } from "../db/repository/settings";
+import { getSetting, setSetting } from "../db/repository/settings";
 import { watchTitle } from "../db/repository/watched-titles";
 import * as queue from "./queue";
 import { runBackfillAchievements } from "./backfill-achievements";
 import { ACHIEVEMENTS } from "../achievements/definitions";
-import { BACKFILL_DONE_KEY } from "../achievements/sync";
+import { BACKFILL_CURSOR_KEY } from "../achievements/sync";
 
 beforeEach(async () => {
   setupTestDb();
+  await setSetting(BACKFILL_CURSOR_KEY, "");
   await upsertAchievementDefs(
     ACHIEVEMENTS.map((achievement) => ({ achievement })),
   );
@@ -34,10 +35,10 @@ describe("backfill-achievements job", () => {
     const enqueueSpy = spyOn(queue, "enqueueJob").mockReturnValue(1);
 
     try {
-      await runBackfillAchievements(null);
+      await runBackfillAchievements();
 
       expect(recomputeSpy).toHaveBeenCalledTimes(50);
-      expect(await getSetting("achievements_backfill_cursor")).toBe(
+      expect(await getSetting(BACKFILL_CURSOR_KEY)).toBe(
         userIds.sort().at(-1)!,
       );
       expect(enqueueSpy).toHaveBeenCalledWith(
@@ -55,15 +56,15 @@ describe("backfill-achievements job", () => {
     }
   });
 
-  it("on last batch: sets achievements_backfill_done=1, does NOT re-enqueue", async () => {
+  it("clears the cursor after the last page without re-enqueueing", async () => {
     for (let i = 0; i < 3; i++) {
       await createUser(`smalluser${i}`, "hash", `Small User ${i}`);
     }
 
     const enqueueSpy = spyOn(queue, "enqueueJob").mockReturnValue(1);
     try {
-      await runBackfillAchievements(null);
-      expect(await getSetting(BACKFILL_DONE_KEY)).toBe("1");
+      await runBackfillAchievements();
+      expect(await getSetting(BACKFILL_CURSOR_KEY)).toBeNull();
       const backfillEnqueues = enqueueSpy.mock.calls.filter(
         (c) => c[0] === "backfill-achievements",
       );
@@ -71,6 +72,13 @@ describe("backfill-achievements job", () => {
     } finally {
       enqueueSpy.mockRestore();
     }
+  });
+
+  it("ignores a stale job after completion", async () => {
+    await runBackfillAchievements();
+    await createUser("after", "hash");
+    await runBackfillAchievements();
+    expect(await getDb().select().from(userAchievements).all()).toEqual([]);
   });
 
   it("writes every registry key and marks historical earns as notified", async () => {
@@ -83,7 +91,7 @@ describe("backfill-achievements job", () => {
     });
     await watchTitle("long-film", userId);
 
-    await runBackfillAchievements(null);
+    await runBackfillAchievements();
 
     const rows = await getDb()
       .select()
@@ -101,8 +109,8 @@ describe("backfill-achievements job", () => {
     for (const row of rows) expect(row.earnedNotified).toBe(1);
   });
 
-  it("writer/reader key parity: BACKFILL_DONE_KEY is written when zero users exist", async () => {
-    await runBackfillAchievements(null);
-    expect(await getSetting(BACKFILL_DONE_KEY)).toBe("1");
+  it("clears the cursor when no users remain", async () => {
+    await runBackfillAchievements();
+    expect(await getSetting(BACKFILL_CURSOR_KEY)).toBeNull();
   });
 });

@@ -3,7 +3,7 @@
 ## Startup and persistence
 
 - Register routes and access control in `server/index.ts`. Preserve the existing order of public, optional-auth, authenticated and admin middleware. See [route guidelines](routes/CLAUDE.md).
-- Startup resolves persistent secrets, opens and migrates a single file-backed SQLite database, verifies the Rust engine, initializes the cache, migrates legacy credentials and configures Better Auth. Bootstrap a local administrator only for an empty installation with local login enabled. Switching login modes retires existing sessions and pending challenges together.
+- Startup resolves persistent secrets, opens and migrates a single file-backed SQLite database, verifies the Rust engine, initializes the cache and configures Better Auth. Bootstrap a local administrator only for an empty installation with local login enabled. Switching login modes retires existing sessions and pending challenges together.
 - Use the repository layer for data access. Read [migration rules](db/CLAUDE.md) before changing tables. Keep applied migrations intact.
 - Use [server/native.ts](native.ts) for named Rust operations. An operation that writes related tables owns one transaction. Keep external I/O outside transactions and never hold a Bun write lock across IPC.
 - The memory cache is the default. Redis is optional. Include the region, language and user identity in cache keys whenever they affect the response. Private responses and revocable share HTML must stay out of public caches.

@@ -31,7 +31,7 @@ let cronTimer: ReturnType<typeof setInterval> | null = null;
 // not settled (e.g. it lost the withTimeout race and is still running) is not
 // claimed again until it does.
 let processing: Promise<void> | undefined;
-const unsettled = new Map<string, Promise<void>>();
+const unsettled = new Map<string, ReturnType<JobHandler>>();
 // Bumped by stopWorker so an in-flight tick stops claiming new jobs.
 let generation = 0;
 
@@ -127,12 +127,10 @@ async function runNext(name: string, handler: JobHandler): Promise<boolean> {
       unsettled.set(name, run);
       return withTimeout(run, CONFIG.JOB_HANDLER_TIMEOUT_MS, name);
     };
-    if (cronExpr) {
-      await Sentry.withMonitor(name, exec, monitorConfig);
-    } else {
-      await exec();
-    }
-    completeJob(job.id);
+    const result = cronExpr
+      ? await Sentry.withMonitor(name, exec, monitorConfig)
+      : await exec();
+    completeJob(job.id, result);
     const duration = (performance.now() - jobStart) / 1000;
     jobsTotal.inc({ name, status: "completed" });
     jobDurationSeconds.observe({ name }, duration);

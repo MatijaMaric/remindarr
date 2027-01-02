@@ -25,11 +25,8 @@ export async function createUser(
           email: null,
           emailVerified: false,
           role: isAdmin ? "admin" : "user",
-          // Legacy columns (for backward compat during migration)
-          passwordHash,
           authProvider,
           providerSubject: providerSubject || null,
-          isAdmin: isAdmin ? 1 : 0,
         })
         .run();
 
@@ -60,17 +57,17 @@ export async function createUser(
   });
 }
 
+// Keep the numeric field in the API, with Better Auth's role as its only source.
+const adminFlag = sql<number>`CASE WHEN ${users.role} = 'admin' THEN 1 ELSE 0 END`;
 const userColumns = {
   id: users.id,
   username: users.username,
-  password_hash: users.passwordHash,
   display_name: users.name,
   auth_provider: users.authProvider,
   provider_subject: users.providerSubject,
-  is_admin: users.isAdmin,
+  is_admin: adminFlag,
   role: users.role,
   created_at: users.createdAt,
-  profile_public: users.profilePublic,
   profile_visibility: users.profileVisibility,
 };
 
@@ -381,22 +378,17 @@ export async function getUserCount(): Promise<number> {
 
 export async function updateUserPassword(userId: string, passwordHash: string) {
   return traceDbQuery("updateUserPassword", async () => {
-    const db = getDb();
-    db.transaction((tx) => {
-      // Update legacy column
-      tx.update(users).set({ passwordHash }).where(eq(users.id, userId)).run();
-      // Update better-auth account
-      tx.update(account)
-        .set({ password: passwordHash })
-        .where(
-          and(
-            eq(account.userId, userId),
-            eq(account.providerId, "credential"),
-            eq(account.accountId, userId),
-          ),
-        )
-        .run();
-    });
+    getDb()
+      .update(account)
+      .set({ password: passwordHash })
+      .where(
+        and(
+          eq(account.userId, userId),
+          eq(account.providerId, "credential"),
+          eq(account.accountId, userId),
+        ),
+      )
+      .run();
   });
 }
 
@@ -405,10 +397,7 @@ export async function updateUserAdmin(userId: string, isAdmin: boolean) {
     const db = getDb();
     await db
       .update(users)
-      .set({
-        isAdmin: isAdmin ? 1 : 0,
-        role: isAdmin ? "admin" : "user",
-      })
+      .set({ role: isAdmin ? "admin" : "user" })
       .where(eq(users.id, userId))
       .run();
   });
@@ -459,7 +448,6 @@ export async function getSessionWithUser(token: string) {
         username: users.username,
         display_name: users.name,
         auth_provider: users.authProvider,
-        is_admin: users.isAdmin,
         role: users.role,
       })
       .from(sessions)
@@ -478,7 +466,7 @@ export async function getSessionWithUser(token: string) {
       username: row.username,
       display_name: row.display_name,
       auth_provider: row.auth_provider,
-      is_admin: row.role === "admin" || Boolean(row.is_admin),
+      is_admin: row.role === "admin",
       role: row.role,
     };
   });
@@ -571,7 +559,7 @@ export async function getAllUsers(
         name: users.name,
         email: users.email,
         role: users.role,
-        is_admin: users.isAdmin,
+        is_admin: adminFlag,
         auth_provider: users.authProvider,
         banned: users.banned,
         ban_reason: users.banReason,

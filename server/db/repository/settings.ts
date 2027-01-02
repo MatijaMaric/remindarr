@@ -1,6 +1,6 @@
-import { eq, inArray, like, sql, lt } from "drizzle-orm";
+import { eq, inArray, like, sql } from "drizzle-orm";
 import { getDb } from "../schema";
-import { settings, oidcStates } from "../schema";
+import { settings } from "../schema";
 import { CONFIG } from "../../config";
 import { traceDbQuery } from "../../tracing";
 
@@ -153,37 +153,5 @@ export async function isOidcConfigured(): Promise<boolean> {
   return traceDbQuery("isOidcConfigured", async () => {
     const { issuerUrl, clientId, clientSecret } = await getOidcConfig();
     return Boolean(issuerUrl && clientId && clientSecret);
-  });
-}
-
-// ─── OIDC State Store ────────────────────────────────────────────────────────
-
-const OIDC_STATE_TTL_MS = 10 * 60 * 1000; // 10 minutes
-
-export async function createOidcState(state: string): Promise<void> {
-  return traceDbQuery("createOidcState", async () => {
-    const db = getDb();
-    await db.insert(oidcStates).values({ state, createdAt: Date.now() }).run();
-  });
-}
-
-export async function consumeOidcState(state: string): Promise<boolean> {
-  return traceDbQuery("consumeOidcState", async () => {
-    const db = getDb();
-    const row = db
-      .delete(oidcStates)
-      .where(eq(oidcStates.state, state))
-      .returning({ createdAt: oidcStates.createdAt })
-      .get();
-    if (!row) return false;
-    return Date.now() - row.createdAt < OIDC_STATE_TTL_MS;
-  });
-}
-
-export async function cleanExpiredOidcStates(): Promise<void> {
-  return traceDbQuery("cleanExpiredOidcStates", async () => {
-    const db = getDb();
-    const cutoff = Date.now() - OIDC_STATE_TTL_MS;
-    await db.delete(oidcStates).where(lt(oidcStates.createdAt, cutoff)).run();
   });
 }

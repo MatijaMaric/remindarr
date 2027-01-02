@@ -520,7 +520,7 @@ describe("profile visibility access control", () => {
     expect(result!.movies).toHaveLength(1);
   });
 
-  it("updateProfilePublic sets both legacy and new fields", async () => {
+  it("stores friends-only visibility", async () => {
     await updateProfilePublic(userId, "friends_only");
     const db = getDb();
     const row = await db
@@ -530,8 +530,6 @@ describe("profile visibility access control", () => {
       .get();
     expect(row).not.toBeNull();
     expect(row!.profileVisibility).toBe("friends_only");
-    // friends_only should set legacy profilePublic to 0
-    expect(row!.profilePublic).toBe(0);
   });
 
   it("updateProfilePublic with boolean backward compat", async () => {
@@ -544,7 +542,6 @@ describe("profile visibility access control", () => {
       .get();
     expect(row).not.toBeNull();
     expect(row!.profileVisibility).toBe("public");
-    expect(row!.profilePublic).toBe(1);
   });
 });
 

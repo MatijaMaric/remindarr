@@ -18,9 +18,7 @@ export function applyAuthMode(db: Database, oidcOnly: boolean): boolean {
       if (changed) {
         // Discard both active sessions and unfinished login, link and reset
         // flows. Dormant credential and passkey records stay with their owners.
-        db.exec(
-          "DELETE FROM sessions; DELETE FROM verification; DELETE FROM oidc_states",
-        );
+        db.exec("DELETE FROM sessions; DELETE FROM verification");
       }
       db.query(
         "INSERT INTO settings (key, value) VALUES ('login_mode', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",

@@ -9,6 +9,7 @@ import { CONFIG } from "../config";
 import { createAuth } from "../auth/better-auth";
 import { BunPlatform } from "../platform/bun";
 import { withConfigGuard } from "../test-utils/config";
+import { createPreviousDatabase } from "../test-utils/previous-schema";
 import { getRawDb, initBunDb, migrationsFolder, resetDb } from "./bun-db";
 import { restoreDatabase } from "./restore";
 
@@ -19,15 +20,10 @@ let destination: string;
 
 function makeExport() {
   using db = new Database(source, { create: true });
-  db.run("PRAGMA foreign_keys = ON");
   // A 0062 snapshot with duplicate/renamed entries in its old ledger.
+  createPreviousDatabase(db, "d1");
   db.transaction(() => {
-    for (const migration of migrations.slice(0, 63)) {
-      for (const sql of migration.sql) db.exec(sql);
-    }
     db.exec(`
-      CREATE TABLE d1_migrations(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT);
-      INSERT INTO d1_migrations(name) VALUES ('0005_add_passkey.sql'), ('0006_add_passkey.sql'), ('0062_users_deletion_requested_at.sql');
       INSERT INTO users (id, username, role, feed_token) VALUES ('u', 'alice', 'admin', 'feed-secret');
       INSERT INTO account (id, user_id, account_id, provider_id, password)
         VALUES ('a', 'u', 'alice', 'credential', 'pbkdf2:dummy');
@@ -35,7 +31,7 @@ function makeExport() {
         VALUES ('p', 'u', 'key', 11, 'credential');
       INSERT INTO sessions (id, user_id, token, expires_at) VALUES ('s', 'u', 'session-secret', '2030-01-01');
       INSERT INTO verification (id, identifier, value, expires_at) VALUES ('v', 'token', 'secret', '2030-01-01');
-      INSERT INTO oidc_states (state) VALUES ('state');
+      INSERT INTO oidc_states (state, created_at) VALUES ('state', 1);
       INSERT INTO settings (key, value) VALUES ('better_auth_migrated', '1');
       INSERT INTO integrations (id, user_id, provider, name, config)
         VALUES ('i', 'u', 'plex', 'test', '{"token":"fixture"}');
@@ -148,15 +144,13 @@ describe("offline restore", () => {
     ).toBe(15);
     expect(
       db
-        .query(
-          "SELECT 1 FROM sessions UNION ALL SELECT 1 FROM verification UNION ALL SELECT 1 FROM oidc_states",
-        )
+        .query("SELECT 1 FROM sessions UNION ALL SELECT 1 FROM verification")
         .all(),
     ).toEqual([]);
     expect(
       db
         .query(
-          "SELECT name FROM sqlite_schema WHERE name IN ('d1_migrations', 'rate_limit_buckets')",
+          "SELECT name FROM sqlite_schema WHERE name IN ('d1_migrations', 'rate_limit_buckets', 'oidc_states')",
         )
         .all(),
     ).toEqual([]);
@@ -172,6 +166,52 @@ describe("offline restore", () => {
     expect(
       restoreDatabase(destination, path.join(folder, "again.db")),
     ).toMatchObject({ users: 1, tracked: 1, jobs: 2 });
+  });
+
+  test.each([62, 63, 64, 65, 66] as const)(
+    "restores a local 00%i snapshot with active import work and no obsolete catalog batches",
+    (version) => {
+      {
+        using db = new Database(source, { create: true });
+        createPreviousDatabase(db, version);
+        db.exec(`
+        INSERT INTO jobs (name, status) VALUES ('backfill-title-offers', 'pending'), ('migrate-offers', 'pending'), ('migrate-titles', 'completed');
+        INSERT INTO cron_jobs (name, cron, next_run) VALUES ('migrate-backdrops', '* * * * *', '2027-01-03');
+        INSERT INTO settings (key, value) VALUES ('better_auth_migrated', '1');
+      `);
+      }
+      const before = fs.readFileSync(source);
+      expect(restoreDatabase(source, destination)).toMatchObject({
+        jobs: 1,
+        cron_jobs: 0,
+        settings: 0,
+      });
+      expect(fs.readFileSync(source).equals(before)).toBe(true);
+      using db = new Database(destination);
+      expect(db.query("SELECT name, status FROM jobs").all()).toEqual([
+        { name: "backfill-title-offers", status: "pending" },
+      ]);
+      expect(
+        db.run("INSERT INTO jobs (name) VALUES ('sync-titles')")
+          .lastInsertRowid,
+      ).toBe(4);
+    },
+  );
+
+  test("rejects a snapshot newer than the app without publishing a destination", () => {
+    {
+      using db = new Database(source, { create: true });
+      createPreviousDatabase(db);
+      db.run("UPDATE __drizzle_migrations SET created_at = ?", [
+        migrations.at(-1)!.folderMillis + 1,
+      ]);
+    }
+    const before = fs.readFileSync(source);
+    expect(() => restoreDatabase(source, destination)).toThrow(
+      /Unsupported backup/,
+    );
+    expect(fs.readFileSync(source).equals(before)).toBe(true);
+    expect(fs.existsSync(destination)).toBe(false);
   });
 
   test("refuses direct startup against an unjournaled backup", () => {

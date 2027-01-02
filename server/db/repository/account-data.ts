@@ -36,9 +36,8 @@ const OWNED_TABLES: Array<[SQLiteTable, SQLiteColumn]> = [
   [s.userStreaks, s.userStreaks.userId],
 ];
 
-// Profile fields that are secrets or legacy auth state, never exported.
+// Keep share tokens and the external identity subject out of exports.
 const PROFILE_OMIT = new Set([
-  "passwordHash",
   "feedToken",
   "kioskToken",
   "watchlistShareToken",

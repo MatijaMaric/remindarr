@@ -15,7 +15,13 @@ import {
   getSessionWithUser,
 } from "../db/repository";
 import { requireAuth, requireAdmin } from "../middleware/auth";
-import { registerCron, enqueueJob, getRecentJobs } from "../jobs/queue";
+import {
+  registerCron,
+  enqueueJob,
+  getRecentJobs,
+  claimNextJob,
+  completeJob,
+} from "../jobs/queue";
 import jobsApp from "./jobs";
 import type { AppEnv } from "../types";
 
@@ -81,6 +87,41 @@ afterAll(() => {
 });
 
 describe("GET /jobs", () => {
+  it("shows only sends and failures in notification history while preserving the schedule and queue totals", async () => {
+    const name = "send-notifications";
+    registerCron(name, "* * * * *");
+    const other = enqueueJob("sync-titles", { delivery: "failed" });
+    const sent = enqueueJob(name);
+    completeJob(claimNextJob(name)!.id, { delivery: "sent" });
+    const failed = enqueueJob(name);
+    completeJob(claimNextJob(name)!.id, { delivery: "failed" });
+    for (let i = 0; i < 21; i++) {
+      enqueueJob(name);
+      completeJob(claimNextJob(name)!.id);
+    }
+    const headers = { Cookie: adminCookie };
+    const trigger = await app.request("/jobs/send-notifications", {
+      method: "POST",
+      headers,
+    });
+    expect(trigger.status).toBe(200);
+    const response = await app.request("/jobs", { headers });
+    expect(response.status).toBe(200);
+    const body = await response.json();
+    expect(body.crons).toMatchObject([{ name, cron: "* * * * *" }]);
+    expect(body.stats[name]).toEqual({
+      pending: 1,
+      running: 0,
+      completed: 23,
+      failed: 0,
+    });
+    expect(body.recentJobs).toMatchObject([
+      { id: failed, name, status: "failed" },
+      { id: sent, name, status: "completed" },
+      { id: other, name: "sync-titles", status: "pending" },
+    ]);
+  });
+
   it("returns stats, crons, and recent jobs", async () => {
     registerCron("sync-titles", "0 3 * * *");
     enqueueJob("sync-titles");

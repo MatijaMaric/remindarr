@@ -62,10 +62,8 @@ app.get("/", async (c) => {
   return ok(c, {
     titles: titlesWithEta,
     count: titlesWithEta.length,
-    profile_public: Boolean(fullUser?.profile_public),
-    profile_visibility:
-      fullUser?.profile_visibility ??
-      (fullUser?.profile_public ? "public" : "private"),
+    profile_public: fullUser?.profile_visibility === "public",
+    profile_visibility: fullUser?.profile_visibility ?? "private",
   });
 });
 

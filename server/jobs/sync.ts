@@ -1,6 +1,5 @@
 import { logger } from "../logger";
 import { registerHandler } from "./worker";
-import { getEnabledIntegrationsByProvider } from "../db/repository";
 import { syncPlexWatched } from "../plex/sync";
 import { syncPlexLibrary } from "../plex/library-sync";
 import { checkStreamingAlerts } from "./check-streaming-alerts";
@@ -11,7 +10,6 @@ import {
 } from "./person-credits";
 import { syncFailureTotal } from "../metrics";
 
-const log = logger.child({ module: "sync" });
 import {
   registerCron,
   unregisterCron,
@@ -22,6 +20,8 @@ import {
 import { CONFIG } from "../config";
 import { fetchNewReleases } from "../tmdb/sync-titles";
 import {
+  getEnabledIntegrationsByProvider,
+  getTitlesNeedingSaEnrichment,
   upsertTitles,
   getEpisodeIdsBySE,
   watchEpisodesBulk,
@@ -33,18 +33,15 @@ import {
 import { enqueueAdhoc } from "./backend";
 import { fetchMovieDetails, fetchTvDetails } from "../tmdb/client";
 import { parseMovieDetails, parseTvDetails } from "../tmdb/parser";
-import { migrateTitles } from "./migrate-titles";
-import { migrateBackdrops } from "./migrate-backdrops";
-import { migrateOffers } from "./migrate-offers";
 import { enrichTitleDeepLinks } from "../streaming-availability/enrich";
 import { RateLimitError } from "../streaming-availability/types";
 import { BreakerOpenError } from "../lib/circuit-breaker";
-import { getTitlesNeedingSaEnrichment } from "../db/repository";
 import { syncEachWithDelay } from "../tmdb/sync-utils";
 import { handleReleaseReminder } from "./release-reminders";
 import { getCache } from "../cache";
 import { buildTrendingSnapshot, trendingCacheKey } from "../routes/trending";
 
+const log = logger.child({ module: "sync" });
 const DEEP_LINK_BATCH_SIZE = 20;
 
 function registerTmdbHandler(name: string, handler: JobHandler) {
@@ -197,27 +194,6 @@ export function registerSyncJobs() {
     }
   });
 
-  // Persist the next page before completing this job. A large restored
-  // catalogue must not hold up reminders for the duration of a full backfill.
-  registerTmdbHandler("migrate-titles", async (job) => {
-    const cursor = job.data ? JSON.parse(job.data)?.cursor : undefined;
-    const { nextCursor } = await migrateTitles(cursor);
-    if (nextCursor) {
-      enqueueJob(job.name, { cursor: nextCursor }, { maxAttempts: 1 });
-    }
-  });
-
-  for (const [name, migrate] of [
-    ["migrate-backdrops", migrateBackdrops],
-    ["migrate-offers", migrateOffers],
-  ] as const) {
-    registerTmdbHandler(name, async () => {
-      if ((await migrate()).hasMore) {
-        enqueueJob(name, undefined, { maxAttempts: 1 });
-      }
-    });
-  }
-
   registerHandler(
     "sync-deep-links",
     async () => {
@@ -337,15 +313,6 @@ export function registerSyncJobs() {
     registerCron("sync-titles", CONFIG.SYNC_TITLES_CRON);
     registerCron("sync-episodes", CONFIG.SYNC_EPISODES_CRON);
     registerCron("sync-trending", CONFIG.SYNC_TRENDING_CRON);
-
-    // Don't complete a one-time migration with no data source configured.
-    for (const name of [
-      "migrate-titles",
-      "migrate-backdrops",
-      "migrate-offers",
-    ]) {
-      if (!hasActiveJob(name)) enqueueJob(name, undefined, { maxAttempts: 1 });
-    }
   } else {
     for (const name of ["sync-titles", "sync-episodes", "sync-trending"]) {
       unregisterCron(name);

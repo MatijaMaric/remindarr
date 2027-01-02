@@ -1,6 +1,3 @@
-// Re-exports all repository functions for backward compatibility.
-// Individual modules can be imported directly for smaller dependency scope.
-
 export {
   getOffersForTitle,
   getOffersForTitles,
@@ -175,9 +172,6 @@ export {
   getSettingsByPrefix,
   getOidcConfig,
   isOidcConfigured,
-  createOidcState,
-  consumeOidcState,
-  cleanExpiredOidcStates,
 } from "./settings";
 
 export {

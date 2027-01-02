@@ -255,10 +255,7 @@ describe("requireAdmin — force-refresh regression", () => {
     // the user still holds a valid session cookie — the scenario that a cached
     // cookie would wrongly continue to allow through).
     const db = getDb();
-    db.update(users)
-      .set({ role: "user", isAdmin: 0 })
-      .where(eq(users.id, userId))
-      .run();
+    db.update(users).set({ role: "user" }).where(eq(users.id, userId)).run();
 
     // Second request with the same (still-valid) session cookie must be denied —
     // requireAdmin must read the current DB state, not trust a cached role.

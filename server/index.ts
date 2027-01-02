@@ -6,7 +6,7 @@ import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
 import { CONFIG } from "./config";
 import { NativeError, nativeQuery, shutdownNative } from "./native";
-import { initBunDb, migrateTrackedData, getRawDb } from "./db/bun-db";
+import { initBunDb, getRawDb } from "./db/bun-db";
 import { getUserCount, createUser } from "./db/repository";
 import {
   renderSharePage,
@@ -78,7 +78,6 @@ import { registerCron } from "./jobs/queue";
 import { setScheduleCallback } from "./jobs/schedule";
 import { BunPlatform } from "./platform/bun";
 import { createAuthWithOidc } from "./auth/better-auth";
-import { migrateAuthData } from "./db/migrate-auth";
 import { applyAuthMode } from "./db/auth-mode";
 import { validateStartup, writeAdminPassword } from "./startup-validation";
 import { createCache, initCache } from "./cache";
@@ -103,8 +102,6 @@ const rateLimitStore = new MemoryRateLimitStore();
 
 const platform = new BunPlatform();
 
-// Run auth migration
-await migrateAuthData();
 if (applyAuthMode(getRawDb(), CONFIG.OIDC_ONLY)) {
   logger.info(
     "Login mode changed. Expired prior sessions and pending sign-ins.",
@@ -116,15 +113,7 @@ if (!CONFIG.OIDC_ONLY && (await getUserCount()) === 0) {
   const password = crypto.randomUUID();
   const hash = await platform.hashPassword(password);
   const passwordFile = writeAdminPassword(CONFIG.DB_PATH, password);
-  const adminId = await createUser(
-    "admin",
-    hash,
-    "Admin",
-    "local",
-    undefined,
-    true,
-  );
-  migrateTrackedData(adminId);
+  await createUser("admin", hash, "Admin", "local", undefined, true);
 
   logger.warn("Admin account created — default password written to file", {
     username: "admin",

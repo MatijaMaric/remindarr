@@ -22,7 +22,7 @@ import * as content from "./content";
 import * as time from "../jobs/time-utils";
 import { registerNotificationJobs } from "../jobs/notifications";
 import { processJobs } from "../jobs/worker";
-import { enqueueJob } from "../jobs/queue";
+import { enqueueJob, getRecentJobs } from "../jobs/queue";
 
 import {
   getLibrarySections,
@@ -112,6 +112,7 @@ for (const mode of ["daily", "weekly", "off"] as const) {
     await runNotifications();
     if (mode === "off") {
       expect(received).toHaveLength(0);
+      expect(getRecentJobs()).toEqual([]);
       return;
     }
     expect(received).toHaveLength(1);
@@ -125,6 +126,10 @@ for (const mode of ["daily", "weekly", "off"] as const) {
     expect((await getNotifierById(id, user))?.last_sent_date).toBe(now.date);
     await runNotifications();
     expect(received).toHaveLength(2);
+    expect(getRecentJobs().map((job) => job.status)).toEqual([
+      "completed",
+      "failed",
+    ]);
   });
 }
 
@@ -175,6 +180,7 @@ for (const mode of ["daily", "weekly"] as const) {
     await runNotifications();
     await runNotifications();
     expect(received.map((r) => r.path)).toEqual(["/notify/remindarr"]);
+    expect(getRecentJobs().map((job) => job.status)).toEqual(["failed"]);
     const notifier = await getNotifierById(id, user);
     expect(notifier?.enabled).toBe(true);
     expect(notifier?.last_sent_date).toBe(now.date);

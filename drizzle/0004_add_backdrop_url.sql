@@ -1,1 +1,0 @@
-ALTER TABLE `titles` ADD COLUMN `backdrop_url` text;
