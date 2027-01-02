@@ -1,6 +1,6 @@
 # Restore an offline SQLite snapshot
 
-Use **the standalone restored SQLite file** if you have both an SQL dump and a `*-restored.sqlite` file. The restore command accepts a trusted SQLite snapshot, including the legacy export at migration 0062 and local snapshots from this version. It never executes a text dump.
+Use **the standalone restored SQLite file** if you have both an SQL dump and a `*-restored.sqlite` file. The restore command accepts the migration 0062 export, local SQLite snapshots at 0062–0066 and snapshots from the new baseline onward through the installed version. Earlier schemas and unknown versions are rejected. It never executes a text dump.
 
 Keep the original offline and outside the repository. It contains credentials, sharing tokens and integration settings. For a live local installation, take a snapshot with the built-in backup job or SQLite's `VACUUM INTO`. A copy of the main file alone can be missing recent writes while WAL is active. The restore command rejects snapshots with journal, WAL or shared-memory sidecars. Keep the sidecars with the original if you see that error and create a fresh standalone snapshot.
 
@@ -48,7 +48,9 @@ Point the app at that same destination when starting it. If deploying with Compo
 
 The command opens the source read-only, checks SQLite integrity and foreign keys, and builds a temporary database beside the destination. It uses the repository's migrations to recreate the expected schema, checks table and column compatibility, and copies application rows by name. It verifies row counts, preserves auto-increment counters, applies pending migrations and checks the result before publishing. The destination must be new. Leave free space for the staged file and SQLite journals, plus a second copy of the file on Windows.
 
-- Accounts, roles, password hashes, passkeys, history, sharing tokens, jobs, integration settings and notifier destinations are retained. Earlier username-based local credential keys are reconciled to their owners' stable user IDs. Ambiguous credentials stop migration.
+- Accounts, roles, password hashes, passkeys, history, sharing tokens, integration settings and notifier destinations are retained. Earlier username-based local credential keys are reconciled to their owners' stable user IDs. Ambiguous credentials stop migration.
+- Upgrading or restoring a pre-baseline database removes queued work, history and schedules for `migrate-titles`, `migrate-backdrops` and `migrate-offers`. This happens even with background jobs paused. Saved titles, offers, artwork, watchlist imports, reminders and other jobs stay in place. Older titles with missing metadata will no longer trigger a catalog-wide lookup on startup.
+- An unfinished achievement recalculation resumes from its saved position when background jobs are enabled. Fresh installations skip this historical work.
 - Session rows, pending verification challenges, OIDC states and obsolete rate-limit counters are discarded. The local migration journal replaces the old one. Let the server generate a new signing key in the fresh volume or provide a new `BETTER_AUTH_SECRET` to require immediate sign-in. Reusing the previous signing key can allow cached sessions for up to 60 seconds.
 - Environment secrets and external identity-provider registrations are separate from SQLite. Verify any configured sign-in callback and existing account links. Passkeys remain bound to the relying party they were registered with. Keep a working local admin login available if the domain changes.
 - Pausing background jobs prevents automated delivery and sync. Normal interactive actions and configured integrations may still make network requests. Use only the restore command for a fully offline rehearsal.

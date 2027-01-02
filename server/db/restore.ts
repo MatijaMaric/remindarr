@@ -4,6 +4,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { migrateDatabase, migrationsFolder } from "./bun-db";
+import {
+  exportVersion,
+  isPreviousSchema,
+  preparePreviousRestore,
+  upgradePreviousSchema,
+} from "./previous-schema";
 
 // Only state tied to the previous runtime or a short-lived sign-in is discarded.
 const transient = new Set([
@@ -14,7 +20,6 @@ const transient = new Set([
 ]);
 const sidecars = ["-wal", "-shm", "-journal"];
 const legacyLedger = "d1_migrations";
-const legacyVersion = 1791158400000; // 0062_users_deletion_requested_at
 
 type Schema = "main" | "backup";
 export class RestoreError extends Error {}
@@ -75,7 +80,7 @@ function sourceVersion(db: Database, names: Set<string>) {
     ) {
       throw new RestoreError("Legacy export must include migration 0062.");
     }
-    return legacyVersion;
+    return exportVersion;
   }
   const row = db
     .query<
@@ -171,11 +176,13 @@ function populate(file: string, source: string) {
   const names = tables(db, "backup");
   const journal = readMigrationFiles({ migrationsFolder });
   // Rebuild a known schema, without importing or guessing the migration ledger.
-  // Apply migrations newer than the snapshot *after* loading its rows so data
-  // migrations (for example 0065's credential repair) see the imported data.
+  // Apply any data migrations after loading the snapshot's rows.
   const version = sourceVersion(db, names);
-  const last = journal.findIndex((entry) => entry.folderMillis === version);
-  if (last < 0 || !version || version < legacyVersion) {
+  const previous = version != null && isPreviousSchema(version);
+  const last = previous
+    ? 0
+    : journal.findIndex((entry) => entry.folderMillis === version);
+  if (!version || last < 0) {
     throw new RestoreError("Unsupported backup. Check the Remindarr version.");
   }
   db.run("DETACH DATABASE backup");
@@ -183,7 +190,18 @@ function populate(file: string, source: string) {
   db.run("ATTACH DATABASE ? AS backup", [uri]);
   const counts = db.transaction(() => {
     db.run("PRAGMA defer_foreign_keys = ON");
-    return copyTables(db, names);
+    if (previous) preparePreviousRestore(db, version);
+    const copied = copyTables(db, names);
+    if (previous) {
+      upgradePreviousSchema(db);
+      // Report retained rows after credential conversion and queue cleanup.
+      for (const table of ["account", "jobs", "cron_jobs", "settings"]) {
+        copied[table] = db
+          .query<{ n: number }, []>(`SELECT count(*) AS n FROM main.${table}`)
+          .get()!.n;
+      }
+    }
+    return copied;
   })();
   db.run("DETACH DATABASE backup");
   if (last + 1 < journal.length) migrateDatabase(db, journal);

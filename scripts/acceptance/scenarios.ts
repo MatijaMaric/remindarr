@@ -317,9 +317,21 @@ async function checkAchievementJob(
   const deadline = Date.now() + 10_000;
   while (true) {
     const jobs = await request("/api/jobs", { cookie });
-    const { recentJobs } = (await jobs.json()) as {
+    const { recentJobs, stats } = (await jobs.json()) as {
       recentJobs: { name: string; status: string }[];
+      stats: Record<string, unknown>;
     };
+    for (const name of [
+      "migrate-titles",
+      "migrate-backdrops",
+      "migrate-offers",
+      "backfill-achievements",
+    ]) {
+      assert(
+        !Object.hasOwn(stats, name),
+        `Fresh install unexpectedly started ${name}`,
+      );
+    }
     const status = recentJobs.find(
       (job) => job.name === "evaluate-achievements",
     )?.status;

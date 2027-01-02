@@ -1175,6 +1175,21 @@ describe("PATCH /track/profile-visibility", () => {
     const listRes = await app.request("/track", { headers: headers() });
     const listBody = await listRes.json();
     expect(listBody.profile_public).toBe(true);
+    expect(listBody.profile_visibility).toBe("public");
+  });
+
+  it("reports friends-only visibility without marking the profile public", async () => {
+    const res = await app.request("/track/profile-visibility", {
+      method: "PATCH",
+      headers: { ...headers(), "Content-Type": "application/json" },
+      body: JSON.stringify({ visibility: "friends_only" }),
+    });
+    expect(res.status).toBe(200);
+    const list = await app.request("/track", { headers: headers() });
+    expect(await list.json()).toMatchObject({
+      profile_visibility: "friends_only",
+      profile_public: false,
+    });
   });
 });
 

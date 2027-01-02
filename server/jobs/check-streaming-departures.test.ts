@@ -38,7 +38,6 @@ async function insertTitle(id: string) {
       id,
       objectType: "MOVIE",
       title: `Title ${id}`,
-      offersChecked: 0,
     })
     .run();
 }

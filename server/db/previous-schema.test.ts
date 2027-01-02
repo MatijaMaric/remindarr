@@ -1,17 +1,48 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { readMigrationFiles } from "drizzle-orm/migrator";
-import { setupTestDb, teardownTestDb } from "../test-utils/setup";
-import { getRawDb, migrateDatabase, migrationsFolder } from "./bun-db";
-import { migrateAuthData, resetMigrationState } from "./migrate-auth";
+import { createPreviousDatabase } from "../test-utils/previous-schema";
+import { migrateDatabase } from "./bun-db";
 
-const migrations = readMigrationFiles({ migrationsFolder });
+describe("historical achievement progress", () => {
+  test.each([
+    { done: false, cursor: null, expected: "" },
+    { done: false, cursor: "u", expected: "u" },
+    { done: true, cursor: "u", expected: null },
+    { done: true, cursor: null, expected: null },
+  ])("retains only unfinished work (%j)", ({ done, cursor, expected }) => {
+    using db = new Database(":memory:");
+    createPreviousDatabase(db);
+    db.run("INSERT INTO users (id, username) VALUES ('u', 'alice')");
+    if (done)
+      db.run(
+        "INSERT INTO settings (key, value) VALUES ('achievements_backfill_done_v2', '1')",
+      );
+    if (cursor)
+      db.run(
+        "INSERT INTO settings (key, value) VALUES ('achievements_backfill_cursor', ?)",
+        [cursor],
+      );
+    migrateDatabase(db);
+    expect(
+      db
+        .query(
+          "SELECT key, value FROM settings WHERE key LIKE 'achievements_backfill_%'",
+        )
+        .values(),
+    ).toEqual(
+      expected === null ? [] : [["achievements_backfill_cursor", expected]],
+    );
+    expect(db.query("SELECT name FROM jobs").all()).toEqual([]);
+  });
+});
+
 function seedLegacyIdentities(db: Database) {
-  db.run("PRAGMA foreign_keys = ON");
-  migrateDatabase(db, migrations.slice(0, 65));
+  createPreviousDatabase(db, 64);
   db.exec(`
     INSERT INTO settings (key, value) VALUES ('better_auth_migrated', '1');
     INSERT INTO users (id, username, role) VALUES ('u1', 'alice', 'admin'), ('u2', 'bob', 'user');
+    UPDATE users SET password_hash='stale' WHERE id='u1';
+    INSERT INTO users (id, username, password_hash, is_admin) VALUES ('u3', 'retired', 'removed', 1);
     INSERT INTO account (id, user_id, account_id, provider_id, password)
     VALUES ('a1', 'u1', 'alice', 'credential', 'legacy-hash'),
            ('a2', 'u2', 'u2', 'credential', 'new-hash'),
@@ -19,12 +50,15 @@ function seedLegacyIdentities(db: Database) {
   `);
 }
 
-describe("credential account IDs", () => {
+describe("previous credential account IDs", () => {
   test("repairs username keys even when the previous migration completed and preserves OAuth subjects", () => {
     using db = new Database(":memory:");
     seedLegacyIdentities(db);
     migrateDatabase(db);
     migrateDatabase(db);
+    expect(db.query("SELECT role FROM users WHERE id = 'u3'").get()).toEqual({
+      role: null,
+    });
     expect(
       db
         .query(
@@ -62,33 +96,24 @@ describe("credential account IDs", () => {
     seedLegacyIdentities(db);
     db.exec(sql);
     const before = db.query("SELECT * FROM account ORDER BY id").all();
-    expect(() => migrateDatabase(db)).toThrow();
+    expect(() => migrateDatabase(db)).toThrow(/Ambiguous/);
     expect(db.query("SELECT * FROM account ORDER BY id").all()).toEqual(before);
     expect(
       db.query("SELECT count(*) AS n FROM __drizzle_migrations").get(),
-    ).toEqual({ n: 65 });
+    ).toEqual({ n: 1 });
   });
 });
 
-describe("legacy account creation", () => {
-  beforeEach(() => {
-    setupTestDb();
-    resetMigrationState();
-  });
-  afterEach(() => {
-    resetMigrationState();
-    teardownTestDb();
-  });
-
-  test("uses stable credential IDs, retains roles and uses external subjects for OIDC", async () => {
-    const db = getRawDb();
+describe("unconverted snapshot accounts", () => {
+  test("uses stable credential IDs, retains roles and uses external subjects for OIDC", () => {
+    using db = new Database(":memory:");
+    createPreviousDatabase(db);
     db.exec(`
       INSERT INTO users (id, username, role, password_hash) VALUES ('u', 'alice', 'admin', 'legacy-hash');
       INSERT INTO users (id, username, auth_provider, provider_subject) VALUES ('v', 'bob', 'oidc', 'external');
     `);
-    await migrateAuthData();
-    resetMigrationState();
-    await migrateAuthData();
+    migrateDatabase(db);
+    migrateDatabase(db);
     expect(
       db
         .query("SELECT account_id, provider_id FROM account ORDER BY user_id")
@@ -97,8 +122,11 @@ describe("legacy account creation", () => {
       { account_id: "u", provider_id: "credential" },
       { account_id: "external", provider_id: "pocketid" },
     ]);
-    expect(db.query("SELECT role FROM users WHERE id='u'").get()).toEqual({
-      role: "admin",
-    });
+    expect(db.query("SELECT role, name FROM users WHERE id='u'").get()).toEqual(
+      {
+        role: "admin",
+        name: "alice",
+      },
+    );
   });
 });

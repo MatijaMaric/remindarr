@@ -9,6 +9,7 @@ import {
 } from "bun:test";
 import { eq } from "drizzle-orm";
 import { setupTestDb, teardownTestDb } from "../test-utils/setup";
+import { withConfigGuard } from "../test-utils/config";
 import { makeParsedOffer, makeParsedTitle } from "../test-utils/fixtures";
 import { CONFIG } from "../config";
 import { getDb, users } from "../db/schema";
@@ -19,9 +20,9 @@ import * as departures from "./check-streaming-departures";
 import * as registry from "../notifications/registry";
 import { processJobs } from "./worker";
 import { registerSyncJobs } from "./sync";
-import { claimNextJob, enqueueJob, getRecentJobs } from "./queue";
+import { enqueueJob, getRecentJobs } from "./queue";
 
-const originalApiKey = CONFIG.TMDB_API_KEY;
+withConfigGuard();
 let spies: ReturnType<typeof spyOn>[] = [];
 let userId: string;
 const titleId = "movie-123";
@@ -29,15 +30,8 @@ const titleId = "movie-123";
 beforeEach(async () => {
   setupTestDb();
   CONFIG.TMDB_API_KEY = "test-key";
+  CONFIG.STREAMING_AVAILABILITY_API_KEY = "";
   registerSyncJobs();
-  for (const name of [
-    "migrate-titles",
-    "migrate-offers",
-    "migrate-backdrops",
-    "sync-deep-links",
-  ]) {
-    claimNextJob(name);
-  }
   userId = await repository.createUser("streaming", "hash");
   await repository.upsertTitles([makeParsedTitle()]);
   await repository.trackTitle(titleId, userId);
@@ -58,7 +52,6 @@ beforeEach(async () => {
 afterEach(() => {
   spies.forEach((spy) => spy.mockRestore());
   spies = [];
-  CONFIG.TMDB_API_KEY = originalApiKey;
   teardownTestDb();
 });
 

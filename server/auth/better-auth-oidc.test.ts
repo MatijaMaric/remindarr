@@ -8,8 +8,6 @@ import { createAuth, checkAdminClaim } from "./better-auth";
 import { getDb } from "../db/schema";
 import { users, account } from "../db/schema";
 import {
-  createOidcState,
-  consumeOidcState,
   createUser,
   getTrackedTitleIds,
   trackTitle,
@@ -189,33 +187,6 @@ describe("checkAdminClaim", () => {
   test("is case-sensitive", () => {
     expect(checkAdminClaim({ role: "Admin" }, "role", "admin")).toBe(false);
     expect(checkAdminClaim({ role: "admin" }, "role", "Admin")).toBe(false);
-  });
-});
-
-// ─── OIDC state management (DB layer) ────────────────────────────────────────
-
-describe("OIDC state management", () => {
-  beforeEach(() => setupTestDb());
-  afterEach(() => teardownTestDb());
-
-  test("createOidcState stores state in DB", async () => {
-    await createOidcState("test-state-abc");
-    // consumeOidcState returns true if the state exists and is not expired
-    const valid = await consumeOidcState("test-state-abc");
-    expect(valid).toBe(true);
-  });
-
-  test("consumeOidcState removes the state after consumption", async () => {
-    await createOidcState("one-time-state");
-    const first = await consumeOidcState("one-time-state");
-    const second = await consumeOidcState("one-time-state");
-    expect(first).toBe(true);
-    expect(second).toBe(false); // already consumed
-  });
-
-  test("consumeOidcState returns false for unknown state", async () => {
-    const valid = await consumeOidcState("nonexistent-state");
-    expect(valid).toBe(false);
   });
 });
 
@@ -713,13 +684,11 @@ describe("OIDC callback flow", () => {
       expect(await getDb().select().from(users).get()).toMatchObject({
         id,
         role: "user",
-        isAdmin: 0,
       });
       await runOidcFlow({ ...member, groups: ["admins"] }, mapping);
       expect(await getDb().select().from(users).get()).toMatchObject({
         id,
         role: "admin",
-        isAdmin: 1,
       });
     });
 
@@ -734,7 +703,7 @@ describe("OIDC callback flow", () => {
       );
       await getDb()
         .update(users)
-        .set({ email: member.email, emailVerified: true, isAdmin: 0 })
+        .set({ email: member.email, emailVerified: true })
         .where(eq(users.id, id))
         .run();
       const { callbackRes } = await runOidcFlow(member);
@@ -1040,7 +1009,6 @@ describe("OIDC callback flow", () => {
       username: "localname",
       name: "Existing member",
       role: "admin",
-      isAdmin: 1,
       authProvider: "local",
     });
 
@@ -1061,7 +1029,6 @@ describe("OIDC callback flow", () => {
     expect(await getDb().select().from(users).get()).toMatchObject({
       id: localUser.id,
       role: "user",
-      isAdmin: 0,
     });
   });
 
@@ -1114,7 +1081,7 @@ describe("OIDC callback flow", () => {
       "/settings?tab=account",
     );
     expect(await getDb().select().from(account).all()).toHaveLength(2);
-    const expected = { id: localUser?.id, role: "user", isAdmin: 0 };
+    const expected = { id: localUser?.id, role: "user" };
     expect(await getDb().select().from(users).get()).toMatchObject(expected);
 
     const login = await runOidcFlow(currentProfile, { auth });

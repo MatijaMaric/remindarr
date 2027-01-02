@@ -4,8 +4,6 @@ import { withConfigGuard } from "../../test-utils/config";
 import { setupTestDb, teardownTestDb } from "../../test-utils/setup";
 import { getRawDb } from "../bun-db";
 import {
-  createOidcState,
-  consumeOidcState,
   deleteSetting,
   getOidcConfig,
   isOidcConfigured,
@@ -46,15 +44,6 @@ describe("OIDC settings lookup", () => {
 
   afterEach(() => {
     teardownTestDb();
-  });
-
-  it("consumes a pending OIDC state once across simultaneous requests", async () => {
-    await createOidcState("one-time-state");
-    const results = await Promise.all([
-      consumeOidcState("one-time-state"),
-      consumeOidcState("one-time-state"),
-    ]);
-    expect(results.sort()).toEqual([false, true]);
   });
 
   it("reads every OIDC setting once when a request resolves config twice", async () => {

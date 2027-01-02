@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, afterAll } from "bun:test";
 import { setupTestDb, teardownTestDb } from "../test-utils/setup";
 import { getRawDb } from "./bun-db";
+import { getCredentialPasswordHash } from "./repository/account-data";
 import { makeParsedTitle, makeParsedOffer } from "../test-utils/fixtures";
 import {
   upsertTitles,
@@ -811,11 +812,11 @@ describe("users", () => {
     expect(await getUserCount()).toBe(2);
   });
 
-  it("updates password", async () => {
+  it("updates only the credential and keeps the hash out of profile queries", async () => {
     const userId = await createUser("user", "oldhash");
     await updateUserPassword(userId, "newhash");
-    const user = await getUserById(userId);
-    expect(user!.password_hash).toBe("newhash");
+    expect(await getCredentialPasswordHash(userId)).toBe("newhash");
+    expect(await getUserById(userId)).not.toHaveProperty("password_hash");
   });
 
   it("updates admin status", async () => {

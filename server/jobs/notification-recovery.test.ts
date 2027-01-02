@@ -10,6 +10,8 @@ import {
 } from "bun:test";
 import { eq } from "drizzle-orm";
 import { setupTestDb, teardownTestDb } from "../test-utils/setup";
+import { withConfigGuard } from "../test-utils/config";
+import { CONFIG } from "../config";
 import { makeParsedTitle, makeParsedOffer } from "../test-utils/fixtures";
 import { getDb, notifiers, users, providers, offers } from "../db/schema";
 import { getRawDb } from "../db/bun-db";
@@ -30,7 +32,7 @@ import { enqueueAdhoc, cancelReleaseReminder } from "./backend";
 import { processJobs } from "./worker";
 import { registerNotificationJobs } from "./notifications";
 import { registerSyncJobs } from "./sync";
-import { getJobStats, claimNextJob } from "./queue";
+import { getJobStats } from "./queue";
 import { checkStreamingAlerts } from "./check-streaming-alerts";
 import { checkStreamingDepartures } from "./check-streaming-departures";
 import { getCurrentTimeInTimezone } from "./time-utils";
@@ -245,16 +247,10 @@ describe("notifier due windows", () => {
 const getCurrentTimeInTimezoneOriginal = getCurrentTimeInTimezone;
 
 describe("release reminders", () => {
+  withConfigGuard();
   beforeEach(async () => {
+    CONFIG.STREAMING_AVAILABILITY_API_KEY = "";
     registerSyncJobs();
-    for (const name of [
-      "migrate-titles",
-      "migrate-offers",
-      "migrate-backdrops",
-      "sync-deep-links",
-    ]) {
-      claimNextJob(name);
-    }
     await upsertTitles([makeParsedTitle({ id: "movie-42" })]);
     await trackTitle("movie-42", userId);
     await setRemindOnRelease("movie-42", userId, true);

@@ -161,7 +161,6 @@ describe("recomputeStreakFromHistory", () => {
         id: "title-streak-hist",
         objectType: "MOVIE",
         title: "Streak Movie",
-        offersChecked: 0,
       })
       .onConflictDoNothing()
       .run();
@@ -198,7 +197,6 @@ describe("recomputeStreakFromHistory", () => {
         id: "title-streak-hist2",
         objectType: "MOVIE",
         title: "Streak Movie 2",
-        offersChecked: 0,
       })
       .onConflictDoNothing()
       .run();
