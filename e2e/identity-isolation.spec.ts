@@ -255,10 +255,11 @@ for (const serviceWorkers of ["block", "allow"] as const) {
         await logout(page);
         await page.getByRole("link", { name: /^Sign up$/i }).click();
         const username = `identity_${Date.now()}`;
-        await page.getByLabel("Username", { exact: true }).fill(username);
+        // Email is unique to sign-up. Username can still match the outgoing login form.
         await page
           .getByLabel("Email", { exact: true })
           .fill(`${username}@example.test`);
+        await page.getByLabel("Username", { exact: true }).fill(username);
         await page.getByLabel(/Display name/i).fill("Fresh identity");
         await page
           .getByLabel("Password", { exact: true })
